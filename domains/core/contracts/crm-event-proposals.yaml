@@ -1,0 +1,161 @@
+# AX-CRM G0 Event 후보. 중앙 Event Catalog 등록 전 Mock 계약이다.
+catalogVersion: 0.1.0-g0-candidate
+cloudEventsVersion: "1.0"
+owner: CRM
+sourceProposal: /domains/crm
+
+consumedEvents:
+  - type: com.ax.erp.customer.updated.v1
+    status: OWNER_CONTRACT_REQUIRED
+    use: AccountProjection 갱신.
+  - type: com.ax.erp.sales-order.confirmed.v1
+    status: REGISTERED
+    use: Customer 360 수주 Timeline.
+  - type: com.ax.erp.sales-order.cancelled.v1
+    status: REGISTERED
+    use: Customer 360 수주 Timeline.
+  - type: com.ax.erp.invoice.issued.v1
+    status: REGISTERED
+    use: Customer 360 청구 Timeline.
+  - type: com.ax.erp.shipment-instruction.issued.v1
+    status: REGISTERED
+    use: Sales Order와 Shipment Instruction·Line 상관 Projection.
+  - type: com.ax.wms.goods-issue.recorded.v1
+    status: REGISTERED
+    use: Customer 360 출고 Timeline.
+  - type: com.ax.qms.customer-claim.status-changed.v1
+    status: OWNER_CONTRACT_REQUIRED
+    use: Claim 고객 안내 상태 갱신.
+  - type: com.ax.qms.capa.completed.v1
+    status: QMS_PROPOSAL
+    use: Claim Timeline의 품질조치 완료 표시.
+  - type: com.ax.erp.crm-handoff.completed.v1
+    status: OWNER_CONTRACT_REQUIRED
+    use: Opportunity Handoff 수락·거절과 ERP 외부 ID 반영.
+
+proposedEvents:
+  - type: com.ax.crm.lead.qualified.v1
+    trigger: Lead가 QUALIFIED로 전이할 때.
+    businessKey: "{companyCode}:{leadId}"
+    payload:
+      required: [leadId, prospectName, qualifiedAt, companyCode]
+      properties:
+        leadId: { type: string, format: uuid }
+        prospectName: { type: string }
+        qualifiedAt: { type: string, format: date-time }
+        companyCode: { type: string }
+
+  - type: com.ax.crm.opportunity.won.v1
+    trigger: Opportunity가 WON으로 전이할 때.
+    businessKey: "{companyCode}:{opportunityId}"
+    payload:
+      required: [opportunityId, expectedAmount, currency, wonAt, companyCode]
+      properties:
+        opportunityId: { type: string, format: uuid }
+        erpCustomerId: { type: string, format: uuid, optional: true }
+        expectedAmount: { type: string, format: decimal }
+        currency: { type: string }
+        wonAt: { type: string, format: date-time }
+        companyCode: { type: string }
+
+  - type: com.ax.crm.erp-handoff.requested.v1
+    trigger: 사용자가 WON Opportunity의 ERP Handoff를 명시적으로 요청할 때.
+    businessKey: "{companyCode}:{handoffId}"
+    payload:
+      required: [handoffId, opportunityId, erpCustomerId, handoffType, requestedAt, companyCode]
+      properties:
+        handoffId: { type: string, format: uuid }
+        opportunityId: { type: string, format: uuid }
+        erpCustomerId: { type: string, format: uuid }
+        handoffType: { type: string, enum: [QUOTATION, SALES_ORDER] }
+        requestedAt: { type: string, format: date-time }
+        companyCode: { type: string }
+
+  - type: com.ax.crm.interaction.recorded.v1
+    trigger: 고객 Interaction이 기록될 때.
+    businessKey: "{companyCode}:{interactionId}"
+    payload:
+      required: [interactionId, channel, occurredAt, companyCode]
+      properties:
+        interactionId: { type: string, format: uuid }
+        erpCustomerId: { type: string, format: uuid, optional: true }
+        contactId: { type: string, format: uuid, optional: true }
+        opportunityId: { type: string, format: uuid, optional: true }
+        channel: { type: string, enum: [MEETING, PHONE, EMAIL, NOTE] }
+        occurredAt: { type: string, format: date-time }
+        companyCode: { type: string }
+
+  - type: com.ax.crm.service-request.opened.v1
+    trigger: Service Request가 NEW로 생성될 때.
+    businessKey: "{companyCode}:{serviceRequestId}"
+    payload:
+      required: [serviceRequestId, erpCustomerId, priority, openedAt, companyCode]
+      properties:
+        serviceRequestId: { type: string, format: uuid }
+        erpCustomerId: { type: string, format: uuid }
+        priority: { type: string, enum: [LOW, NORMAL, HIGH, CRITICAL] }
+        openedAt: { type: string, format: date-time }
+        companyCode: { type: string }
+
+  - type: com.ax.crm.service-request.resolved.v1
+    trigger: Service Request가 RESOLVED로 전이할 때.
+    businessKey: "{companyCode}:{serviceRequestId}"
+    payload:
+      required: [serviceRequestId, resolutionCode, resolvedAt, companyCode]
+      properties:
+        serviceRequestId: { type: string, format: uuid }
+        resolutionCode: { type: string }
+        resolvedAt: { type: string, format: date-time }
+        companyCode: { type: string }
+
+  - type: com.ax.crm.customer-claim.received.v1
+    trigger: Customer Claim이 RECEIVED로 생성될 때.
+    businessKey: "{companyCode}:{claimId}"
+    payload:
+      required: [claimId, erpCustomerId, severity, receivedAt, companyCode]
+      properties:
+        claimId: { type: string, format: uuid }
+        erpCustomerId: { type: string, format: uuid }
+        productId: { type: string, format: uuid, optional: true }
+        severity: { type: string, enum: [LOW, NORMAL, HIGH, CRITICAL] }
+        receivedAt: { type: string, format: date-time }
+        companyCode: { type: string }
+
+  - type: com.ax.crm.customer-claim.referred.v1
+    trigger: Customer Claim을 QMS로 인계할 때.
+    businessKey: "{companyCode}:{claimId}"
+    payload:
+      required: [claimId, qmsCorrelationId, referredAt, companyCode]
+      properties:
+        claimId: { type: string, format: uuid }
+        qmsCorrelationId: { type: string, format: uuid }
+        referredAt: { type: string, format: date-time }
+        companyCode: { type: string }
+
+  - type: com.ax.crm.customer-claim.closed.v1
+    trigger: 고객 회신 후 Claim이 CLOSED로 전이할 때.
+    businessKey: "{companyCode}:{claimId}"
+    payload:
+      required: [claimId, closedAt, companyCode]
+      properties:
+        claimId: { type: string, format: uuid }
+        qmsCaseId: { type: string, format: uuid, optional: true }
+        closedAt: { type: string, format: date-time }
+        companyCode: { type: string }
+
+delivery:
+  mode: at-least-once
+  producer: { pattern: transactional-outbox }
+  consumer:
+    idempotency: { keys: [eventId, businessKey, sourceVersion] }
+  retry: { required: true }
+  dlq: { required: true }
+  ordering: { key: businessKey }
+
+compatibilityRules:
+  - 기존 필수 필드 삭제와 의미 변경을 금지한다.
+  - 선택 필드 추가만 하위호환 검증 후 허용한다.
+  - Event 재시도에서 Event ID를 유지한다.
+  - 개인정보 원문과 Interaction 본문을 Event에 포함하지 않는다.
+  - Decimal은 문자열 정밀도를 유지한다.
+  - 중앙 Catalog 등록과 버전 승격은 Platform Team이 수행한다.

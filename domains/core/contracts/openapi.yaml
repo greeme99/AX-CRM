@@ -1,0 +1,993 @@
+openapi: 3.1.0
+info:
+  title: AX-CRM Domain API G0 Candidate
+  version: 0.1.0-g0-candidate
+  description: 사용자 승인 계획을 반영한 G0 Candidate다. Claude·EA 추인 전 운영 구현 기준선이 아니다.
+servers:
+  - url: /
+security:
+  - oidc: []
+tags:
+  - name: Leads
+  - name: Opportunities
+  - name: Contacts
+  - name: Interactions
+  - name: Customer360
+  - name: ServiceRequests
+  - name: CustomerClaims
+  - name: Insights
+
+paths:
+  /api/v1/leads:
+    get:
+      tags: [Leads]
+      operationId: listLeads
+      parameters:
+        - $ref: '#/components/parameters/StatusQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: Lead 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadPage' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Leads]
+      operationId: createLead
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateLead' }
+      responses:
+        '201':
+          description: Lead 생성
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lead' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/leads/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [Leads]
+      operationId: getLead
+      responses:
+        '200':
+          description: Lead 상세
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lead' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [Leads]
+      operationId: updateLead
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateLead' }
+      responses:
+        '200':
+          description: 변경된 Lead
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lead' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/leads/{id}/qualify:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [Leads]
+      operationId: qualifyLead
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QualifyLead' }
+      responses:
+        '200':
+          description: Lead 자격평가 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lead' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/leads/{id}/convert:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [Leads]
+      operationId: convertLead
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConvertLead' }
+      responses:
+        '200':
+          description: 생성된 Contact와 Opportunity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadConversion' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/opportunities:
+    get:
+      tags: [Opportunities]
+      operationId: listOpportunities
+      parameters:
+        - $ref: '#/components/parameters/StatusQuery'
+        - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: Opportunity 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpportunityPage' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Opportunities]
+      operationId: createOpportunity
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateOpportunity' }
+      responses:
+        '201':
+          description: Opportunity 생성
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Opportunity' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/opportunities/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [Opportunities]
+      operationId: getOpportunity
+      responses:
+        '200':
+          description: Opportunity 상세
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Opportunity' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [Opportunities]
+      operationId: updateOpportunity
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateOpportunity' }
+      responses:
+        '200':
+          description: 변경된 Opportunity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Opportunity' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/opportunities/{id}/stage:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [Opportunities]
+      operationId: changeOpportunityStage
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangeOpportunityStage' }
+      responses:
+        '200':
+          description: 변경된 Opportunity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Opportunity' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/opportunities/{id}/handoff:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [Opportunities]
+      operationId: requestOpportunityHandoff
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RequestHandoff' }
+      responses:
+        '202':
+          description: 비동기 ERP Handoff 접수
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExternalHandoff' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/contacts:
+    get:
+      tags: [Contacts]
+      operationId: listContacts
+      parameters:
+        - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: Contact 목록
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Contact' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Contacts]
+      operationId: createContact
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateContact' }
+      responses:
+        '201':
+          description: Contact 생성
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/contacts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [Contacts]
+      operationId: getContact
+      responses:
+        '200':
+          description: Contact 상세
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [Contacts]
+      operationId: updateContact
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateContact' }
+      responses:
+        '200':
+          description: 연락처·동의 변경 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/interactions:
+    get:
+      tags: [Interactions]
+      operationId: listInteractions
+      parameters:
+        - $ref: '#/components/parameters/ContactIdQuery'
+        - $ref: '#/components/parameters/ErpCustomerIdQuery'
+      responses:
+        '200':
+          description: Interaction 목록
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Interaction' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Interactions]
+      operationId: recordInteraction
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateInteraction' }
+      responses:
+        '201':
+          description: Interaction 생성
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Interaction' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/accounts/{erpCustomerId}/timeline:
+    parameters:
+      - $ref: '#/components/parameters/ErpCustomerId'
+    get:
+      tags: [Customer360]
+      operationId: getAccountTimeline
+      responses:
+        '200':
+          description: 원본 시스템별 Customer 360 Timeline
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TimelineEntry' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/service-requests:
+    get:
+      tags: [ServiceRequests]
+      operationId: listServiceRequests
+      parameters:
+        - $ref: '#/components/parameters/StatusQuery'
+        - $ref: '#/components/parameters/ErpCustomerIdQuery'
+      responses:
+        '200':
+          description: Service Request 목록
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ServiceRequest' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [ServiceRequests]
+      operationId: createServiceRequest
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateServiceRequest' }
+      responses:
+        '201':
+          description: Service Request 생성
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceRequest' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/service-requests/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [ServiceRequests]
+      operationId: getServiceRequest
+      responses:
+        '200':
+          description: Service Request 상세
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceRequest' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/service-requests/{id}/assign:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [ServiceRequests]
+      operationId: assignServiceRequest
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssignServiceRequest' }
+      responses:
+        '200':
+          description: 담당 배정 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceRequest' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/service-requests/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [ServiceRequests]
+      operationId: changeServiceRequestStatus
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangeServiceRequestStatus' }
+      responses:
+        '200':
+          description: 진행·고객대기 상태 변경 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceRequest' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/service-requests/{id}/resolve:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [ServiceRequests]
+      operationId: resolveServiceRequest
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResolveServiceRequest' }
+      responses:
+        '200':
+          description: 해결 처리 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceRequest' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/service-requests/{id}/close:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [ServiceRequests]
+      operationId: closeServiceRequest
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      responses:
+        '200':
+          description: 종결 처리 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceRequest' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/customer-claims:
+    get:
+      tags: [CustomerClaims]
+      operationId: listCustomerClaims
+      parameters:
+        - $ref: '#/components/parameters/StatusQuery'
+        - $ref: '#/components/parameters/ErpCustomerIdQuery'
+      responses:
+        '200':
+          description: Customer Claim 목록
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CustomerClaim' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [CustomerClaims]
+      operationId: createCustomerClaim
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateCustomerClaim' }
+      responses:
+        '201':
+          description: Customer Claim 접수
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerClaim' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/customer-claims/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [CustomerClaims]
+      operationId: getCustomerClaim
+      responses:
+        '200':
+          description: Customer Claim 상세
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerClaim' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/customer-claims/{id}/refer-to-qms:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [CustomerClaims]
+      operationId: referCustomerClaimToQms
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      responses:
+        '202':
+          description: QMS 인계 접수
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerClaim' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/customer-claims/{id}/close:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [CustomerClaims]
+      operationId: closeCustomerClaim
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloseCustomerClaim' }
+      responses:
+        '200':
+          description: Customer Claim 종결
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerClaim' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/insights:
+    get:
+      tags: [Insights]
+      operationId: listInsights
+      parameters:
+        - $ref: '#/components/parameters/StatusQuery'
+      responses:
+        '200':
+          description: 검토할 AI Insight 목록
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Insight' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/insights/{id}/accept:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [Insights]
+      operationId: acceptInsight
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      responses:
+        '200':
+          description: Insight 수락 증적
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Insight' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/insights/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [Insights]
+      operationId: rejectInsight
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RejectInsight' }
+      responses:
+        '200':
+          description: Insight 거절 증적
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Insight' }
+        default: { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    oidc:
+      type: openIdConnect
+      openIdConnectUrl: https://keycloak.example.com/realms/ax-enterprise/.well-known/openid-configuration
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ErpCustomerId:
+      name: erpCustomerId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 200 }
+    IfMatchVersion:
+      name: If-Match-Version
+      in: header
+      required: true
+      schema: { type: integer, minimum: 1 }
+    StatusQuery:
+      name: status
+      in: query
+      schema: { type: string }
+    PageQuery:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    SizeQuery:
+      name: size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    ErpCustomerIdQuery:
+      name: erpCustomerId
+      in: query
+      schema: { type: string, format: uuid }
+    ContactIdQuery:
+      name: contactId
+      in: query
+      schema: { type: string, format: uuid }
+  responses:
+    Problem:
+      description: RFC 9457 Problem Details
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        traceId: { type: string }
+    Lead:
+      type: object
+      required: [id, companyCode, prospectName, status, ownerId, version, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        prospectName: { type: string }
+        contactName: { type: string }
+        email: { type: [string, 'null'], format: email }
+        phone: { type: [string, 'null'] }
+        source: { type: [string, 'null'] }
+        status: { type: string, enum: [NEW, QUALIFYING, QUALIFIED, CONVERTED, DISQUALIFIED] }
+        ownerId: { type: string }
+        disqualifyReason: { type: [string, 'null'] }
+        version: { type: integer }
+        createdAt: { type: string, format: date-time }
+    CreateLead:
+      type: object
+      required: [prospectName]
+      properties:
+        prospectName: { type: string, minLength: 1, maxLength: 200 }
+        contactName: { type: string, maxLength: 100 }
+        email: { type: string, format: email }
+        phone: { type: string, maxLength: 50 }
+        source: { type: string, maxLength: 50 }
+    UpdateLead:
+      type: object
+      minProperties: 1
+      properties:
+        prospectName: { type: string, minLength: 1, maxLength: 200 }
+        contactName: { type: string, maxLength: 100 }
+        email: { type: [string, 'null'], format: email }
+        phone: { type: [string, 'null'], maxLength: 50 }
+        source: { type: [string, 'null'], maxLength: 50 }
+    QualifyLead:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [START, QUALIFY, DISQUALIFY] }
+        reason: { type: string, maxLength: 500 }
+    ConvertLead:
+      type: object
+      required: [opportunityName, currency]
+      properties:
+        erpCustomerId: { type: string, format: uuid }
+        opportunityName: { type: string, maxLength: 200 }
+        expectedAmount: { type: string, pattern: '^\\d{1,14}(\\.\\d{1,4})?$' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        expectedCloseDate: { type: string, format: date }
+    LeadConversion:
+      type: object
+      required: [lead, contact, opportunity]
+      properties:
+        lead: { $ref: '#/components/schemas/Lead' }
+        contact: { $ref: '#/components/schemas/Contact' }
+        opportunity: { $ref: '#/components/schemas/Opportunity' }
+    LeadPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Lead' } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+    Contact:
+      type: object
+      required: [id, companyCode, fullName, consentStatus, version]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        erpCustomerId: { type: [string, 'null'], format: uuid }
+        fullName: { type: string }
+        email: { type: [string, 'null'], format: email }
+        phone: { type: [string, 'null'] }
+        preferredChannel: { type: string, enum: [EMAIL, PHONE, NONE] }
+        consentStatus: { type: string, enum: [UNKNOWN, GRANTED, WITHDRAWN] }
+        version: { type: integer }
+    CreateContact:
+      type: object
+      required: [fullName]
+      properties:
+        erpCustomerId: { type: string, format: uuid }
+        fullName: { type: string, minLength: 1, maxLength: 100 }
+        email: { type: string, format: email }
+        phone: { type: string, maxLength: 50 }
+        preferredChannel: { type: string, enum: [EMAIL, PHONE, NONE] }
+        consentStatus: { type: string, enum: [UNKNOWN, GRANTED, WITHDRAWN] }
+    UpdateContact:
+      type: object
+      minProperties: 1
+      properties:
+        erpCustomerId: { type: [string, 'null'], format: uuid }
+        fullName: { type: string, minLength: 1, maxLength: 100 }
+        email: { type: [string, 'null'], format: email }
+        phone: { type: [string, 'null'], maxLength: 50 }
+        preferredChannel: { type: string, enum: [EMAIL, PHONE, NONE] }
+        consentStatus: { type: string, enum: [UNKNOWN, GRANTED, WITHDRAWN] }
+    Opportunity:
+      type: object
+      required: [id, companyCode, name, stage, status, currency, ownerId, handoffStatus, version]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        erpCustomerId: { type: [string, 'null'], format: uuid }
+        contactId: { type: [string, 'null'], format: uuid }
+        name: { type: string }
+        stage: { type: string, enum: [OPEN, DISCOVERY, PROPOSAL, NEGOTIATION, WON, LOST] }
+        status: { type: string, enum: [OPEN, WON, LOST] }
+        expectedAmount: { type: string }
+        currency: { type: string }
+        probability: { type: integer, minimum: 0, maximum: 100 }
+        expectedCloseDate: { type: [string, 'null'], format: date }
+        ownerId: { type: string }
+        closeReason: { type: [string, 'null'] }
+        handoffStatus: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
+        erpReferenceId: { type: [string, 'null'] }
+        version: { type: integer }
+    CreateOpportunity:
+      type: object
+      required: [name, currency]
+      properties:
+        erpCustomerId: { type: string, format: uuid }
+        contactId: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        expectedAmount: { type: string, pattern: '^\\d{1,14}(\\.\\d{1,4})?$' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        expectedCloseDate: { type: string, format: date }
+    UpdateOpportunity:
+      type: object
+      minProperties: 1
+      properties:
+        erpCustomerId: { type: [string, 'null'], format: uuid }
+        contactId: { type: [string, 'null'], format: uuid }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        expectedAmount: { type: string, pattern: '^\\d{1,14}(\\.\\d{1,4})?$' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        probability: { type: integer, minimum: 0, maximum: 100 }
+        expectedCloseDate: { type: [string, 'null'], format: date }
+    ChangeOpportunityStage:
+      type: object
+      required: [stage]
+      properties:
+        stage: { type: string, enum: [DISCOVERY, PROPOSAL, NEGOTIATION, WON, LOST] }
+        reason: { type: string, maxLength: 500 }
+    RequestHandoff:
+      type: object
+      required: [handoffType]
+      properties:
+        handoffType: { type: string, enum: [QUOTATION, SALES_ORDER] }
+        note: { type: string, maxLength: 500 }
+    OpportunityPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Opportunity' } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+    ExternalHandoff:
+      type: object
+      required: [id, opportunityId, handoffType, status, correlationId, requestedAt]
+      properties:
+        id: { type: string, format: uuid }
+        opportunityId: { type: string, format: uuid }
+        handoffType: { type: string, enum: [QUOTATION, SALES_ORDER] }
+        status: { type: string, enum: [PENDING, ACCEPTED, REJECTED] }
+        correlationId: { type: string, format: uuid }
+        externalId: { type: [string, 'null'] }
+        requestedAt: { type: string, format: date-time }
+    Interaction:
+      type: object
+      required: [id, companyCode, channel, subject, occurredAt, createdBy]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        erpCustomerId: { type: [string, 'null'], format: uuid }
+        contactId: { type: [string, 'null'], format: uuid }
+        opportunityId: { type: [string, 'null'], format: uuid }
+        channel: { type: string, enum: [MEETING, PHONE, EMAIL, NOTE] }
+        subject: { type: string }
+        content: { type: string }
+        occurredAt: { type: string, format: date-time }
+        createdBy: { type: string }
+    CreateInteraction:
+      type: object
+      required: [channel, subject, occurredAt]
+      properties:
+        erpCustomerId: { type: string, format: uuid }
+        contactId: { type: string, format: uuid }
+        opportunityId: { type: string, format: uuid }
+        channel: { type: string, enum: [MEETING, PHONE, EMAIL, NOTE] }
+        subject: { type: string, minLength: 1, maxLength: 200 }
+        content: { type: string, maxLength: 10000 }
+        occurredAt: { type: string, format: date-time }
+    ServiceRequest:
+      type: object
+      required: [id, companyCode, erpCustomerId, title, priority, status, queue, responseDueAt, resolutionDueAt, version]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        erpCustomerId: { type: string, format: uuid }
+        contactId: { type: [string, 'null'], format: uuid }
+        title: { type: string }
+        description: { type: string }
+        priority: { type: string, enum: [LOW, NORMAL, HIGH, CRITICAL] }
+        status: { type: string, enum: [NEW, TRIAGED, IN_PROGRESS, WAITING_CUSTOMER, RESOLVED, CLOSED] }
+        queue: { type: string }
+        assigneeId: { type: [string, 'null'] }
+        responseDueAt: { type: string, format: date-time }
+        resolutionDueAt: { type: string, format: date-time }
+        resolutionCode: { type: [string, 'null'] }
+        version: { type: integer }
+    CreateServiceRequest:
+      type: object
+      required: [erpCustomerId, title, description, priority]
+      properties:
+        erpCustomerId: { type: string, format: uuid }
+        contactId: { type: string, format: uuid }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, minLength: 1, maxLength: 10000 }
+        priority: { type: string, enum: [LOW, NORMAL, HIGH, CRITICAL] }
+    AssignServiceRequest:
+      type: object
+      required: [queue, assigneeId]
+      properties:
+        queue: { type: string, minLength: 1, maxLength: 100 }
+        assigneeId: { type: string, minLength: 1, maxLength: 100 }
+    ChangeServiceRequestStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [IN_PROGRESS, WAITING_CUSTOMER] }
+        reason: { type: string, maxLength: 500 }
+    ResolveServiceRequest:
+      type: object
+      required: [resolutionCode, resolutionNote]
+      properties:
+        resolutionCode: { type: string, minLength: 1, maxLength: 50 }
+        resolutionNote: { type: string, minLength: 1, maxLength: 5000 }
+    CustomerClaim:
+      type: object
+      required: [id, companyCode, erpCustomerId, title, severity, status, customerCommunicationStatus, version]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        erpCustomerId: { type: string, format: uuid }
+        contactId: { type: [string, 'null'], format: uuid }
+        productId: { type: [string, 'null'], format: uuid }
+        title: { type: string }
+        description: { type: string }
+        severity: { type: string, enum: [LOW, NORMAL, HIGH, CRITICAL] }
+        status: { type: string, enum: [RECEIVED, TRIAGED, REFERRED_TO_QMS, RESPONSE_READY, CLOSED] }
+        qmsCaseId: { type: [string, 'null'], format: uuid }
+        customerCommunicationStatus: { type: string, enum: [PENDING, IN_PROGRESS, READY, SENT] }
+        version: { type: integer }
+    CreateCustomerClaim:
+      type: object
+      required: [erpCustomerId, title, description, severity]
+      properties:
+        erpCustomerId: { type: string, format: uuid }
+        contactId: { type: string, format: uuid }
+        productId: { type: string, format: uuid }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, minLength: 1, maxLength: 10000 }
+        severity: { type: string, enum: [LOW, NORMAL, HIGH, CRITICAL] }
+    CloseCustomerClaim:
+      type: object
+      required: [customerResponse]
+      properties:
+        customerResponse: { type: string, minLength: 1, maxLength: 10000 }
+    TimelineEntry:
+      type: object
+      required: [id, sourceSystem, sourceType, sourceId, occurredAt, summary]
+      properties:
+        id: { type: string, format: uuid }
+        sourceSystem: { type: string, enum: [CRM, ERP, QMS, WMS] }
+        sourceType: { type: string }
+        sourceId: { type: string }
+        sourceVersion: { type: [integer, 'null'] }
+        occurredAt: { type: string, format: date-time }
+        summary: { type: string }
+    Insight:
+      type: object
+      required: [id, companyCode, insightType, subjectType, subjectId, status, modelVersion, generatedAt, version]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        insightType: { type: string, enum: [INTERACTION_SUMMARY, NEXT_ACTION, DUPLICATE_LEAD] }
+        subjectType: { type: string }
+        subjectId: { type: string, format: uuid }
+        content: { type: string }
+        confidence: { type: [number, 'null'], minimum: 0, maximum: 1 }
+        modelVersion: { type: string }
+        status: { type: string, enum: [PROPOSED, ACCEPTED, REJECTED, EXPIRED] }
+        generatedAt: { type: string, format: date-time }
+        reviewedBy: { type: [string, 'null'] }
+        version: { type: integer }
+    RejectInsight:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }

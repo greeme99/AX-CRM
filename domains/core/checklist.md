@@ -1,0 +1,42 @@
+# CHECKLIST (core)
+
+## G0
+
+- [x] 사용자 승인 계획을 작업 기준선으로 기록.
+- [x] AX-Platform·ERP·QMS 소유권 기준 확인.
+- [x] G0 task-plan 작성.
+- [x] Domain Context와 Context Map Candidate 작성.
+- [x] Aggregate·상태전이·불변식 Candidate 작성.
+- [x] 사용자 승인 기반 임시 개인정보 보존·삭제 차단 정책 확정.
+- [x] 사용자 승인 기반 임시 역할·직무분리 확정.
+- [x] OpenAPI 3.1 정적 검증.
+- [x] Event Proposal 정적 검증과 Platform Team 등록 요청서 작성.
+- [x] E2E 시나리오 Candidate 작성.
+- [x] 사용자 승인 기반 Domain·계약·E2E G0~G3 착수.
+- [x] Claude 주 책임자·EA 사후 추인. 06 ADR-018.
+
+## G1 이후
+
+- [x] 사용자 승인 G0 Gate 종료 후 Executor 착수.
+- [x] Backend 골격 검증.
+- [x] Sales Engagement 검증.
+- [x] ERP Handoff·Customer 360 Mock·Shadow 검증.
+- [x] Customer Service·Claim·QMS Mock·Shadow 연계 검증.
+- [x] AI Mock 계약 검증.
+- [ ] Unified Portal Shell 승인 후 Web 착수.
+- [x] G3 Mock·Shadow Pilot 준비와 Runbook 검증.
+- [ ] G4 Gate 6 Evaluator Pass.
+
+## 비간섭
+
+- [x] Claude 소유 `CLAUDE.md`, `.claude/`, `agents/` 무변경.
+- [x] `AX-Platform/platform/packages` 무변경.
+- [x] ERP·QMS·WMS 코드·DB·계약 무변경.
+- [x] 사용자 홈 전역 설정 무변경.
+- [x] CRM·ERP·QMS·WMS·PLM 타입검사·빌드 또는 관용 테스트 통과.
+
+## 2026-07-21 승인 후 Pending 정리
+
+- [x] ADR-018 비준 결과를 G0 승인 문서에 반영.
+- [x] Wave 1 동결을 유지한 상태로 CRM 계약·테스트 회귀검증.
+- [x] 처리 결과와 잔여 동결 항목을 Context Notes에 기록.

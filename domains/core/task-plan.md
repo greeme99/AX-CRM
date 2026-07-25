@@ -1,0 +1,59 @@
+# TASK PLAN (core)
+
+## 목표
+
+AX-CRM을 AX-Platform 표준을 따르는 P3 Platform-Native CRM·Customer Service Core Domain으로 구축한다. 제품 코드 착수 전 G0에서 업무 소유권, 상태전이, 역할, 개인정보 정책, API·Event 계약과 통합 경계를 승인한다.
+
+## 기준선
+
+- 사용자가 2026-07-19 승인한 「AX-Platform 기반 AX-CRM 구축 계획」.
+- `Project_document/05_통합개발계획서_Enterprise_Digital_Platform_v1.md` v1.3.
+- `Project_document/06_Platform_Standard_ADR_v1.md` v1.5 Approved/Baselined.
+- `Project_document/12_ERP_Core_착수_v1.md`의 ERP 고객·견적·수주 소유권.
+- `AX-QMS/domains/core/g0-development-plan.md`의 CRM Claim·QMS 품질조사 경계.
+
+## 실행 단계
+
+### G0. Business·Domain·Contract 승인
+
+1. Lead-to-Order와 Service-to-Resolution 프로세스를 정의한다.
+2. CRM·ERP·QMS·WMS·EIS Context Map과 데이터 소유권을 확정한다.
+3. Aggregate, 상태전이, 역할·직무분리, 개인정보 보존정책을 확정한다.
+4. OpenAPI 3.1과 CRM Event Proposal을 정적 검증한다.
+5. E2E 시나리오와 Gate 6 완료 조건을 확정한다.
+6. 사용자·Claude 주 책임자·EA 승인을 받아 G0를 종료한다.
+
+### G1. Platform-Native Backend 골격
+
+G0 종료 후에만 `AX-Platform/platform/apps/crm`과 PostgreSQL `crm` 스키마를 만든다. NestJS 10, Prisma 6, OIDC/RBAC, RFC 9457, DB 멱등성, AuditLog, Transactional Outbox, Inbox와 Health를 구성한다.
+
+### G2. 업무 수직기능
+
+1. Lead·Contact·Opportunity·Interaction.
+2. ERP 견적·수주 Handoff와 Customer 360 Projection.
+3. Service Request·SLA·Customer Claim·QMS 연계.
+4. Human-in-the-loop AI Insight Mock 계약.
+5. Unified Portal Shell 승인 후 CRM Web.
+
+### G3. 통합 Pilot
+
+ERP·QMS 연계를 Mock Contract, Shadow Event, 실제 Adapter 순서로 전환하고 제한된 영업·서비스·품질 사용자로 Pilot을 수행한다.
+
+### G4. Gate 6
+
+Lead-to-Order와 Service-to-Resolution E2E, 계약, 보안, 감사, 멱등성, 장애 재처리, 운영 Runbook과 Rollback 증적을 승인한다.
+
+## 현재 상태
+
+- G0는 사용자 명시 승인에 따라 `User-Authorized Pass for G0~G3`로 종료했다.
+- G1 Backend 골격과 G2 Sales·Service·Claim·Customer360·AI Mock을 구현했다.
+- G3는 실 외부 전송 없이 Mock Contract와 Shadow Outbox·Inbox 재처리까지 구현·검증했다.
+- Unified Portal Shell 버전 미승인으로 CRM Web은 착수하지 않았다.
+- Claude·EA 추인은 06 ADR-018로 완료됐다. 개인정보·역할 정책과 ERP·QMS 실 Adapter 운영 계약은 Governance Debt로 유지한다.
+- G4 Gate 6, 운영 DB Migration, 실 Broker·Adapter와 제한 사용자 Pilot은 미착수다.
+
+## 완료 조건
+
+- G0 사용자 승인 기록과 사후 추인 요청이 존재한다.
+- G1~G3 Mock·Shadow 단계는 테스트·타입체크·빌드·비간섭 회귀검사를 통과한다.
+- `AX-Platform/platform/packages`, ERP·QMS·WMS 소유 코드를 직접 수정하지 않는다.

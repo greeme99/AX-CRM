@@ -1,0 +1,50 @@
+# CONTEXT NOTES (core)
+
+작업 중 결정과 근거를 append한다. (전역 CLAUDE.md §7)
+
+## 2026-07-19
+
+- 사용자가 「AX-Platform 기반 AX-CRM 구축 계획」의 구현을 요청했다.
+- 확정 제품 방향은 균형형 CRM, 내부 기록·수신 API, ERP 견적·수주 소유, Backend 우선 2단계, Human-in-the-loop 보조형 AI다.
+- CRM은 Lead·Opportunity·Contact·Interaction·Service Request·Customer Claim 접수를 소유한다.
+- ERP는 정식 고객·신용·가격·견적·수주·청구 원본을 소유하고 QMS는 품질조사·NCR·CAPA·8D 원본을 소유한다.
+- 중앙 ADR에는 CRM G0 승인이 없고 `AX-CRM/domains/core`는 템플릿 상태였다.
+- 사용자 승인은 G0 작성 근거로 기록한다. 계획에 명시된 Claude·EA 추인, 개인정보 보존정책, 역할·직무분리, ERP·QMS 계약 승인이 없으므로 G1 제품 코드 착수는 차단한다.
+- `project-workflow`와 `ponytail`을 적용해 초기 Microservice, 독립 Web, 외부 채널 Connector와 자동 의사결정 AI를 제외한다.
+- G0 Candidate로 Context Map, 데이터 소유권, 상태전이, OpenAPI, Event Proposal, E2E 시나리오, Platform 요청서와 추인 요청서를 작성했다.
+- OpenAPI 34개 Operation, 내부 Reference 163개, 쓰기 API 21개 멱등성, CRM 발행 Event 9종 검증이 통과했다.
+- Learning Loop 구조 검증이 통과했고 승인 전 `apps/crm`·`apps/crm-web`이 생성되지 않았음을 확인했다.
+- `ponytail-review`에서 중복 Event 설명 문서를 제거하고 상세 YAML과 등록 요청서만 유지했다.
+- Evaluator 판정은 `Conditional Pass for Ratification`이며 개인정보·역할·ERP·QMS 계약·Claude·EA 승인이 G1 차단 조건이다.
+- 사용자가 Claude 토큰 리프레시 대기 기간에 사용자 승인을 전제로 G0~G3 개발을 진행하도록 명시적으로 지시했다.
+- 권한 우선순위 1을 근거로 G0 Gate를 `User-Authorized Pass for G0~G3`로 전환했다. Claude·EA 추인과 ERP·QMS Owner 계약은 Governance Debt로 유지한다.
+- 개인정보 Hard Delete·Export와 실 외부 전송은 차단하고 Mock·Shadow Adapter까지만 허용한다.
+- `AX-Platform/platform/apps/crm`에 NestJS 10·Prisma 6·PostgreSQL `crm` Schema 기반 Backend를 만들었다.
+- G1 공통기능은 OIDC·CRM RBAC·회사 경계, RFC 9457, DB 멱등성, 낙관적 Version, AuditLog, Transactional Outbox, Inbox와 Health·Readiness다.
+- G2는 Lead·Contact·Opportunity·Interaction, ERP Handoff, Service Request·SLA, Customer Claim·QMS 인계, Customer 360 Projection과 Human-in-the-loop AI Mock을 포함한다.
+- ERP·QMS·WMS 소비 Event는 Mock·Shadow에만 사용한다. Outbox Relay는 네트워크를 호출하지 않고 `liveExternalDelivery: false` 증적만 남긴다.
+- CRM 타입검사·빌드와 17개 테스트가 통과했다. OpenAPI 34개 Operation·21개 쓰기 멱등성·163개 Reference와 CRM Event 9종 검증도 통과했다.
+- 완료 감사에서 ERP Customer 없이도 가능한 Opportunity `WON`과 Event 필수 필드의 불일치를 발견해 `erpCustomerId`를 선택 필드로 정정했다. ERP Handoff에는 계속 필수다.
+- Opportunity 예상금액은 Decimal(18,4) 범위의 0 이상 문자열만 허용하도록 DTO와 OpenAPI를 일치시켰다.
+- QMS 5개, WMS 23개, PLM 35개 관용 테스트가 통과했고 ERP 타입검사·빌드가 통과했다.
+- ERP와 WMS가 기본 Prisma Client 출력 경로를 공유하는 기존 충돌을 발견했다. 각 Owner Client를 순차 생성해 회귀검사를 분리했고, WMS Client를 마지막으로 복원했다. 다른 시스템 소스·Schema·계약은 수정하지 않았다.
+- Workspace 의존성 복구는 `pnpm install --ignore-scripts`로 수행했다. 기존 `pnpm-workspace.yaml`의 `allowBuilds` placeholder는 플랫폼 소유이므로 수정하지 않았다.
+- `ponytail-review` 결과 삭제할 투기적 추상화나 중복 의존성이 없어 `Lean already. Ship.`으로 판정했다.
+
+## 2026-07-19 [비준 완료 — Claude 주 책임자 + EA] CRM G0 (06 ADR-018)
+
+배포(apps/crm·스키마 crm)·소유권(Lead·Opportunity·Contact·Interaction·Service Request·클레임 접수)·경계(고객마스터/가격/견적/수주/청구=ERP, 품질 판정=QMS) 모두 05 §3.2와 정합해 승인. 06 ADR-018로 Baselined.
+
+**Platform Team 처리 완료.** CRM 발행 9종을 중앙 카탈로그에 등록(`packages/event-schema/src/crm-events.ts`, v0.5.0). CRM이 필요로 한 ERP 회신 2종(`erp.customer.updated.v1`·`erp.crm-handoff.completed.v1`)도 ERP 계약으로 등록 — 발행 구현은 ERP(Claude) backlog.
+
+**[정정 반영 요청]** CRM이 소비 선언한 `com.ax.qms.customer-claim.status-changed.v1`이 QMS 발행 목록에 없었다. QMS 발행 이벤트로 확정·등록했으니 CRM 소비 계약은 그대로 유효하다. 추가 조치 불필요.
+
+**G1 착수 선행조건.** 개인정보 보존·삭제·Export 정책 승인, CRM 역할·직무분리·민감도 정책 승인. 이 2건 승인 전에는 apps/crm 착수 금지.
+
+## 2026-07-21. 승인 후 Pending 정리 착수
+
+- 06 ADR-018의 Claude 주 책임자·EA 비준 완료 기록을 미반영 체크리스트와 G0 승인 문서에 동기화한다.
+- 06 ADR-020에 따라 Wave 1 완료 증적 전 Web·G4·실 Adapter 신규 착수는 제외하고 기존 계약과 Backend 회귀검증만 수행한다.
+- ADR-018 비준 상태를 `checklist.md`, `g0-approval.md`, `g0-development-plan.md`, `task-plan.md`에 반영했다.
+- CRM TypeScript strict, Nest build와 테스트 17건이 통과했다.
+- 잔여 Pending은 개인정보·역할 정책, Unified Portal Shell, 실 Adapter·Pilot과 G4이며 Wave 1 완료 및 별도 승인 전 착수하지 않는다.
