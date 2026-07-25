@@ -47,3 +47,9 @@
 - [x] ERP·QMS의 즉시 소비 대상과 EIS 후속 소비 후보 분리.
 - [x] 소비자 없는 이벤트의 발행 보류를 명시.
 - [x] `AX-CRM/context-notes.md`에 9종 회신 기록.
+
+## 2026-07-25 R-3-1 소비자 엔드포인트 계약 초안
+
+- [x] CRM 소비자 확정 2종의 Payload와 Owner 경계 대조.
+- [x] 제안 수신 경로·CloudEvents Envelope·Inbox 멱등·응답 상태 작성.
+- [x] Catalog와 타 도메인 코드를 변경하지 않고 승인 필요사항 기록.
