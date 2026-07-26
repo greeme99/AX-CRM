@@ -48,3 +48,16 @@
 - ADR-018 비준 상태를 `checklist.md`, `g0-approval.md`, `g0-development-plan.md`, `task-plan.md`에 반영했다.
 - CRM TypeScript strict, Nest build와 테스트 17건이 통과했다.
 - 잔여 Pending은 개인정보·역할 정책, Unified Portal Shell, 실 Adapter·Pilot과 G4이며 Wave 1 완료 및 별도 승인 전 착수하지 않는다.
+
+## 2026-07-26 R-6 Event Archive CRM 착수
+
+- 문서 26 §3.1·§5를 기준선으로 사용한다. Archive는 소비자가 아니므로 CRM Event의 소비자 수·부채 등급·G3 Shadow 범위는 변하지 않는다.
+- 기존 `relayShadow`는 업무 전달 증적 경계로 유지한다. Archive 재시도는 별도 배치에서 `archived_at`만 갱신하며 `published_at`·`attempts`를 공유하지 않는다.
+- 문서 26 §9.3의 CRM 개인정보 보관 승인 전제는 유지한다. 개발 환경의 전송 검증은 `AUTH_MODE=dual`에 한정하고, 운영 활성화는 개인정보 정책과 도메인 서비스 IAM 계약이 확정된 뒤다.
+
+## 2026-07-26 R-6 Event Archive CRM 정적 검증
+
+- CRM Outbox Prisma에 `archivedAt`을 추가하고, `ArchiveRelay`를 기존 `relayShadow`와 분리해 2초 주기로 실행한다. Archive 전달은 `archived_at`만 갱신한다.
+- Archive HTTP 503은 상태를 갱신하지 않고, 200 재시도는 `archivedAt`만 갱신하는 테스트로 고정했다. Shadow의 `publishedAt`·`attempts` 계약은 변경하지 않았다.
+- Prisma validate와 CRM build·테스트 19건이 통과했다.
+- 개인정보 보관 정책과 CRM 전용 서비스 계정 IAM 기준선이 승인되기 전에는 운영 Archive를 활성화하지 않는다. Archive는 P-B9상 소비자가 아니다.

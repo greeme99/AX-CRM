@@ -53,3 +53,11 @@
 - [x] CRM 소비자 확정 2종의 Payload와 Owner 경계 대조.
 - [x] 제안 수신 경로·CloudEvents Envelope·Inbox 멱등·응답 상태 작성.
 - [x] Catalog와 타 도메인 코드를 변경하지 않고 승인 필요사항 기록.
+
+## 2026-07-26 R-6 Event Archive CRM 배선
+
+- [x] Outbox `archived_at` Prisma 모델 정합화.
+- [x] Shadow 업무 릴레이와 독립된 Archive 재시도 배치 구현.
+- [x] Archive 실패가 Shadow 업무 상태·attempts를 변경하지 않는 테스트.
+- [x] 설정·Readiness·Prisma·타입검사·빌드 검증.
+- [x] P-B9 비소비자 원칙과 개인정보 정책 보류를 Context Notes에 기록.

@@ -69,3 +69,10 @@ Lead-to-Order와 Service-to-Resolution E2E, 계약, 보안, 감사, 멱등성, �
 1. 소비자 확정 CRM 발행 2종의 Payload와 ERP·QMS 소유권을 대조한다. 검증은 수신이 원본 업무를 직접 확정하지 않는 것으로 한다.
 2. 수신 경로, CloudEvents 요청 필드, Inbox 멱등 키와 응답 상태를 초안으로 작성한다. 검증은 at-least-once 재전송과 4xx 비재시도 기준이 남는 것으로 한다.
 3. 초안과 승인 필요사항을 CRM Context Notes에 회신한다. 검증은 중앙 Catalog와 타 도메인 코드를 변경하지 않은 것으로 한다.
+
+## 2026-07-26 R-6 Event Archive CRM 배선 계획
+
+1. `crm.outbox`의 `archived_at` 상태를 Prisma에 추가한다. 검증은 Prisma validate로 한다.
+2. G3 Shadow 업무 릴레이와 독립된 Archive 재시도 배치를 추가한다. 검증은 Archive 실패가 Shadow `published_at`·`attempts`를 바꾸지 않는 것으로 한다.
+3. `ARCHIVE_URL` 설정과 Readiness 적체 관측을 추가한다. 검증은 production URL 누락 거부와 관련 회귀 테스트로 한다.
+4. Archive는 개인정보 정책 승인 전 CRM Event 보관을 허용하지 않는 문서 26 §9.3의 정책 결정을 침해하지 않는다. 이번 코드는 보관 전송 기능만 제공하고 실 운영 활성화는 해당 승인 이후다.
