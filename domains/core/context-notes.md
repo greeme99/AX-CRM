@@ -61,3 +61,8 @@
 - Archive HTTP 503은 상태를 갱신하지 않고, 200 재시도는 `archivedAt`만 갱신하는 테스트로 고정했다. Shadow의 `publishedAt`·`attempts` 계약은 변경하지 않았다.
 - Prisma validate와 CRM build·테스트 19건이 통과했다.
 - 개인정보 보관 정책과 CRM 전용 서비스 계정 IAM 기준선이 승인되기 전에는 운영 Archive를 활성화하지 않는다. Archive는 P-B9상 소비자가 아니다.
+
+## 2026-07-26 R-6 Archive IAM 정합화
+
+- Claude가 확정한 `svc-event-archive` 서비스계정 기준에 맞춰 Archive Relay를 client_credentials 토큰과 exp-30s 캐시 방식으로 정합화했다. CRM 포트는 Archive 4050과 충돌해 런타임 기동은 하지 않았다.
+- CRM 개인정보 보관 정책 승인 전제는 유지한다.
