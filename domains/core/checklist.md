@@ -61,3 +61,11 @@
 - [x] Archive 실패가 Shadow 업무 상태·attempts를 변경하지 않는 테스트.
 - [x] 설정·Readiness·Prisma·타입검사·빌드 검증.
 - [x] P-B9 비소비자 원칙과 개인정보 정책 보류를 Context Notes에 기록.
+
+## 2026-07-29 CRM Web Workbench
+
+- [x] `apps/crm-web` Next.js 앱과 CRM API 동일 출처 프록시를 만든다.
+- [x] Lead 조회·생성과 승인된 자격전환 화면을 구현한다.
+- [x] Opportunity 전진 Stage 전환과 Service Request·Claim 현황 조회를 구현한다.
+- [x] 타입 검사·프로덕션 빌드·로컬 Web 및 프록시 응답을 확인한다.
+- [ ] 변경 사항을 논리 단위 커밋으로 남긴다.

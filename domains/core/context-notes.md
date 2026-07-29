@@ -66,3 +66,14 @@
 
 - Claude가 확정한 `svc-event-archive` 서비스계정 기준에 맞춰 Archive Relay를 client_credentials 토큰과 exp-30s 캐시 방식으로 정합화했다. CRM 포트는 Archive 4050과 충돌해 런타임 기동은 하지 않았다.
 - CRM 개인정보 보관 정책 승인 전제는 유지한다.
+
+## 2026-07-29 CRM Web Workbench 착수
+
+- 사용자 승인으로 CRM Web을 별도 작업으로 착수한다. Context의 Web 별도 Gate는 이번 사용자 승인으로 Workbench 범위에 한해 해소한다.
+- 범위는 Lead 생성·자격전환, Opportunity의 승인된 전진 Stage 전환과 Service Request·Customer Claim 현황 조회다.
+- ERP Handoff, QMS Claim 인계·종결, Contact 개인정보 변경은 제외한다. 외부 원본과 민감 개인정보 경계를 Web에서 확장하지 않는다.
+- CRM API가 CORS를 열지 않으므로 Next.js 서버 측 고정 업스트림 프록시를 둔다. Access Token은 브라우저 세션에만 두며 비밀·암호·토큰을 코드나 문서에 기록하지 않는다.
+- 중앙 버전 고정 부재에 따라 PLM·WMS Web과 동일한 Next 16.2.10·React 19.2.4·Tailwind 4를 사용한다. 개발 포트는 API 4060과 구분되는 3003으로 둔다.
+- 구현: `apps/crm-web`에 Lead·Opportunity Workbench와 `/api/crm/[...path]` 고정 업스트림 프록시를 추가했다. 프록시는 Authorization·Idempotency-Key·If-Match-Version만 전달한다.
+- 검증: `pnpm --filter @ax/crm-web typecheck`, `pnpm --filter @ax/crm-web build`가 통과했다. `http://127.0.0.1:3003/`, `/api/crm/health`, `/api/crm/leads?size=1`는 모두 200이다.
+- 런타임: 최종 프로덕션 빌드를 포트 3003에서 실행했다. Web은 CRM API 4060의 인증·회사경계·업무 역할 정책을 변경하지 않는다.

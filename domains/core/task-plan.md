@@ -76,3 +76,11 @@ Lead-to-Order와 Service-to-Resolution E2E, 계약, 보안, 감사, 멱등성, �
 2. G3 Shadow 업무 릴레이와 독립된 Archive 재시도 배치를 추가한다. 검증은 Archive 실패가 Shadow `published_at`·`attempts`를 바꾸지 않는 것으로 한다.
 3. `ARCHIVE_URL` 설정과 Readiness 적체 관측을 추가한다. 검증은 production URL 누락 거부와 관련 회귀 테스트로 한다.
 4. Archive는 개인정보 정책 승인 전 CRM Event 보관을 허용하지 않는 문서 26 §9.3의 정책 결정을 침해하지 않는다. 이번 코드는 보관 전송 기능만 제공하고 실 운영 활성화는 해당 승인 이후다.
+
+## 2026-07-29 CRM Web Workbench 계획
+
+1. `apps/crm-web`에 CRM API 4060을 사용하는 독립 Next.js Workbench를 신설한다. 기존 CRM API와 Unified Portal Shell은 변경하지 않는다.
+2. Next.js 동일 출처 프록시를 통해 고정된 CRM API만 호출한다. Bearer 토큰은 브라우저 `sessionStorage`에만 보관하고 서버·저장소에 비밀을 두지 않는다.
+3. Lead 조회·생성과 NEW→QUALIFYING→QUALIFIED 전환, Opportunity 조회와 승인된 전진 Stage 전환을 제공한다. 모든 쓰기에는 Idempotency-Key와 현재 Version을 보낸다.
+4. Service Request와 Customer Claim은 현황 조회만 제공한다. ERP Handoff, QMS 인계, Claim 종결, 개인정보 Contact 변경은 별도 업무 승인 전까지 구현하지 않는다.
+5. PLM·WMS Web과 같은 Next 16.2.10·React 19.2.4·Tailwind 4를 사용한다. TypeScript 검사·프로덕션 빌드·로컬 Web과 프록시 응답을 검증한다.
