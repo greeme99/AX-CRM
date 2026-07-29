@@ -84,3 +84,8 @@ Lead-to-Order와 Service-to-Resolution E2E, 계약, 보안, 감사, 멱등성, �
 3. Lead 조회·생성과 NEW→QUALIFYING→QUALIFIED 전환, Opportunity 조회와 승인된 전진 Stage 전환을 제공한다. 모든 쓰기에는 Idempotency-Key와 현재 Version을 보낸다.
 4. Service Request와 Customer Claim은 현황 조회만 제공한다. ERP Handoff, QMS 인계, Claim 종결, 개인정보 Contact 변경은 별도 업무 승인 전까지 구현하지 않는다.
 5. PLM·WMS Web과 같은 Next 16.2.10·React 19.2.4·Tailwind 4를 사용한다. TypeScript 검사·프로덕션 빌드·로컬 Web과 프록시 응답을 검증한다.
+
+## 2026-07-29 MES 룩앤필 정렬 계획
+
+1. 제공된 MES 화면을 기준으로 2단 네이비 헤더, 좌측 CRM 메뉴, 밝은 업무 캔버스와 상태 KPI 카드를 적용한다. 검증은 Lead·Opportunity API 호출과 토큰 보관이 변하지 않는 것으로 한다.
+2. 플랫폼 공용 패키지 없이 CRM Web 컴포넌트와 CSS만 수정한다. 검증은 TypeScript strict·Next.js build·로컬 화면 확인으로 한다.

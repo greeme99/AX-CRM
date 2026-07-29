@@ -77,3 +77,13 @@
 - 구현: `apps/crm-web`에 Lead·Opportunity Workbench와 `/api/crm/[...path]` 고정 업스트림 프록시를 추가했다. 프록시는 Authorization·Idempotency-Key·If-Match-Version만 전달한다.
 - 검증: `pnpm --filter @ax/crm-web typecheck`, `pnpm --filter @ax/crm-web build`가 통과했다. `http://127.0.0.1:3003/`, `/api/crm/health`, `/api/crm/leads?size=1`는 모두 200이다.
 - 런타임: 최종 프로덕션 빌드를 포트 3003에서 실행했다. Web은 CRM API 4060의 인증·회사경계·업무 역할 정책을 변경하지 않는다.
+
+## 2026-07-29 MES 룩앤필 정렬 착수
+
+- 사용자가 제공한 MES 화면과 동일한 업무 포털 룩앤필을 PLM·WMS·CRM·QMS Web에 적용하도록 명시 승인했다.
+
+## 2026-07-29 MES 룩앤필 정렬 완료
+
+- CRM Web에 2단 네이비 헤더, CRM 좌측 업무 메뉴, 밝은 캔버스와 상태 KPI 카드 스타일을 적용했다. Lead·Opportunity API와 브라우저 세션 토큰 보관 방식은 변경하지 않았다.
+- `pnpm --filter @ax/crm-web typecheck`, 프로덕션 빌드, Learning Loop, 포트 3003 렌더링을 확인했다. Ponytail 검토 결과 신규 의존성·공용 추상화 없이 기존 앱 범위만 바꾼 최소 변경이므로 `Lean already. Ship.`으로 판정했다.
+- 이번 CRM 변경은 Web 레이아웃·CSS에 한정한다. API 프록시, Lead·Opportunity 업무, OIDC 토큰 세션 보관, Event·DB·도메인 계약은 변경하지 않는다.

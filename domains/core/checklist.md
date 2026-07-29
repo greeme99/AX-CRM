@@ -69,3 +69,9 @@
 - [x] Opportunity 전진 Stage 전환과 Service Request·Claim 현황 조회를 구현한다.
 - [x] 타입 검사·프로덕션 빌드·로컬 Web 및 프록시 응답을 확인한다.
 - [x] 변경 사항을 논리 단위 커밋으로 남긴다. `db9ea4a`
+
+## 2026-07-29 MES 룩앤필 정렬
+
+- [x] MES 기준 헤더·좌측 메뉴·업무 캔버스·KPI 카드 적용.
+- [x] CRM Lead·Opportunity 업무 흐름 유지 확인.
+- [x] 타입검사·빌드·로컬 화면 확인과 결과 기록.
