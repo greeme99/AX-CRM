@@ -1,0 +1,513 @@
+// Lead·Contact·Opportunity·Interaction·Customer 360 영업 API (Lead-to-Order 수직기능).
+use std::collections::HashMap;
+
+use axum::{
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::PgExecutor;
+use uuid::Uuid;
+
+use crate::{
+    auth::Actor,
+    db::{amount, audit, camel, currency, email, event, iso_date, new_id, one_of, opt_text, text, version, OPP_ROW, ROW},
+    policy,
+    problem::{problem, ApiResult, Body},
+    App,
+};
+
+pub const SALES: &[&str] = &["crm:sales-representative", "crm:sales-manager"];
+pub const SALES_MANAGER: &[&str] = &["crm:sales-manager"];
+pub const CONTACT_WRITERS: &[&str] = &["crm:sales-representative", "crm:sales-manager", "crm:service-agent", "crm:service-manager"];
+
+pub type Q = Query<HashMap<String, String>>;
+
+pub fn out(status: StatusCode, value: Value) -> ApiResult<Response> {
+    Ok((status, Json(camel(value))).into_response())
+}
+
+pub fn page(q: &HashMap<String, String>) -> (i64, i64) {
+    let int = |k: &str, d: i64| q.get(k).and_then(|v| v.parse::<i64>().ok()).filter(|v| *v > 0).unwrap_or(d);
+    (int("page", 1), int("size", 50).min(100))
+}
+
+pub fn status_filter(q: &HashMap<String, String>, allowed: &[&str]) -> ApiResult<Option<String>> {
+    q.get("status").map(|s| one_of("status", s, allowed).map(|_| s.clone())).transpose()
+}
+
+pub fn uuid_filter(q: &HashMap<String, String>, key: &str) -> ApiResult<Option<Uuid>> {
+    q.get(key).map(|v| Uuid::parse_str(v).map_err(|_| problem(400, "Invalid request").detail(format!("{key} must be a UUID")))).transpose()
+}
+
+/// 회사 경계 안의 단건 조회. 없으면 404.
+pub async fn find(ex: impl PgExecutor<'_>, expr: &str, table: &str, label: &str, id: Uuid, company: &str) -> ApiResult<Value> {
+    sqlx::query_scalar::<_, Value>(&format!("select {expr} from crm.{table} t where id=$1 and company_code=$2"))
+        .bind(id)
+        .bind(company)
+        .fetch_optional(ex)
+        .await?
+        .ok_or_else(|| problem(404, format!("{label} not found")))
+}
+
+pub fn s<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+pub fn conflict(affected: u64, label: &str) -> ApiResult<()> {
+    if affected == 1 { Ok(()) } else { Err(problem(409, format!("{label} version conflict"))) }
+}
+
+const LEAD_STATUS: &[&str] = &["NEW", "QUALIFYING", "QUALIFIED", "CONVERTED", "DISQUALIFIED"];
+const OPP_STATUS: &[&str] = &["OPEN", "WON", "LOST"];
+
+// ---------- Lead ----------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeadInput {
+    prospect_name: Option<String>,
+    contact_name: Option<String>,
+    email: Option<String>,
+    phone: Option<String>,
+    source: Option<String>,
+}
+
+impl LeadInput {
+    fn check(&self, create: bool) -> ApiResult<()> {
+        match (&self.prospect_name, create) {
+            (Some(n), _) => text("prospectName", n, 1, 200)?,
+            (None, true) => text("prospectName", "", 1, 200)?,
+            _ => {}
+        }
+        opt_text("contactName", &self.contact_name, 100)?;
+        email(&self.email)?;
+        opt_text("phone", &self.phone, 50)?;
+        opt_text("source", &self.source, 50)
+    }
+}
+
+pub async fn list_leads(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
+    actor.read()?;
+    let status = status_filter(&q, LEAD_STATUS)?;
+    let (page, size) = page(&q);
+    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.leads t where company_code=$1 and ($2::text is null or status::text=$2) order by created_at desc limit $3 offset $4")
+        .bind(&actor.company_code).bind(&status).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar("select count(*) from crm.leads where company_code=$1 and ($2::text is null or status::text=$2)")
+        .bind(&actor.company_code).bind(&status).fetch_one(&a.pool).await?;
+    out(StatusCode::OK, json!({ "items": camel(Value::Array(items)), "page": page, "size": size, "total": total }))
+}
+
+pub async fn get_lead(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    actor.read()?;
+    out(StatusCode::OK, find(&a.pool, ROW, "leads", "Lead", id, &actor.company_code).await?)
+}
+
+pub async fn create_lead(State(a): State<App>, actor: Actor, Body(d): Body<LeadInput>) -> ApiResult<Response> {
+    actor.require(SALES)?;
+    d.check(true)?;
+    let id = new_id();
+    let duplicate: Option<Uuid> = sqlx::query_scalar("select id from crm.leads where company_code=$1 and status in ('NEW','QUALIFYING','QUALIFIED') and (lower(prospect_name)=lower($2) or ($3::text is not null and lower(email)=lower($3))) limit 1")
+        .bind(&actor.company_code).bind(&d.prospect_name).bind(&d.email).fetch_optional(&a.pool).await?;
+    let mut tx = a.pool.begin().await?;
+    sqlx::query("insert into crm.leads(id,company_code,prospect_name,contact_name,email,phone,source,owner_id) values($1,$2,$3,$4,$5,$6,$7,$8)")
+        .bind(id).bind(&actor.company_code).bind(&d.prospect_name).bind(&d.contact_name).bind(&d.email).bind(&d.phone).bind(&d.source).bind(&actor.actor_id)
+        .execute(&mut *tx).await?;
+    audit(&mut *tx, &actor, "LEAD_CREATED", "Lead", id, None).await?;
+    if let (Some(dup), true) = (duplicate, a.cfg.ai_mock) {
+        insight(&mut *tx, &actor.company_code, "DUPLICATE_LEAD", "Lead", id, json!([{ "leadId": dup }]), &format!("기존 Lead {dup}와 중복 가능성이 있습니다."), "0.8").await?;
+    }
+    let row = find(&mut *tx, ROW, "leads", "Lead", id, &actor.company_code).await?;
+    tx.commit().await?;
+    out(StatusCode::CREATED, row)
+}
+
+pub async fn update_lead(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<LeadInput>) -> ApiResult<Response> {
+    actor.require(SALES)?;
+    d.check(false)?;
+    let current = find(&a.pool, ROW, "leads", "Lead", id, &actor.company_code).await?;
+    let v = version(&h)?;
+    if matches!(s(&current, "status"), "CONVERTED" | "DISQUALIFIED") {
+        return Err(problem(409, "Terminal Lead is immutable"));
+    }
+    let r = sqlx::query("update crm.leads set prospect_name=coalesce($4,prospect_name),contact_name=coalesce($5,contact_name),email=coalesce($6,email),phone=coalesce($7,phone),source=coalesce($8,source),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).bind(&d.prospect_name).bind(&d.contact_name).bind(&d.email).bind(&d.phone).bind(&d.source)
+        .execute(&a.pool).await?;
+    conflict(r.rows_affected(), "Lead")?;
+    audit(&a.pool, &actor, "LEAD_UPDATED", "Lead", id, None).await?;
+    out(StatusCode::OK, find(&a.pool, ROW, "leads", "Lead", id, &actor.company_code).await?)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Qualify {
+    decision: String,
+    reason: Option<String>,
+}
+
+pub async fn qualify_lead(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<Qualify>) -> ApiResult<Response> {
+    actor.require(SALES)?;
+    one_of("decision", &d.decision, &["START", "QUALIFY", "DISQUALIFY"])?;
+    opt_text("reason", &d.reason, 500)?;
+    let current = find(&a.pool, ROW, "leads", "Lead", id, &actor.company_code).await?;
+    let v = version(&h)?;
+    let next = match d.decision.as_str() { "START" => "QUALIFYING", "QUALIFY" => "QUALIFIED", _ => "DISQUALIFIED" };
+    let from = s(&current, "status");
+    if !policy::can_transition(policy::LEAD, from, next) {
+        return Err(problem(409, "Invalid Lead transition").detail(format!("{from} -> {next}")));
+    }
+    if next == "DISQUALIFIED" && d.reason.as_deref().is_none_or(str::is_empty) {
+        return Err(problem(400, "Disqualification reason required"));
+    }
+    let mut tx = a.pool.begin().await?;
+    let r = sqlx::query("update crm.leads set status=$4::crm.\"LeadStatus\",disqualify_reason=$5,version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).bind(next).bind(if next == "DISQUALIFIED" { d.reason.as_deref() } else { None })
+        .execute(&mut *tx).await?;
+    conflict(r.rows_affected(), "Lead")?;
+    audit(&mut *tx, &actor, &format!("LEAD_{next}"), "Lead", id, d.reason.as_deref()).await?;
+    if next == "QUALIFIED" {
+        event(&mut *tx, "com.ax.crm.lead.qualified.v1", json!({ "leadId": id, "prospectName": s(&current, "prospect_name"), "qualifiedAt": chrono::Utc::now(), "companyCode": actor.company_code })).await?;
+    }
+    let row = find(&mut *tx, ROW, "leads", "Lead", id, &actor.company_code).await?;
+    tx.commit().await?;
+    out(StatusCode::OK, row)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Convert {
+    erp_customer_id: Option<Uuid>,
+    opportunity_name: String,
+    expected_amount: Option<String>,
+    currency: String,
+    expected_close_date: Option<String>,
+}
+
+pub async fn convert_lead(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<Convert>) -> ApiResult<Response> {
+    actor.require(SALES)?;
+    text("opportunityName", &d.opportunity_name, 1, 200)?;
+    amount(&d.expected_amount)?;
+    let cur = currency(&d.currency)?;
+    if let Some(date) = &d.expected_close_date { iso_date("expectedCloseDate", date)?; }
+    let lead = find(&a.pool, ROW, "leads", "Lead", id, &actor.company_code).await?;
+    let v = version(&h)?;
+    if !policy::can_transition(policy::LEAD, s(&lead, "status"), "CONVERTED") {
+        return Err(problem(409, "Only QUALIFIED Lead can be converted"));
+    }
+    let (contact_id, opp_id) = (new_id(), new_id());
+    let mut tx = a.pool.begin().await?;
+    let r = sqlx::query("update crm.leads set status='CONVERTED',converted_at=now(),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).execute(&mut *tx).await?;
+    conflict(r.rows_affected(), "Lead")?;
+    let full_name = lead.get("contact_name").and_then(Value::as_str).unwrap_or(s(&lead, "prospect_name"));
+    sqlx::query("insert into crm.contacts(id,company_code,source_lead_id,erp_customer_id,full_name,email,phone,owner_id) values($1,$2,$3,$4,$5,$6,$7,$8)")
+        .bind(contact_id).bind(&actor.company_code).bind(id).bind(d.erp_customer_id).bind(full_name)
+        .bind(lead.get("email").and_then(Value::as_str)).bind(lead.get("phone").and_then(Value::as_str)).bind(&actor.actor_id)
+        .execute(&mut *tx).await?;
+    sqlx::query("insert into crm.opportunities(id,company_code,source_lead_id,contact_id,erp_customer_id,name,expected_amount,currency,expected_close_date,owner_id) values($1,$2,$3,$4,$5,$6,coalesce($7::numeric,0),$8,$9::date,$10)")
+        .bind(opp_id).bind(&actor.company_code).bind(id).bind(contact_id).bind(d.erp_customer_id).bind(&d.opportunity_name).bind(&d.expected_amount).bind(&cur).bind(&d.expected_close_date).bind(&actor.actor_id)
+        .execute(&mut *tx).await?;
+    audit(&mut *tx, &actor, "LEAD_CONVERTED", "Lead", id, None).await?;
+    let result = json!({
+        "lead": camel(find(&mut *tx, ROW, "leads", "Lead", id, &actor.company_code).await?),
+        "contact": camel(find(&mut *tx, ROW, "contacts", "Contact", contact_id, &actor.company_code).await?),
+        "opportunity": camel(find(&mut *tx, OPP_ROW, "opportunities", "Opportunity", opp_id, &actor.company_code).await?),
+    });
+    tx.commit().await?;
+    Ok((StatusCode::OK, Json(result)).into_response())
+}
+
+// ---------- Contact ----------
+
+const CHANNELS: &[&str] = &["EMAIL", "PHONE", "NONE"];
+const CONSENTS: &[&str] = &["UNKNOWN", "GRANTED", "WITHDRAWN"];
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ContactInput {
+    erp_customer_id: Option<Uuid>,
+    full_name: Option<String>,
+    email: Option<String>,
+    phone: Option<String>,
+    preferred_channel: Option<String>,
+    consent_status: Option<String>,
+}
+
+impl ContactInput {
+    fn check(&self, create: bool) -> ApiResult<()> {
+        match (&self.full_name, create) {
+            (Some(n), _) => text("fullName", n, 1, 100)?,
+            (None, true) => text("fullName", "", 1, 100)?,
+            _ => {}
+        }
+        email(&self.email)?;
+        opt_text("phone", &self.phone, 50)?;
+        if let Some(c) = &self.preferred_channel { one_of("preferredChannel", c, CHANNELS)?; }
+        if let Some(c) = &self.consent_status { one_of("consentStatus", c, CONSENTS)?; }
+        Ok(())
+    }
+}
+
+pub async fn list_contacts(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
+    actor.read()?;
+    let customer = uuid_filter(&q, "erpCustomerId")?;
+    let (page, size) = page(&q);
+    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.contacts t where company_code=$1 and ($2::uuid is null or erp_customer_id=$2) order by full_name limit $3 offset $4")
+        .bind(&actor.company_code).bind(customer).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
+    out(StatusCode::OK, Value::Array(items))
+}
+
+pub async fn get_contact(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    actor.read()?;
+    out(StatusCode::OK, find(&a.pool, ROW, "contacts", "Contact", id, &actor.company_code).await?)
+}
+
+pub async fn create_contact(State(a): State<App>, actor: Actor, Body(d): Body<ContactInput>) -> ApiResult<Response> {
+    actor.require(CONTACT_WRITERS)?;
+    d.check(true)?;
+    let id = new_id();
+    sqlx::query("insert into crm.contacts(id,company_code,erp_customer_id,full_name,email,phone,preferred_channel,consent_status,owner_id) values($1,$2,$3,$4,$5,$6,coalesce($7,'NONE')::crm.\"PreferredChannel\",coalesce($8,'UNKNOWN')::crm.\"ConsentStatus\",$9)")
+        .bind(id).bind(&actor.company_code).bind(d.erp_customer_id).bind(&d.full_name).bind(&d.email).bind(&d.phone).bind(&d.preferred_channel).bind(&d.consent_status).bind(&actor.actor_id)
+        .execute(&a.pool).await?;
+    audit(&a.pool, &actor, "CONTACT_CREATED", "Contact", id, None).await?;
+    out(StatusCode::CREATED, find(&a.pool, ROW, "contacts", "Contact", id, &actor.company_code).await?)
+}
+
+pub async fn update_contact(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<ContactInput>) -> ApiResult<Response> {
+    actor.require(CONTACT_WRITERS)?;
+    d.check(false)?;
+    find(&a.pool, ROW, "contacts", "Contact", id, &actor.company_code).await?;
+    let v = version(&h)?;
+    let r = sqlx::query("update crm.contacts set erp_customer_id=coalesce($4,erp_customer_id),full_name=coalesce($5,full_name),email=coalesce($6,email),phone=coalesce($7,phone),preferred_channel=coalesce($8::crm.\"PreferredChannel\",preferred_channel),consent_status=coalesce($9::crm.\"ConsentStatus\",consent_status),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).bind(d.erp_customer_id).bind(&d.full_name).bind(&d.email).bind(&d.phone).bind(&d.preferred_channel).bind(&d.consent_status)
+        .execute(&a.pool).await?;
+    conflict(r.rows_affected(), "Contact")?;
+    audit(&a.pool, &actor, "CONTACT_UPDATED", "Contact", id, None).await?;
+    out(StatusCode::OK, find(&a.pool, ROW, "contacts", "Contact", id, &actor.company_code).await?)
+}
+
+// ---------- Opportunity ----------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OppInput {
+    erp_customer_id: Option<Uuid>,
+    contact_id: Option<Uuid>,
+    name: Option<String>,
+    expected_amount: Option<String>,
+    currency: Option<String>,
+    probability: Option<i32>,
+    expected_close_date: Option<String>,
+}
+
+impl OppInput {
+    fn check(&self, create: bool) -> ApiResult<Option<String>> {
+        match (&self.name, create) {
+            (Some(n), _) => text("name", n, 1, 200)?,
+            (None, true) => text("name", "", 1, 200)?,
+            _ => {}
+        }
+        amount(&self.expected_amount)?;
+        if create && self.probability.is_some() {
+            return Err(problem(400, "Invalid request").detail("property probability should not exist"));
+        }
+        if self.probability.is_some_and(|p| !(0..=100).contains(&p)) {
+            return Err(problem(400, "Invalid request").detail("probability must be 0..100"));
+        }
+        if let Some(d) = &self.expected_close_date { iso_date("expectedCloseDate", d)?; }
+        match (&self.currency, create) {
+            (Some(c), _) => currency(c).map(Some),
+            (None, true) => currency("").map(Some),
+            (None, false) => Ok(None),
+        }
+    }
+}
+
+pub async fn list_opportunities(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
+    actor.read()?;
+    let status = status_filter(&q, OPP_STATUS)?;
+    let customer = uuid_filter(&q, "erpCustomerId")?;
+    let (page, size) = page(&q);
+    let filter = "company_code=$1 and ($2::text is null or status::text=$2) and ($3::uuid is null or erp_customer_id=$3)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select {OPP_ROW} from crm.opportunities t where {filter} order by updated_at desc limit $4 offset $5"))
+        .bind(&actor.company_code).bind(&status).bind(customer).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.opportunities where {filter}"))
+        .bind(&actor.company_code).bind(&status).bind(customer).fetch_one(&a.pool).await?;
+    out(StatusCode::OK, json!({ "items": camel(Value::Array(items)), "page": page, "size": size, "total": total }))
+}
+
+pub async fn get_opportunity(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    actor.read()?;
+    out(StatusCode::OK, find(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor.company_code).await?)
+}
+
+pub async fn create_opportunity(State(a): State<App>, actor: Actor, Body(d): Body<OppInput>) -> ApiResult<Response> {
+    actor.require(SALES)?;
+    let cur = d.check(true)?;
+    if let Some(c) = d.contact_id { find(&a.pool, ROW, "contacts", "Contact", c, &actor.company_code).await?; }
+    let id = new_id();
+    sqlx::query("insert into crm.opportunities(id,company_code,erp_customer_id,contact_id,name,expected_amount,currency,expected_close_date,owner_id) values($1,$2,$3,$4,$5,coalesce($6::numeric,0),$7,$8::date,$9)")
+        .bind(id).bind(&actor.company_code).bind(d.erp_customer_id).bind(d.contact_id).bind(&d.name).bind(&d.expected_amount).bind(&cur).bind(&d.expected_close_date).bind(&actor.actor_id)
+        .execute(&a.pool).await?;
+    audit(&a.pool, &actor, "OPPORTUNITY_CREATED", "Opportunity", id, None).await?;
+    out(StatusCode::CREATED, find(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor.company_code).await?)
+}
+
+pub async fn update_opportunity(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<OppInput>) -> ApiResult<Response> {
+    actor.require(SALES)?;
+    let cur = d.check(false)?;
+    let current = find(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor.company_code).await?;
+    let v = version(&h)?;
+    if s(&current, "status") != "OPEN" {
+        return Err(problem(409, "Closed Opportunity is immutable"));
+    }
+    if let Some(c) = d.contact_id { find(&a.pool, ROW, "contacts", "Contact", c, &actor.company_code).await?; }
+    let r = sqlx::query("update crm.opportunities set erp_customer_id=coalesce($4,erp_customer_id),contact_id=coalesce($5,contact_id),name=coalesce($6,name),expected_amount=coalesce($7::numeric,expected_amount),currency=coalesce($8,currency),probability=coalesce($9,probability),expected_close_date=coalesce($10::date,expected_close_date),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).bind(d.erp_customer_id).bind(d.contact_id).bind(&d.name).bind(&d.expected_amount).bind(&cur).bind(d.probability).bind(&d.expected_close_date)
+        .execute(&a.pool).await?;
+    conflict(r.rows_affected(), "Opportunity")?;
+    audit(&a.pool, &actor, "OPPORTUNITY_UPDATED", "Opportunity", id, None).await?;
+    out(StatusCode::OK, find(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor.company_code).await?)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stage {
+    stage: String,
+    reason: Option<String>,
+}
+
+pub async fn change_stage(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<Stage>) -> ApiResult<Response> {
+    actor.require(SALES_MANAGER)?;
+    one_of("stage", &d.stage, &["DISCOVERY", "PROPOSAL", "NEGOTIATION", "WON", "LOST"])?;
+    opt_text("reason", &d.reason, 500)?;
+    let current = find(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor.company_code).await?;
+    let v = version(&h)?;
+    let from = s(&current, "stage");
+    if !policy::can_transition(policy::OPPORTUNITY, from, &d.stage) {
+        return Err(problem(409, "Invalid Opportunity transition").detail(format!("{from} -> {}", d.stage)));
+    }
+    if d.stage == "LOST" && d.reason.as_deref().is_none_or(str::is_empty) {
+        return Err(problem(400, "Lost reason required"));
+    }
+    let status = match d.stage.as_str() { "WON" => "WON", "LOST" => "LOST", _ => "OPEN" };
+    let probability = match d.stage.as_str() { "WON" => 100, "LOST" => 0, _ => current.get("probability").and_then(Value::as_i64).unwrap_or(0) };
+    let mut tx = a.pool.begin().await?;
+    let r = sqlx::query("update crm.opportunities set stage=$4::crm.\"OpportunityStage\",status=$5::crm.\"OpportunityStatus\",close_reason=$6,probability=$7,version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).bind(&d.stage).bind(status).bind(&d.reason).bind(probability as i32)
+        .execute(&mut *tx).await?;
+    conflict(r.rows_affected(), "Opportunity")?;
+    audit(&mut *tx, &actor, &format!("OPPORTUNITY_{}", d.stage), "Opportunity", id, d.reason.as_deref()).await?;
+    if d.stage == "WON" {
+        event(&mut *tx, "com.ax.crm.opportunity.won.v1", json!({ "opportunityId": id, "erpCustomerId": current.get("erp_customer_id"), "expectedAmount": s(&current, "expected_amount"), "currency": s(&current, "currency"), "wonAt": chrono::Utc::now(), "companyCode": actor.company_code })).await?;
+    }
+    let row = find(&mut *tx, OPP_ROW, "opportunities", "Opportunity", id, &actor.company_code).await?;
+    tx.commit().await?;
+    out(StatusCode::OK, row)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Handoff {
+    handoff_type: String,
+    note: Option<String>,
+}
+
+pub async fn request_handoff(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<Handoff>) -> ApiResult<Response> {
+    actor.require(SALES_MANAGER)?;
+    one_of("handoffType", &d.handoff_type, &["QUOTATION", "SALES_ORDER"])?;
+    opt_text("note", &d.note, 500)?;
+    let current = find(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor.company_code).await?;
+    let v = version(&h)?;
+    let customer = current.get("erp_customer_id").and_then(Value::as_str);
+    if let Some(reason) = policy::assert_handoff(s(&current, "stage"), customer, s(&current, "handoff_status")) {
+        return Err(problem(409, "ERP Handoff blocked").detail(reason));
+    }
+    let handoff_id = new_id();
+    let mut tx = a.pool.begin().await?;
+    let r = sqlx::query("update crm.opportunities set handoff_status='PENDING',version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).execute(&mut *tx).await?;
+    conflict(r.rows_affected(), "Opportunity")?;
+    sqlx::query("insert into crm.external_handoffs(id,company_code,opportunity_id,handoff_type,correlation_id) values($1,$2,$3,$4::crm.\"HandoffType\",$5)")
+        .bind(handoff_id).bind(&actor.company_code).bind(id).bind(&d.handoff_type).bind(new_id()).execute(&mut *tx).await?;
+    audit(&mut *tx, &actor, "ERP_HANDOFF_REQUESTED", "Opportunity", id, d.note.as_deref()).await?;
+    let handoff = find(&mut *tx, ROW, "external_handoffs", "Handoff", handoff_id, &actor.company_code).await?;
+    event(&mut *tx, "com.ax.crm.erp-handoff.requested.v1", json!({ "handoffId": handoff_id, "opportunityId": id, "erpCustomerId": customer, "handoffType": d.handoff_type, "requestedAt": handoff.get("requested_at"), "companyCode": actor.company_code })).await?;
+    tx.commit().await?;
+    out(StatusCode::ACCEPTED, handoff)
+}
+
+// ---------- Interaction · Timeline ----------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InteractionInput {
+    erp_customer_id: Option<Uuid>,
+    contact_id: Option<Uuid>,
+    opportunity_id: Option<Uuid>,
+    channel: String,
+    subject: String,
+    content: Option<String>,
+    occurred_at: String,
+}
+
+pub async fn list_interactions(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
+    actor.read()?;
+    let contact = uuid_filter(&q, "contactId")?;
+    let customer = uuid_filter(&q, "erpCustomerId")?;
+    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.interactions t where company_code=$1 and ($2::uuid is null or contact_id=$2) and ($3::uuid is null or erp_customer_id=$3) order by occurred_at desc limit 100")
+        .bind(&actor.company_code).bind(contact).bind(customer).fetch_all(&a.pool).await?;
+    out(StatusCode::OK, Value::Array(items))
+}
+
+pub async fn create_interaction(State(a): State<App>, actor: Actor, Body(d): Body<InteractionInput>) -> ApiResult<Response> {
+    actor.require(CONTACT_WRITERS)?;
+    one_of("channel", &d.channel, &["MEETING", "PHONE", "EMAIL", "NOTE"])?;
+    text("subject", &d.subject, 1, 200)?;
+    opt_text("content", &d.content, 10000)?;
+    iso_date("occurredAt", &d.occurred_at)?;
+    if d.contact_id.is_none() && d.erp_customer_id.is_none() && d.opportunity_id.is_none() {
+        return Err(problem(400, "Interaction reference required"));
+    }
+    if let Some(c) = d.contact_id { find(&a.pool, ROW, "contacts", "Contact", c, &actor.company_code).await?; }
+    if let Some(o) = d.opportunity_id { find(&a.pool, ROW, "opportunities", "Opportunity", o, &actor.company_code).await?; }
+    let id = new_id();
+    let mut tx = a.pool.begin().await?;
+    sqlx::query("insert into crm.interactions(id,company_code,erp_customer_id,contact_id,opportunity_id,channel,subject,content,occurred_at,created_by) values($1,$2,$3,$4,$5,$6::crm.\"InteractionChannel\",$7,$8,$9::timestamptz,$10)")
+        .bind(id).bind(&actor.company_code).bind(d.erp_customer_id).bind(d.contact_id).bind(d.opportunity_id).bind(&d.channel).bind(&d.subject).bind(d.content.as_deref().unwrap_or("")).bind(&d.occurred_at).bind(&actor.actor_id)
+        .execute(&mut *tx).await?;
+    let row = find(&mut *tx, ROW, "interactions", "Interaction", id, &actor.company_code).await?;
+    if let Some(customer) = d.erp_customer_id {
+        sqlx::query("insert into crm.timeline_entries(id,dedup_key,company_code,erp_customer_id,source_system,source_type,source_id,occurred_at,summary) values($1,$2,$3,$4,'CRM','Interaction',$5,$6::timestamptz,$7)")
+            .bind(new_id()).bind(format!("CRM:Interaction:{id}")).bind(&actor.company_code).bind(customer).bind(id.to_string()).bind(&d.occurred_at).bind(format!("{}: {}", d.channel, d.subject))
+            .execute(&mut *tx).await?;
+    }
+    audit(&mut *tx, &actor, "INTERACTION_RECORDED", "Interaction", id, None).await?;
+    event(&mut *tx, "com.ax.crm.interaction.recorded.v1", json!({ "interactionId": id, "erpCustomerId": d.erp_customer_id, "contactId": d.contact_id, "opportunityId": d.opportunity_id, "channel": d.channel, "occurredAt": row.get("occurred_at"), "companyCode": actor.company_code })).await?;
+    if a.cfg.ai_mock {
+        insight(&mut *tx, &actor.company_code, "INTERACTION_SUMMARY", "Interaction", id, json!([{ "interactionId": id }]), &format!("{} 접점에서 {} 주제를 다뤘습니다.", d.channel, d.subject), "0.7").await?;
+        insight(&mut *tx, &actor.company_code, "NEXT_ACTION", "Interaction", id, json!([{ "interactionId": id }]), "담당자가 다음 후속 행동과 기한을 검토하세요.", "0.5").await?;
+    }
+    tx.commit().await?;
+    out(StatusCode::CREATED, row)
+}
+
+pub async fn timeline(State(a): State<App>, actor: Actor, Path(customer): Path<Uuid>) -> ApiResult<Response> {
+    actor.read()?;
+    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.timeline_entries t where company_code=$1 and erp_customer_id=$2 order by occurred_at desc limit 200")
+        .bind(&actor.company_code).bind(customer).fetch_all(&a.pool).await?;
+    out(StatusCode::OK, Value::Array(items))
+}
+
+/// AI Mock 제안. 사람 승인 전에는 어떤 업무 상태도 바꾸지 않는다.
+#[allow(clippy::too_many_arguments)]
+async fn insight(ex: impl PgExecutor<'_>, company: &str, kind: &str, subject_type: &str, subject: Uuid, refs: Value, content: &str, confidence: &str) -> ApiResult<()> {
+    sqlx::query("insert into crm.insights(id,company_code,insight_type,subject_type,subject_id,input_references,content,confidence,model_version) values($1,$2,$3::crm.\"InsightType\",$4,$5,$6,$7,$8::numeric,'crm-mock-1')")
+        .bind(new_id()).bind(company).bind(kind).bind(subject_type).bind(subject).bind(refs).bind(content).bind(confidence)
+        .execute(ex).await?;
+    Ok(())
+}
+
