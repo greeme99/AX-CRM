@@ -32,7 +32,7 @@ pub fn out(status: StatusCode, value: Value) -> ApiResult<Response> {
 
 pub fn page(q: &HashMap<String, String>) -> (i64, i64) {
     let int = |k: &str, d: i64| q.get(k).and_then(|v| v.parse::<i64>().ok()).filter(|v| *v > 0).unwrap_or(d);
-    (int("page", 1), int("size", 50).min(100))
+    (int("page", 1).min(100_000), int("size", 50).min(100))
 }
 
 pub fn status_filter(q: &HashMap<String, String>, allowed: &[&str]) -> ApiResult<Option<String>> {

@@ -36,17 +36,17 @@ fn bad(key: &str) -> Problem {
     problem(400, "Invalid event payload").detail(format!("{key} is required"))
 }
 fn req<'a>(d: &'a Map<String, Value>, key: &str) -> ApiResult<&'a str> {
-    d.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).ok_or_else(|| bad(key))
+    d.get(key).and_then(Value::as_str).filter(|v| !v.is_empty() && v.len() <= 100).ok_or_else(|| bad(key))
 }
 fn opt<'a>(d: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    d.get(key).and_then(Value::as_str).filter(|v| !v.is_empty())
+    d.get(key).and_then(Value::as_str).filter(|v| !v.is_empty() && v.len() <= 100)
 }
 fn uuid(d: &Map<String, Value>, key: &str) -> ApiResult<Uuid> {
     req(d, key)?.parse().map_err(|_| problem(400, "Invalid event payload").detail(format!("{key} must be UUID")))
 }
 fn line_ids(d: &Map<String, Value>) -> Vec<String> {
     d.get("lines").and_then(Value::as_array).map(|lines| {
-        lines.iter().filter_map(|l| l.get("lineId").and_then(Value::as_str).map(str::to_owned)).collect()
+        lines.iter().take(1000).filter_map(|l| l.get("lineId").and_then(Value::as_str).filter(|v| !v.is_empty() && v.len() <= 100).map(str::to_owned)).collect()
     }).unwrap_or_default()
 }
 
@@ -71,7 +71,7 @@ async fn correlated(tx: &mut Transaction<'_, Postgres>, company: &str, kind: &st
 
 async fn timeline(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, customer: Uuid, system: &str, source_id: &str, summary: &str) -> ApiResult<()> {
     let tail = c.version.map(|v| v.to_string()).unwrap_or_else(|| c.ev.id.clone());
-    let key = format!("{}:{}:{}:{}", c.ev.source, c.ev.kind, source_id, tail);
+    let key = format!("{}:{}:{}:{}:{}", c.company, c.ev.source, c.ev.kind, source_id, tail);
     sqlx::query("insert into crm.timeline_entries(id,dedup_key,company_code,erp_customer_id,source_system,source_type,source_id,source_version,occurred_at,summary) values($1,$2,$3,$4,$5::crm.\"SourceSystem\",$6,$7,$8,$9,$10) on conflict (dedup_key) do nothing")
         .bind(new_id()).bind(key).bind(c.company).bind(customer).bind(system).bind(&c.ev.kind).bind(source_id).bind(c.version).bind(c.time).bind(summary)
         .execute(&mut **tx).await?;
@@ -117,8 +117,9 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
             let row = sqlx::query("select id, opportunity_id from crm.external_handoffs where correlation_id=$1 and company_code=$2")
                 .bind(correlation).bind(c.company).fetch_optional(&mut **tx).await?.ok_or_else(|| problem(404, "Handoff correlation not found"))?;
             let (id, opportunity): (Uuid, Uuid) = (row.get(0), row.get(1));
-            sqlx::query("update crm.external_handoffs set status=$2::crm.\"HandoffStatus\",external_id=$3,last_error=$4,completed_at=now(),attempt_count=attempt_count+1 where id=$1")
+            let done = sqlx::query("update crm.external_handoffs set status=$2::crm.\"HandoffStatus\",external_id=$3,last_error=$4,completed_at=now(),attempt_count=attempt_count+1 where id=$1 and status='PENDING'")
                 .bind(id).bind(status).bind(opt(d, "externalId")).bind(opt(d, "reason")).execute(&mut **tx).await?;
+            if done.rows_affected() != 1 { return Err(problem(409, "Handoff already completed")); }
             sqlx::query("update crm.opportunities set handoff_status=$2::crm.\"HandoffStatus\",erp_reference_id=$3,version=version+1,updated_at=now() where id=$1")
                 .bind(opportunity).bind(status).bind(opt(d, "externalId")).execute(&mut **tx).await?;
         }
@@ -127,10 +128,14 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
             let row = sqlx::query("select id, erp_customer_id from crm.customer_claims where qms_correlation_id=$1 and company_code=$2")
                 .bind(correlation).bind(c.company).fetch_optional(&mut **tx).await?.ok_or_else(|| problem(404, "Claim correlation not found"))?;
             let (id, customer): (Uuid, Uuid) = (row.get(0), row.get(1));
-            let case = opt(d, "qmsCaseId");
-            sqlx::query("update crm.customer_claims set qms_case_id=$2,status='RESPONSE_READY',customer_communication_status='READY',version=version+1,updated_at=now() where id=$1")
+            let case = match opt(d, "qmsCaseId") {
+                Some(v) => Some(v.parse::<Uuid>().map_err(|_| problem(400, "Invalid event payload").detail("qmsCaseId must be UUID"))?),
+                None => None,
+            };
+            let moved = sqlx::query("update crm.customer_claims set qms_case_id=$2,status='RESPONSE_READY',customer_communication_status='READY',version=version+1,updated_at=now() where id=$1 and status='REFERRED_TO_QMS'")
                 .bind(id).bind(case).execute(&mut **tx).await?;
-            timeline(tx, c, customer, "QMS", case.unwrap_or(&correlation.to_string()), "품질조사 고객 회신 준비").await?;
+            if moved.rows_affected() != 1 { return Err(problem(409, "Claim is not referred to QMS")); }
+            timeline(tx, c, customer, "QMS", &case.unwrap_or(correlation).to_string(), "품질조사 고객 회신 준비").await?;
         }
         "com.ax.qms.capa.completed.v1" => {
             if let Some(claim) = opt(d, "claimId").and_then(|v| v.parse::<Uuid>().ok()) {
@@ -162,6 +167,10 @@ pub async fn consume(State(a): State<App>, actor: Actor, Body(ev): Body<CloudEve
         return out(StatusCode::OK, json!({ "duplicate": true, "eventId": ev.id }));
     }
     let company = req(&ev.data, "companyCode")?.to_owned();
+    // 회사 경계: 자기 회사 이벤트만 수신한다. 플랫폼 관리자만 다른 회사 이벤트를 중계할 수 있다.
+    if company != actor.company_code && !actor.roles.iter().any(|r| r == "platform:admin") {
+        return Err(problem(403, "Forbidden").detail("event companyCode must match caller company"));
+    }
     let version = ev.data.get("version").and_then(Value::as_i64).and_then(|v| i32::try_from(v).ok());
     let ctx = Ctx { ev: &ev, company: &company, version, time };
     let mut tx = a.pool.begin().await?;

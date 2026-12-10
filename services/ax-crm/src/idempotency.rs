@@ -33,8 +33,10 @@ async fn run(app: App, req: Request, next: Next) -> Result<Response, crate::prob
         .filter(|k| !k.is_empty() && k.len() <= 200)
         .ok_or_else(|| problem(400, "Idempotency-Key required"))?
         .to_owned();
-    let company = req.extensions().get::<Actor>().map(|a| a.company_code.clone()).ok_or_else(|| problem(401, "Unauthorized"))?;
-    let scope = format!("{company}:{}:{}:{key}", req.method(), req.uri());
+    let (company, actor) = req.extensions().get::<Actor>().map(|a| (a.company_code.clone(), a.actor_id.clone())).ok_or_else(|| problem(401, "Unauthorized"))?;
+    // 행위자를 범위에 넣어 다른 사용자가 저장된 응답을 재생하지 못하게 한다. URI는 길이 제한을 위해 해시한다.
+    let uri = hex::encode(Sha256::digest(req.uri().to_string().as_bytes()));
+    let scope = format!("{company}:{actor}:{}:{uri}:{key}", req.method());
     let version = req.headers().get("if-match-version").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
 
     let (parts, body) = req.into_parts();

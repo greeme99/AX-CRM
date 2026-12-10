@@ -1,0 +1,110 @@
+<!doctype html>
+<!-- AX-CRM 포털 화면: AX-EP 3단 셸(STD-UI-00)과 공통 스크립트(STD-UI-07)를 따르는 영업·서비스 업무 화면 -->
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AX-CRM | Customer Relationship Management</title>
+    <link rel="stylesheet" href="./mother-portal.css" />
+    <style>
+      .ep-badge.crm { background: #b45309; }
+      .ep-nav .tab-btn { font-size: 0.9rem; font-weight: 700; }
+      .ep-nav .home-link svg { width: 18px; height: 18px; }
+      .tab-pane { display: none; }
+      .tab-pane.active { display: flex; flex-direction: column; gap: 18px; }
+      .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      .row-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+      .row-actions .btn { padding: 3px 8px; font-size: 0.75rem; }
+      .gate { max-width: 420px; margin: 80px auto; text-align: center; }
+      .status-line { min-height: 1.2em; font-size: 0.85rem; color: var(--text-sub); }
+      .status-line.err { color: #dc2626; }
+      dialog { border: 1px solid var(--border-color); border-radius: 8px; padding: 20px; min-width: 380px; background: var(--card-bg); color: var(--text-main); }
+      dialog label { display: block; font-size: 0.8rem; font-weight: 600; margin: 10px 0 4px; }
+      dialog .input-text { width: 100%; box-sizing: border-box; }
+      dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 16px 0 0; }
+      .timeline li { margin: 6px 0; font-size: 0.85rem; }
+      html.ax-dark { --bg-body: #0f1117; --card-bg: #1a1d27; --primary-soft: #22263a; --border-color: #2e3352; --text-main: #e2e6f0; --text-sub: #9aa3b8; }
+      html.ax-dark body { background: var(--bg-body); color: var(--text-main); }
+      html.ax-dark .ep-table th { background: #22263a; color: #e2e6f0; }
+      html.ax-dark .ep-table td { border-color: #2e3352; }
+    </style>
+  </head>
+  <body>
+    <header class="ep-header" data-ax-current-menu="Lead">
+      <div style="display: flex; align-items: center; gap: 14px;">
+        <a class="ep-brand" href="./crm.html">
+          <strong>AX-CRM</strong>
+          <span class="ep-badge crm">CRM HQ</span>
+        </a>
+        <span style="font-size: 0.78rem; color: #94a3b8; border-left: 1px solid #334155; padding-left: 12px;">고객관계·영업·서비스 통합 관리</span>
+      </div>
+      <div class="ep-tools" data-ax-tools></div>
+    </header>
+
+    <nav class="ep-nav" aria-label="AX-CRM 메뉴">
+      <a class="home-link" href="http://localhost:3010/" title="AX-EP 홈" aria-label="AX-EP 홈">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg>
+      </a>
+      <button type="button" class="tab-btn" data-tab="leads">Lead</button>
+      <button type="button" class="tab-btn" data-tab="opportunities">Opportunity</button>
+      <button type="button" class="tab-btn" data-tab="contacts">고객 정보</button>
+      <button type="button" class="tab-btn" data-tab="requests">서비스 요청</button>
+      <button type="button" class="tab-btn" data-tab="claims">고객 클레임</button>
+      <button type="button" class="tab-btn" data-tab="analytics">영업 분석</button>
+    </nav>
+
+    <main class="ep-workspace">
+      <div id="gate" class="gate ep-card" hidden>
+        <h2>AX-CRM</h2>
+        <p class="status-line">AX-EP 통합 계정으로 로그인합니다</p>
+        <button type="button" class="btn btn-primary" id="login">Keycloak으로 로그인</button>
+        <p class="status-line err" id="gate-error"></p>
+      </div>
+
+      <div class="ep-layout-split" id="app" hidden>
+        <aside class="ep-sidebar">
+          <div class="sidebar-head">
+            <h2>Customer Relationship</h2>
+            <small>Lead to Cash · Service to Resolution</small>
+          </div>
+          <div class="sidebar-nav">
+            <div class="nav-group-title">영업</div>
+            <button type="button" data-tab="leads">Lead 관리</button>
+            <button type="button" data-tab="opportunities">Opportunity 파이프라인</button>
+            <button type="button" data-tab="contacts">고객 정보·타임라인</button>
+            <div class="nav-group-title">서비스</div>
+            <button type="button" data-tab="requests">서비스 요청·SLA</button>
+            <button type="button" data-tab="claims">고객 클레임·QMS 이관</button>
+            <div class="nav-group-title">분석</div>
+            <button type="button" data-tab="analytics">영업 분석·AI 제안</button>
+          </div>
+        </aside>
+
+        <section class="ep-content">
+          <p class="status-line" id="status" role="status"></p>
+          <div id="tab-leads" class="tab-pane"></div>
+          <div id="tab-opportunities" class="tab-pane"></div>
+          <div id="tab-contacts" class="tab-pane"></div>
+          <div id="tab-requests" class="tab-pane"></div>
+          <div id="tab-claims" class="tab-pane"></div>
+          <div id="tab-analytics" class="tab-pane"></div>
+        </section>
+      </div>
+    </main>
+
+    <dialog id="form-dialog">
+      <form method="dialog" id="form">
+        <h3 id="form-title"></h3>
+        <div id="form-fields"></div>
+        <p class="status-line err" id="form-error"></p>
+        <menu>
+          <button type="button" class="btn btn-secondary" id="form-cancel">취소</button>
+          <button type="submit" class="btn btn-primary">저장</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <script type="module" src="./crm-app.js"></script>
+    <script src="http://localhost:3010/ax-common.js" defer></script>
+  </body>
+</html>

@@ -18,7 +18,7 @@ use axum::{
 };
 use serde_json::json;
 use sqlx::{postgres::PgPoolOptions, PgPool};
-use tower_http::{cors::CorsLayer, services::ServeDir, trace::TraceLayer};
+use tower_http::{cors::CorsLayer, services::ServeDir, set_header::SetResponseHeaderLayer, trace::TraceLayer};
 
 pub struct Cfg {
     pub port: u16,
@@ -153,13 +153,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     migrator.set_ignore_missing(true);
     migrator.run(&pool).await?;
 
-    let app = App { cfg: cfg.clone(), pool, http: reqwest::Client::new(), jwks: auth::JwksCache::default() };
+    if cfg.audience.is_none() {
+        tracing::warn!("OIDC_AUDIENCE 미설정: 같은 realm의 다른 클라이언트 토큰도 허용된다. 운영에서는 설정해야 한다");
+    }
+    let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build()?;
+    let app = App { cfg: cfg.clone(), pool, http, jwks: auth::JwksCache::default() };
     integration::spawn_archive_relay(app.clone());
 
     let trace = TraceLayer::new_for_http();
     let api_router = api(app.clone()).layer(cors(&cfg.cors_origins)).layer(trace.clone());
     // 포털은 같은 출처(3003)에서 API를 호출하므로 CORS가 필요 없다.
-    let web_router = api(app).fallback_service(ServeDir::new(&cfg.portal_dir).append_index_html_on_directories(true)).layer(trace);
+    let web_router = api(app).route("/", get(|| async { axum::response::Redirect::temporary("/crm.html") })).fallback_service(ServeDir::new(&cfg.portal_dir).append_index_html_on_directories(true))
+        // ponytail: CSP는 ax-common.js 동작 확인 후 추가, 지금은 클릭재킹·MIME 스니핑만 막는다
+        .layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")))
+        .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
+        .layer(trace);
     tokio::try_join!(serve(api_router, cfg.port), serve(web_router, cfg.web_port))?;
     Ok(())
 }

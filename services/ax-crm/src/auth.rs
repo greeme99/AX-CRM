@@ -15,10 +15,18 @@ use tokio::sync::RwLock;
 use crate::{problem::{problem, ApiResult, Problem}, App};
 
 #[derive(Clone, Default)]
-pub struct JwksCache(Arc<RwLock<Option<JwkSet>>>);
+pub struct JwksCache(Arc<RwLock<Option<JwkSet>>>, Arc<RwLock<Option<std::time::Instant>>>);
 
 impl JwksCache {
     async fn fetch(&self, http: &reqwest::Client, issuer: &str) -> Result<JwkSet, &'static str> {
+        // 알 수 없는 kid로 Keycloak을 반복 호출하지 않도록 재조회 간격을 둔다.
+        {
+            let mut last = self.1.write().await;
+            if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(30)) && self.0.read().await.is_some() {
+                return Err("JWKS refetch throttled");
+            }
+            *last = Some(std::time::Instant::now());
+        }
         let set = http
             .get(format!("{issuer}/protocol/openid-connect/certs"))
             .send()
