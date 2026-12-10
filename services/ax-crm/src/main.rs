@@ -141,6 +141,23 @@ fn cors(origins: &[String]) -> CorsLayer {
         ])
 }
 
+/// URL 문자열을 출처(scheme://host[:port])로 정규화한다. 헤더 주입을 막기 위해 파싱 실패 값은 버린다.
+fn origin(url: &str) -> Option<String> {
+    reqwest::Url::parse(url).ok().map(|u| u.origin().ascii_serialization()).filter(|o| o != "null")
+}
+
+/// 포털 CSP. ax-common.js(포털 출처)와 Keycloak 토큰·userinfo 호출만 허용한다.
+fn csp(issuer: &str, origins: &[String]) -> String {
+    let mut portals: Vec<String> = origins.iter().filter_map(|o| origin(o)).collect();
+    portals.dedup();
+    let portals = portals.iter().map(|o| format!(" {o}")).collect::<String>();
+    let idp = origin(issuer).map(|o| format!(" {o}")).unwrap_or_default();
+    format!(
+        "default-src 'self'; script-src 'self'{portals}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+connect-src 'self'{idp}{portals}; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
+    )
+}
+
 async fn serve(router: Router, port: u16) -> std::io::Result<()> {
     // 로컬 개발 표준: 루프백에만 바인딩한다.
     let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await?;
@@ -173,7 +190,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let api_router = api(app.clone()).layer(cors(&cfg.cors_origins)).layer(trace.clone());
     // 포털은 같은 출처(3003)에서 API를 호출하므로 CORS가 필요 없다.
     let web_router = api(app).route("/", get(|| async { axum::response::Redirect::temporary("/crm.html") })).fallback_service(ServeDir::new(&cfg.portal_dir).append_index_html_on_directories(true))
-        // ponytail: CSP는 ax-common.js 동작 확인 후 추가, 지금은 클릭재킹·MIME 스니핑만 막는다
+        // ponytail: style-src는 crm.html·ax-common.js 인라인 스타일 때문에 'unsafe-inline' 허용, 인라인 스타일 제거 후 nonce로 좁힌다
+        .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&csp(&cfg.issuer, &cfg.cors_origins))?))
         .layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")))
         .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
         .layer(trace);
@@ -216,6 +234,19 @@ mod tests {
     fn cfg_allows_missing_audience_outside_production() {
         assert!(cfg(None).validate(None).is_ok());
         assert!(cfg(None).validate(Some("development")).is_ok());
+    }
+
+    #[test]
+    fn csp_allows_self_issuer_and_portal_origins_only() {
+        let origins = vec!["http://localhost:3003".to_owned(), "http://localhost:3010/".to_owned(), "bad; script-src *".to_owned()];
+        let policy = csp("http://localhost:8081/realms/ax-enterprise", &origins);
+        assert_eq!(
+            policy,
+            "default-src 'self'; script-src 'self' http://localhost:3003 http://localhost:3010; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data:; connect-src 'self' http://localhost:8081 http://localhost:3003 http://localhost:3010; \
+frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
+        );
+        assert!(HeaderValue::from_str(&policy).is_ok());
     }
 
     #[test]

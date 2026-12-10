@@ -65,6 +65,7 @@ check "cross-company event 403" "$(call admin POST /internal/events '' "$XE")" 4
 HC=$(python -c 'import uuid;print(uuid.uuid4())')
 check "claim re-ready blocked 409" "$(call admin POST /internal/events '' "{\"specversion\":\"1.0\",\"id\":\"$HC\",\"source\":\"/domains/qms\",\"type\":\"com.ax.qms.customer-claim.status-changed.v1\",\"time\":\"2026-12-10T11:00:00Z\",\"datacontenttype\":\"application/json\",\"data\":{\"companyCode\":\"C100\",\"qmsCorrelationId\":\"$QC\"}}")" 409
 check "security headers" "$(curl -s -D - -o /dev/null http://127.0.0.1:13003/crm.html | grep -ci '^x-frame-options: SAMEORIGIN')" 1
+check "csp header" "$(curl -s -D - -o /dev/null http://127.0.0.1:13003/crm.html | grep -ci "^content-security-policy: default-src 'self'")" 1
 check "insights" "$(call viewer GET /insights)" 200
 IN=$(j "d[0]['id'] if d else ''"); IV=$(j "d[0]['version'] if d else ''")
 [ -n "$IN" ] && check "insight reject by rep 403 (NestJS parity)" "$(call rep POST /insights/$IN/reject "$IV" '{"reason":"Weak evidence"}')" 403
