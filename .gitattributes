@@ -1,0 +1,17 @@
+# 줄바꿈 규칙: 저장소 다수 관례(LF), Windows 스크립트만 CRLF.
+* text=auto
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.rs text eol=lf
+*.toml text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+*.js text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.sql text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.json text eol=lf
