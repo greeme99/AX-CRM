@@ -99,3 +99,16 @@ AX-CRM/
 - 보안 검토 반영. 이벤트 회사 경계(타 회사 `companyCode` 거부), 멱등성 범위에 행위자 포함, QMS·ERP 인계 완료 이벤트의 상태 전제 확인, JWKS 재조회 간격·HTTP 타임아웃, 포털 `X-Frame-Options`·`nosniff`, 이벤트 문자열 길이 제한
 - 남은 위험. `OIDC_AUDIENCE` 미설정 시 같은 realm 다른 클라이언트 토큰 허용(운영 설정 필수), 포털 CSP 미적용, 로그아웃 시 refresh token 폐기 없음, 인사이트 승인은 NestJS와 같이 `crm:operator` 이상만 가능(업무 역할 불가)
 - 미검증. 실제 Keycloak PKCE 로그인과 crm:* 역할 시드(외부 모듈 변경이라 승인 대기)
+
+## 10. 남은 작업 (2026-12-10 통합 개발 계획 반영)
+
+상세는 `development-plan.md` 5장. Phase 1 착수 여부는 PRD v2.1 13장 D1 결정에 따른다.
+
+| Task | 내용 | 완료 기준 |
+|---|---|---|
+| T1 | `APP_ENV=production`에서 `OIDC_AUDIENCE` 없으면 기동 거부 | `cargo test cfg_requires_audience_in_production` 통과 |
+| T2 | 단위 테스트 보강 (클레임 누락 토큰, 같은 멱등 키·다른 본문, 역순 이벤트, 정책 케이스 전수 이식) | `cargo test` 실패 0 |
+| T3 | 포털 CSP, `AX_LOGOUT`에서 Keycloak `end_session` 호출 | CSP 헤더 존재·콘솔 위반 0, 로그아웃 후 재인증 요구 |
+| T4 | STD-UI-00~09 브라우저 점검 | 점검표 10/10, 증적 문서 |
+| T5 | 실 Keycloak PKCE + 공유 DB 관통 E2E (IMP 시드 선행) | `RESULT fail=0`, Archive 수신 확인 |
+| T6 | 규칙집 9장 CRM 행 갱신 초안, PR(draft) | PR 링크 |

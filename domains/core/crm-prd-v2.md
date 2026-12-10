@@ -1,8 +1,9 @@
-# AX-CRM 개발 계획 PRD v2 (참조 문서 반영, 승인 대기)
+# AX-CRM 개발 계획 PRD v2.1 (참조 문서 반영, Round 1 확정)
 
-- 작성일: 2026-12-10
+- 작성일: 2026-12-10 (v2.1 갱신: 같은 날, 통합 개발 계획 반영)
 - 근거: 사용자 제공 `CRM 솔루션 개발 참조.md`, AX-EP-STD-001 v1.4, EDP-SPEC-028, 승인된 Rust 전환 계획(`rust-migration-plan.md`)
-- 상태: 초안. 13장의 결정 3건 승인 후 Phase 1에 착수한다
+- 실행 계획: `development-plan.md` (Phase 0 마무리 작업 T1~T6, 7단계 산출물 매핑, 결정 트리)
+- 상태: Round 1 결정(D1~D3) 2026-12-10 권장안으로 확정. Phase 0 마무리(T1~T6) 진행 중, Round 2(D4~D6) 답변 대기
 - 용어: PRD(제품 요구사항 문서), RBAC(역할 기반 접근 제어), S&OP(판매·운영 계획), MDM(기준정보 관리), SCM(공급망 관리), i18n(다국어 처리)
 
 ## 1. 한 줄 요약
@@ -40,7 +41,7 @@
 | ① 멀티 파이프라인 | 단일 단계 enum | `pipeline_type` + 파이프라인 정의 테이블(단계·순서·필수 필드). 기존 데이터는 `STANDARD` 유형으로 이관 | OpenAPI 필드 추가(하위 호환), `opportunity.won.v1`에 `pipelineType` 선택 필드 추가 → IMP 등록 요청 |
 | ② 계층형 거래처 + RBAC | `company_code` 경계, 계층 없음 | ERP·MDM에 부모 거래처가 없으므로 CRM 로컬 `account_hierarchy`(erp_customer_id 기준 overlay). 데이터 범위는 JWT 클레임 `sales_org`·`business_unit`로 행 단위 필터 | Keycloak 사용자 속성·매퍼 추가 → IMP 요청 필요 |
 | ③ ERP 경계 | 고객 Projection, 수주·출하·인보이스 타임라인 | 현행 원칙 유지. MDM 품목·파트너 이벤트 Projection 추가. 채권(미수금)은 ERP 이벤트가 없어 보류 | MDM 이벤트 구독 등록, ERP 채권 이벤트는 ERP 담당과 협의 |
-| ④ 다국어·다통화 | 한국어 하드코딩, 단일 통화 | UI 문자열을 `portal/i18n/{ko,en,zh,es,vi,th,pt}.json`으로 분리. 금액은 현지 통화 + 기준 통화 금액 + 적용 환율·환율일 동시 저장 | 환율 원천 이벤트 없음 → 13장 Q4 |
+| ④ 다국어·다통화 | 한국어 하드코딩, 단일 통화 | UI 문자열을 `portal/i18n/{ko,en,zh,es,vi,th,pt}.json`으로 분리. 금액은 현지 통화 + 기준 통화 금액 + 적용 환율·환율일 동시 저장 | 환율 원천 이벤트 없음 → 13장 D4 |
 | ⑤ 단계별 개발 + UI 고정 | Phase 0 진행 중 | 아래 7장 4단계로 분할 | UI는 AX-EP 표준으로 고정 |
 
 ## 6. 사용자 스토리
@@ -64,10 +65,11 @@
 
 ## 7. 단계별 개발 계획
 
-### Phase 0. Rust 기반 전환 (기 승인, 진행 중)
-- 완료: Rust 서비스(인증·인가 분리, Problem 응답, 멱등성, Outbox, 34개 API, 이벤트 수신·Archive 중계), 빌드 및 단위 테스트 9건 통과
-- 남음: 포털 UI(`portal/crm.html`, Keycloak PKCE), 실 DB·Keycloak E2E, 보안 검토, PR
-- 완료 조건: 기존 NestJS 계약(OpenAPI 34 ops) 응답 동등, STD-UI 점검표 통과
+### Phase 0. Rust 기반 전환 (기 승인, 마무리 단계)
+- 완료: Rust 서비스(인증·인가 분리, Problem 응답, 멱등성, Outbox, 34개 API, 이벤트 수신·Archive 중계), 포털 UI(`portal/crm.html`·`crm-app.js`·`crm-sso.js`), 1차 보안 검토 반영, `cargo test` 9건·API E2E 58건 통과(임시 JWKS + 일회성 DB)
+- 남음 (`development-plan.md` 5장): T1 운영 모드 `OIDC_AUDIENCE` 강제, T2 단위 테스트 보강, T3 포털 CSP·Keycloak 로그아웃, T4 STD-UI 브라우저 점검, T5 실 Keycloak PKCE·공유 DB 관통 E2E, T6 PR
+- 외부 선행 조건: IMP 담당의 `ax-crm-web` PKCE 클라이언트·`crm:*` 역할 시드 (T5 전)
+- 완료 조건: 기존 NestJS 계약(OpenAPI 34 ops) 응답 동등, STD-UI 점검표 10/10, 실환경 E2E fail 0
 
 ### Phase 1. 거래처·담당자 + 데이터 범위 RBAC
 - `account_hierarchy` (erp_customer_id, parent_erp_customer_id, level: GROUP/HQ/SUBSIDIARY/DIVISION/PLANT, country_code)
@@ -117,7 +119,7 @@
 | MDM | MDM→CRM | `item.*`, `partner.*` 이벤트 | Phase 1·3 신규 구독 |
 | SCM | CRM→SCM | `sales-forecast.submitted.v1` | Phase 3 신규, IMP 등록 필요 |
 | QMS | 양방향 | 클레임 이관·상태 변경 | 구현됨 |
-| Keycloak | — | `sales_org`, `business_unit` 클레임 | Phase 1, IMP 요청 필요 |
+| Keycloak | — | `sales_org`, `business_unit` 클레임 | Phase 1, IMP 요청서 `imp-request-keycloak-crm.md` |
 
 ## 10. 성공 지표
 
@@ -126,7 +128,9 @@
 
 ## 11. 플러그인 사용 현황
 
-- superpowers: 스킬(브레인스토밍, 계획 작성 등)이 이 세션에서 사용 가능
+- dev-project-planning: Phase 0~4를 7단계 산출물(SRS~테스트 보고서)에 매핑 (`development-plan.md` 3장)
+- dev-plan-doc-creation: 결정 트리·확인 게이트 적용, 13장 Round 1·2 구성
+- superpowers:writing-plans: Phase 0 마무리 작업 T1~T6와 검증 명령 작성 (`development-plan.md` 5장)
 - write-spec: 이 문서 구조(PRD)에 적용
 - show-me-the-prd, Context7: 이 PC 세션에 설치·연결되어 있지 않아 사용하지 못했다. Context7이 연결되면 Phase별 착수 시 axum·sqlx 최신 문서 확인에 쓴다
 
@@ -134,14 +138,30 @@
 
 - Keycloak·이벤트 스키마 변경은 IMP 담당 소관이라 일정이 외부 승인에 묶인다
 - 계층 overlay는 ERP 고객 마스터와 어긋날 수 있다 (ERP에서 고객 비활성화 시 overlay 정리 규칙 필요)
-- 견적 소유권이 13장 Q1 결정에 따라 ERP 계약을 바꿀 수 있다
+- 견적 소유권이 13장 D2 결정에 따라 ERP 계약을 바꿀 수 있다
 
 ## 13. 결정이 필요한 질문
 
+선행 결정이 끝난 질문만 한 라운드에 묻는다 (dev-plan-doc-creation 결정 트리).
+
+### Round 1 (2026-12-10 사용자 확정: 세 건 모두 권장안 채택)
+
 | # | 질문 | 권장안 | 막힘 여부 | 답할 사람 |
 |---|---|---|---|---|
-| Q1 | 견적 버전 이력을 CRM이 소유하는가 | CRM이 초안·버전·승인을 소유하고, 승인본만 ERP 공식 견적으로 인계 | Phase 3 착수 전 | 사용자·ERP 담당 |
-| Q2 | Phase 0(현 Rust 전환)을 먼저 마무리하는가 | 예. UI·E2E·PR까지 끝낸 뒤 Phase 1 | 즉시 | 사용자 |
-| Q3 | 데이터 범위 원천을 Keycloak 사용자 속성으로 하는가 | 예. `sales_org`·`business_unit` 속성 + 토큰 매퍼, IMP에 요청 | Phase 1 착수 전 | 사용자·IMP |
-| Q4 | 환율 원천과 기준 통화 | ERP 환율 이벤트가 없으므로 당분간 CRM 관리자 입력 환율표, 기준 통화 KRW(보조 USD) | Phase 3 착수 전 | 사용자·ERP 담당 |
-| Q5 | 4종 파이프라인 단계 정의 확정 | 참조 문서 단계를 초기값으로 사용, 운영 중 관리자 조정 | 아니요 | 영업 현업 |
+| D1 | 현재 Rust 전환(화면·연동 검증)을 끝낸 뒤 1단계로 넘어갈지 | 예. T1~T6(약 3~4일)를 끝내고 PR 머지 후 Phase 1 | 즉시 | 사용자 |
+| D2 | 견적 버전 이력은 CRM이 갖고 승인본만 ERP로 넘길지 | 예. 기존 `erp-handoff.requested.v1`(QUOTATION) 재사용, ERP 변경 없음 | Phase 3 착수 전 | 사용자·ERP 담당 |
+| D3 | 거점·사업부별 권한을 Keycloak 사용자 속성으로 관리하도록 IMP 담당에 요청할지 | 예. `sales_org`·`business_unit` 속성 + 토큰 매퍼. 아니면 CRM 로컬 범위 테이블(+약 3일) | Phase 1 착수 전 | 사용자·IMP |
+
+### Round 2 (Round 1 답 이후)
+
+| # | 질문 | 선행 | 현재 권장안 |
+|---|---|---|---|
+| D4 | 환율 원천과 기준 통화 | D2 | 당분간 CRM 관리자 입력 환율표, 기준 통화 KRW(보조 USD) |
+| D5 | 데이터 범위 클레임 형식(다중 거점 사용자 표현) | D3 | `sales_org`·`business_unit` 다중값 배열, 전사 범위는 `*` |
+| D6 | Phase 0 실환경 E2E에 공유 Keycloak·DB 사용 승인 범위 | D1 | 개발 realm·`axedp` DB의 `crm` 스키마만, 테스트 데이터는 종료 후 정리 |
+
+### 비차단
+
+| # | 질문 | 권장안 | 답할 사람 |
+|---|---|---|---|
+| Q5 | 4종 파이프라인 단계 정의 확정 | 참조 문서 단계를 초기값으로 사용, 운영 중 관리자 조정 | 영업 현업 |
