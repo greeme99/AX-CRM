@@ -69,6 +69,14 @@ impl Cfg {
             portal_dir: var("PORTAL_DIR").unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../portal").into()),
         }
     }
+
+    /// 운영(APP_ENV=production)에서는 audience 검증 없이 기동하지 않는다.
+    fn validate(&self, app_env: Option<&str>) -> Result<(), String> {
+        if app_env == Some("production") && self.audience.is_none() {
+            return Err("OIDC_AUDIENCE is required in production".into());
+        }
+        Ok(())
+    }
 }
 
 async fn health() -> Json<serde_json::Value> {
@@ -146,6 +154,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "ax_crm=info,tower_http=info".into()))
         .init();
     let cfg = Arc::new(Cfg::from_env());
+    cfg.validate(var("APP_ENV").as_deref())?;
     let url = var("DATABASE_URL").ok_or("DATABASE_URL is required")?;
     let pool = PgPoolOptions::new().max_connections(10).connect(&url).await?;
     // 같은 axedp DB를 쓰는 다른 모듈의 마이그레이션 이력은 무시한다.
@@ -180,6 +189,33 @@ mod tests {
     fn registry_ports_are_defaults() {
         assert_eq!(port("AX_CRM_TEST_UNSET_PORT", 4060), 4060);
         assert_eq!(port("AX_CRM_TEST_UNSET_WEB_PORT", 3003), 3003);
+    }
+
+    fn cfg(audience: Option<&str>) -> Cfg {
+        Cfg {
+            port: 4060,
+            web_port: 3003,
+            issuer: "http://localhost:8081/realms/ax-enterprise".into(),
+            audience: audience.map(str::to_owned),
+            ai_mock: true,
+            outbox_transport: "log".into(),
+            relay_interval_ms: 2000,
+            archive: None,
+            cors_origins: vec![],
+            portal_dir: ".".into(),
+        }
+    }
+
+    #[test]
+    fn cfg_requires_audience_in_production() {
+        assert_eq!(cfg(None).validate(Some("production")), Err("OIDC_AUDIENCE is required in production".into()));
+        assert!(cfg(Some("ax-crm-api")).validate(Some("production")).is_ok());
+    }
+
+    #[test]
+    fn cfg_allows_missing_audience_outside_production() {
+        assert!(cfg(None).validate(None).is_ok());
+        assert!(cfg(None).validate(Some("development")).is_ok());
     }
 
     #[test]
