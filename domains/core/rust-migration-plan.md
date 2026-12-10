@@ -111,4 +111,4 @@ AX-CRM/
 | T3 | 포털 CSP, `AX_LOGOUT`에서 Keycloak `end_session` 호출 | CSP 헤더 존재·콘솔 위반 0, 로그아웃 후 재인증 요구 | CSP 완료(2026-12-10). 로그아웃은 ax-common.js가 모듈의 id_token을 `id_token_hint`로 보내도록 수정(사용자 승인, AX-Platform 미커밋) |
 | T4 | STD-UI-00~09 브라우저 점검 | 점검표 10/10, 증적 문서 | 완료(2026-12-10), 9/10 통과·STD-UI-09는 T5에서 확인, `ui-checklist-evidence.md` |
 | T5 | 실 Keycloak PKCE + 공유 DB 관통 E2E (IMP 시드 선행) | `RESULT fail=0`, Archive 수신 확인 |  |
-| T6 | 규칙집 9장 CRM 행 갱신 초안, PR(draft) | PR 링크 |  |
+| T6 | 규칙집 9장 CRM 행 갱신 초안, PR(draft) | PR 링크 | 초안 완료(2026-12-10, `std-amendment-request-rust.md` 5장), Draft PR 1 |
