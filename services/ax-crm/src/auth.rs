@@ -188,4 +188,13 @@ mod tests {
         assert!(actor(&["crm:supervisor"]).write().is_ok());
         assert!(actor(&["crm:sales-manager"]).write().is_err());
     }
+
+    #[test]
+    fn claims_without_company_code_are_rejected() {
+        // 역직렬화 실패는 verify()에서 Err → authenticate()에서 401이 된다.
+        let missing = serde_json::json!({ "sub": "u", "roles": ["crm:viewer"], "exp": 1, "iss": "x" });
+        assert!(serde_json::from_value::<Claims>(missing).is_err());
+        let present = serde_json::json!({ "sub": "u", "company_code": "1000" });
+        assert!(serde_json::from_value::<Claims>(present).is_ok());
+    }
 }

@@ -99,4 +99,17 @@ mod tests {
         assert!(insight_decision("PROPOSED", "ACCEPTED"));
         assert!(!insight_decision("ACCEPTED", "REJECTED"));
     }
+
+    // NestJS tests/crm-policy.test.mjs 중 아직 이식되지 않은 케이스.
+    #[test]
+    fn nestjs_policy_cases() {
+        assert!(!can_transition(LEAD, "CONVERTED", "QUALIFYING"));
+        assert!(!can_transition(OPPORTUNITY, "WON", "PROPOSAL"));
+        assert!(can_transition(CLAIM, "REFERRED_TO_QMS", "RESPONSE_READY"));
+        assert_eq!(sla_hours("LOW"), Some((24, 120)));
+        assert!(assert_handoff("NEGOTIATION", Some("customer"), "NOT_REQUESTED").is_some_and(|m| m.contains("WON")));
+        assert!(assert_handoff("WON", None, "NOT_REQUESTED").is_some_and(|m| m.contains("Customer")));
+        assert!(assert_handoff("WON", Some("customer"), "PENDING").is_some_and(|m| m.contains("already")));
+        assert!(assert_handoff("WON", Some("customer"), "NOT_REQUESTED").is_none());
+    }
 }

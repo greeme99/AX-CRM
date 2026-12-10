@@ -78,11 +78,22 @@ async fn timeline(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, customer: Uui
     Ok(())
 }
 
+/// 수신 버전이 저장 버전보다 낮으면 오래된 이벤트다. 어느 한쪽이라도 버전이 없으면 비교하지 않는다.
+fn is_stale(current: Option<i32>, incoming: Option<i32>) -> bool {
+    matches!((current, incoming), (Some(cur), Some(new)) if new < cur)
+}
+
 async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, Value>) -> ApiResult<()> {
     match c.ev.kind.as_str() {
         "com.ax.erp.customer.updated.v1" => {
             let customer = uuid(d, "erpCustomerId")?;
             // 더 오래된 sourceVersion 이벤트는 Projection을 덮어쓰지 않는다.
+            let current: Option<Option<i32>> = sqlx::query_scalar("select source_version from crm.account_projections where company_code=$1 and erp_customer_id=$2 for update")
+                .bind(c.company).bind(customer).fetch_optional(&mut **tx).await?;
+            if is_stale(current.flatten(), c.version) {
+                return Ok(());
+            }
+            // SQL 조건은 첫 insert 동시 경합(잠글 행 없음)에 대비한 2차 방어다.
             sqlx::query("insert into crm.account_projections(id,company_code,erp_customer_id,customer_code,customer_name,status,source_version,last_event_at) values($1,$2,$3,$4,$5,$6,$7,$8) on conflict (company_code,erp_customer_id) do update set customer_code=excluded.customer_code,customer_name=excluded.customer_name,status=excluded.status,source_version=excluded.source_version,last_event_at=excluded.last_event_at where crm.account_projections.source_version is null or excluded.source_version is null or excluded.source_version >= crm.account_projections.source_version")
                 .bind(new_id()).bind(c.company).bind(customer).bind(opt(d, "customerCode")).bind(opt(d, "customerName")).bind(opt(d, "status")).bind(c.version).bind(c.time)
                 .execute(&mut **tx).await?;
@@ -258,4 +269,19 @@ pub fn spawn_archive_relay(a: App) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_version_does_not_overwrite_newer() {
+        assert!(is_stale(Some(5), Some(4)));
+        assert!(!is_stale(Some(5), Some(5)));
+        assert!(!is_stale(Some(5), Some(6)));
+        // 버전이 없는 쪽은 비교할 수 없으므로 적용한다 (기존 SQL 규약과 동일).
+        assert!(!is_stale(None, Some(1)));
+        assert!(!is_stale(Some(1), None));
+    }
 }
