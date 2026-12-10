@@ -46,4 +46,4 @@ T4 브라우저 점검(`ui-checklist-evidence.md`) 결과로 채운 초안이다
 |---|---|---|---|---|---|---|---|---|---|
 | CRM (Rust) | 적용(`pushState`+`data-ax-current-menu`) | 적용 | 적용(`0.9rem`) | 적용(설정 전용) | 적용(집 SVG) | 적용(공통 사용자 메뉴) | 적용(공통 토글) | 적용(`AX_NOTIFICATIONS`, 로그인 후 확인은 T5) | SSO (`ax-crm-web`, PKCE) — Keycloak 클라이언트·역할 등록 대기 |
 
-함께 알릴 점: 공용 `mother-portal.css`의 탭바 높이(48px), 활성색(`#1565c0`), 사이드바 머리글(`#192957`)이 STD-UI-00과 다르다. HRP에도 같은 사본이 있다. CRM은 `crm.html`에서 보정했다.
+함께 알릴 점: 공용 `mother-portal.css`의 탭바 높이(48px), 활성색(`#1565c0`), 사이드바 머리글(`#192957`)이 STD-UI-00과 달라, 원본(AX-Platform)과 AMP·CRM·HRP·IMP 사본을 52px, `#1976d2`, `#1b2a57`로 고쳤다(2026-12-10). AX-CRM 외 저장소는 미커밋 상태다.
