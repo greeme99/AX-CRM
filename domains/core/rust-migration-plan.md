@@ -104,11 +104,11 @@ AX-CRM/
 
 상세는 `development-plan.md` 5장. Phase 1 착수 여부는 PRD v2.1 13장 D1 결정에 따른다.
 
-| Task | 내용 | 완료 기준 |
-|---|---|---|
-| T1 | `APP_ENV=production`에서 `OIDC_AUDIENCE` 없으면 기동 거부 | `cargo test cfg_requires_audience_in_production` 통과 |
-| T2 | 단위 테스트 보강 (클레임 누락 토큰, 같은 멱등 키·다른 본문, 역순 이벤트, 정책 케이스 전수 이식) | `cargo test` 실패 0 |
-| T3 | 포털 CSP, `AX_LOGOUT`에서 Keycloak `end_session` 호출 | CSP 헤더 존재·콘솔 위반 0, 로그아웃 후 재인증 요구 |
-| T4 | STD-UI-00~09 브라우저 점검 | 점검표 10/10, 증적 문서 |
-| T5 | 실 Keycloak PKCE + 공유 DB 관통 E2E (IMP 시드 선행) | `RESULT fail=0`, Archive 수신 확인 |
-| T6 | 규칙집 9장 CRM 행 갱신 초안, PR(draft) | PR 링크 |
+| Task | 내용 | 완료 기준 | 상태 |
+|---|---|---|---|
+| T1 | `APP_ENV=production`에서 `OIDC_AUDIENCE` 없으면 기동 거부 | `cargo test cfg_requires_audience_in_production` 통과 | 완료(2026-12-10) |
+| T2 | 단위 테스트 보강 (클레임 누락 토큰, 같은 멱등 키·다른 본문, 역순 이벤트, 정책 케이스 전수 이식) | `cargo test` 실패 0 | 완료(2026-12-10), 단위 테스트 9→18건, E2E 60/60 |
+| T3 | 포털 CSP, `AX_LOGOUT`에서 Keycloak `end_session` 호출 | CSP 헤더 존재·콘솔 위반 0, 로그아웃 후 재인증 요구 | CSP 완료(2026-12-10). 로그아웃은 ax-common.js가 이미 SSO 세션을 종료해 변경 보류, 브라우저 콘솔 점검은 T4 |
+| T4 | STD-UI-00~09 브라우저 점검 | 점검표 10/10, 증적 문서 |  |
+| T5 | 실 Keycloak PKCE + 공유 DB 관통 E2E (IMP 시드 선행) | `RESULT fail=0`, Archive 수신 확인 |  |
+| T6 | 규칙집 9장 CRM 행 갱신 초안, PR(draft) | PR 링크 |  |
