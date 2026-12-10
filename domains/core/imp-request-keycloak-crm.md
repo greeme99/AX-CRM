@@ -1,23 +1,25 @@
-# Keycloak 설정 요청서 — AX-CRM 클라이언트·역할·데이터 범위 속성 (초안)
+# IMP 변경 요청서 — AX-CRM Keycloak 클라이언트·역할·데이터 범위 속성, 공용 event-schema (초안)
 
 | 항목 | 내용 |
 |---|---|
 | 요청 번호 | CRM-IMP-REQ-002 |
 | 요청일 | 2026-12-10 |
-| 수신 | AX-IMP Keycloak realm 관리 담당 |
-| 요청자 | AX-CRM (사용자 결정 2026-12-10, PRD v2.1 13장 D1·D3 "권장안대로 진행") |
-| 대상 | realm `ax-enterprise` 클라이언트·역할 시드, 사용자 속성, 토큰 매퍼 |
-| 상태 | 초안. 사용자 검토 후 IMP 담당에 전달 |
+| 수신 | AX-IMP Keycloak realm·공용 event-schema 관리 담당 |
+| 요청자 | AX-CRM (사용자 확정 결정 2026-12-10, `crm-prd-v2.md` 13장 D1·D2·D3·D5·D7) |
+| 대상 | realm `ax-enterprise` 클라이언트·역할·사용자 속성·토큰 매퍼, `packages/event-schema/src/crm-events.ts` |
+| 상태 | 초안. 사용자 검토 후 IMP 담당에 전달 (D7). AX-CRM은 realm 파일과 공용 스키마를 직접 수정하지 않는다 |
 
 - 용어: PKCE(브라우저 앱용 OAuth 로그인 방식, 클라이언트 비밀 없음), 토큰 매퍼(사용자 속성을 JWT 클레임으로 넣는 Keycloak 설정), 클레임(JWT 안의 필드)
+- 근거 파일(읽기만 함): `AX-Platform/platform/infra/keycloak/realm-export/ax-enterprise-realm.json`, `AX-Platform/platform/packages/event-schema/src/crm-events.ts`
 
 ## 1. 요약
 
-| # | 요청 | 필요한 시점 | 막는 작업 |
-|---|---|---|---|
-| R1 | `ax-crm-web` 공개 클라이언트(PKCE) 등록 | 즉시 | Phase 0 T5 실 Keycloak E2E |
-| R2 | `crm:*` 7개 역할 시드와 기존 토큰 `roles` 클레임 포함 확인 | 즉시 | Phase 0 T5 |
-| R3 | 사용자 속성 `sales_org`·`business_unit` 및 토큰 매퍼 | Phase 1 착수 전 | Phase 1 데이터 범위 RBAC |
+| # | 요청 | 현재 상태 (근거 파일 확인) | 필요한 시점 | 막는 작업 |
+|---|---|---|---|---|
+| R1 | `ax-crm-web` 공개 클라이언트(PKCE) 등록 | realm에 CRM 클라이언트 없음 | 즉시 | Phase 0 T5 실 Keycloak E2E (D1 완료 조건) |
+| R2 | `crm:*` 9개 역할 시드 | realm 역할에 `crm:*` 없음 (`platform:*`, `mes:*`, `mdm:*`, `portal-*`만 존재) | 즉시 | Phase 0 T5 |
+| R3 | 다중값 속성 `sales_org_codes`·`business_unit_codes`와 토큰 매퍼 | `ax-claims` 스코프에 `company_code`·`plant_codes`·`sensitivity_clearance`·`roles` 매퍼만 존재 | Phase 1 착수 전 | Phase 1 데이터 범위 RBAC |
+| R4 | `ErpHandoffRequestedPayload`에 `handoffType`·`erpCustomerId` 추가 | 현재 필드: `handoffId`, `opportunityId`, `companyCode`, `customerRef?`, `requestedAt` | Phase 3 착수 전 (가능하면 Phase 0 PR과 함께) | ERP 수신 계약 정합 (D2) |
 
 ## 2. 상세
 
@@ -30,38 +32,65 @@
 | Valid redirect URIs | `http://localhost:3003/crm.html`, `http://localhost:3010/crm.html` |
 | Valid post logout redirect URIs | 위와 동일 |
 | Web origins | `http://localhost:3003`, `http://localhost:3010` |
-| Audience | 토큰 `aud`에 `ax-crm-web` 포함 (Audience 매퍼). CRM 서버는 운영에서 `OIDC_AUDIENCE=ax-crm-web`으로 검증한다 |
+| Default client scopes | realm 기본(`email`, `profile`, `roles`, `web-origins`, `ax-claims`) 그대로 |
+| Audience | 토큰 `aud`에 `ax-crm-web` 포함 (Audience 매퍼). CRM 서버는 운영(`APP_ENV=production`)에서 `OIDC_AUDIENCE`가 없으면 기동하지 않는다 |
 
-### R2. 역할 시드
+### R2. 역할 시드 (realm role 9개)
 
-- 역할: `crm:sales-representative`, `crm:sales-manager`, `crm:service-agent`, `crm:service-manager`, `crm:viewer`, `crm:operator`, `crm:admin`
-  - ※ 역할 이름은 기존 NestJS 가드 기준이며, 시드 전에 IMP 쪽 정의와 대조가 필요하다
-- 토큰 클레임: 기존 AX-EP 규칙대로 최상위 `roles` 배열과 `company_code` 문자열에 포함. (CRM 서버 `auth.rs`가 이 두 클레임을 읽는다)
-- 검증용 테스트 사용자: 역할별 1명씩, `company_code=1000`. 비밀번호는 IMP 쪽 관리값을 쓰고 문서에 적지 않는다
+| 역할 | 용도 (CRM 서버 `auth.rs`·`sales.rs`·`service.rs` 기준) |
+|---|---|
+| `crm:viewer` | 조회 최소 등급 |
+| `crm:operator` | 일반 쓰기 최소 등급 |
+| `crm:supervisor` | operator 상위 등급 |
+| `crm:admin` | 최상위 등급, 이벤트 수신·Outbox 릴레이, 전사 데이터 범위(D3) |
+| `crm:sales-representative` | 리드·영업기회·담당자 작성 |
+| `crm:sales-manager` | 영업 작성 + 관리자 전용 영업 작업(단계 변경·ERP 인계 등) |
+| `crm:service-agent` | 서비스 요청·클레임 처리, 담당자 작성 |
+| `crm:service-manager` | 서비스 처리 + 관리자 전용 작업, 클레임 QMS 이관 |
+| `crm:quality-liaison` | 클레임 QMS 이관 |
 
-### R3. 데이터 범위 속성 (Phase 1)
+- 토큰 클레임: 기존 `ax-claims` 스코프의 `roles` 배열에 포함되면 된다 (추가 매퍼 불필요). `company_code`도 기존 매퍼를 그대로 쓴다
+- 기존 역할 `platform:executive`는 CRM에서 전사 조회 범위로 쓴다(D3). 변경 요청은 없다
+- 검증용 테스트 사용자: 역할별 1명, `company_code` 1개 회사. 비밀번호는 IMP 관리값을 쓰고 문서에 적지 않는다
 
-| 사용자 속성 | 형식 | 예시 | 토큰 클레임 |
+### R3. 데이터 범위 속성 (D3·D5)
+
+기존 `plant_codes` 매퍼와 같은 형식으로 `ax-claims` 스코프에 매퍼 두 개를 추가해 주기 바란다.
+
+| 사용자 속성 | 예시 값 | 매퍼 설정 (현재 `plant_codes`와 동일) |
+|---|---|---|
+| `sales_org_codes` | `KR01`, `VN01` | `oidc-usermodel-attribute-mapper`, `claim.name=sales_org_codes`, `jsonType.label=String`, `multivalued=true`, `access.token.claim=true` |
+| `business_unit_codes` | `AUTO`, `ELEC` | 위와 같음, `claim.name=business_unit_codes` |
+
+- 전사 범위는 속성 값이 아니라 역할(`platform:executive`, `crm:admin`)로 부여한다. `*` 같은 와일드카드 값은 쓰지 않는다
+- 속성이 없는 사용자: CRM은 기본 거부한다(목록 빈 결과, 단건 404). `company_code` 경계는 항상 적용한다
+- 코드 체계(거점·사업부 코드)의 원천을 MDM 조직 코드와 맞추는 방안을 회신해 주기 바란다
+- 같은 스코프에 두면 ERP·SCM 등 다른 모듈도 같은 클레임을 쓸 수 있다
+
+### R4. 공용 event-schema `crm-events.ts` (D2)
+
+`com.ax.crm.erp-handoff.requested.v1`의 `ErpHandoffRequestedPayload`에 아래 필드를 추가해 주기 바란다.
+
+| 필드 | 형식 | 값 | 이유 |
 |---|---|---|---|
-| `sales_org` | 다중값 문자열 | `KR01`, `VN01` | `sales_org` (배열) |
-| `business_unit` | 다중값 문자열 | `AUTO`, `ELEC` | `business_unit` (배열) |
+| `handoffType` | 문자열 리터럴 | `"SALES_ORDER"` | D2로 견적(QUOTATION) 인계를 폐지하고 수주만 인계한다. 값을 명시해 ERP가 인계 종류를 구분한다 |
+| `erpCustomerId` | UUID 문자열 | ERP 고객 ID | CRM은 이미 이 값을 발행한다(`domains/core/contracts/crm-event-proposals.yaml`). 현재 공용 스키마에는 `customerRef?`만 있다 |
 
-- 전사 범위: 값 `*`. `crm:admin`·`platform:admin`도 전사로 취급한다
-- 속성이 없는 사용자: CRM은 **접근 거부**(기본 거부)로 처리한다. 전사 조회로 해석하지 않는다
-- 코드 목록(거점·사업부 코드)의 원천: MDM 조직 코드와 맞추는 방안을 IMP 담당이 회신해 주기 바란다
-- 다른 모듈(ERP·SCM 등)도 같은 클레임을 쓸 수 있도록 realm 공통 Client scope로 만드는 것을 권장한다
-- 다중값 표현(배열)과 `*` 규칙은 PRD v2.1 13장 D5로 사용자 최종 확인 중이다
+- 기존 필드는 유지하고 추가만 하므로 하위 호환이다
+- 견적 버전·승인·공식 견적번호는 CRM이 소유하므로 ERP 견적 이벤트·API 신설은 요청하지 않는다
 
 ## 3. 영향
 
 | 대상 | 영향 |
 |---|---|
-| 기존 클라이언트·사용자 | 변경 없음 (클라이언트·역할 추가와 속성 추가만) |
-| AX-CRM | R1·R2 반영 후 T5 E2E 실행, R3 반영 후 Phase 1 행 필터 구현 |
-| 타 모듈 | R3을 공통 Client scope로 만들면 선택적으로 재사용 가능 |
+| 기존 클라이언트·사용자 | 변경 없음 (클라이언트·역할·매퍼·필드 추가만) |
+| AX-CRM | R1·R2 반영 후 T5 E2E, R3 반영 후 Phase 1 행 필터, R4 반영 후 제안 계약을 공용 스키마로 대체 |
+| ERP | R4 반영 시 `handoffType`으로 수주 인계를 식별 (현재도 SALES_ORDER만 수신) |
+| 타 모듈 | R3 클레임을 선택적으로 재사용 가능 |
 
 ## 4. 회신 요청
 
 1. R1·R2 반영 일정과 realm export(또는 seed 파일 경로)
-2. R3 코드 체계와 공통 Client scope 여부
-3. 회신 전에는 AX-CRM이 Keycloak seed 파일을 수정하지 않는다
+2. R3 코드 체계(MDM 조직 코드 연계 여부)
+3. R4 반영 버전
+4. 회신 전에는 AX-CRM이 Keycloak seed 파일·공용 event-schema를 수정하지 않는다

@@ -1,7 +1,7 @@
-# AX-CRM 통합 개발 계획 (확정안, Round 1 결정 완료)
+# AX-CRM 통합 개발 계획 (확정안, D1~D7 결정 완료)
 
 - 작성일: 2026-12-10
-- 상태: 계획 확정. **Round 1(D1~D3) 2026-12-10 권장안 확정**, Phase 0 마무리(T1~T6) 착수
+- 상태: 계획 확정. **D1~D7 2026-12-10 확정**(4장). Phase 0 마무리 T1~T3 완료, T4~T6 남음
 - 근거: `crm-prd-v2.md` (v2.1에 이 계획 반영), `rust-migration-plan.md`, AX-CRM 저장소 실제 코드(브랜치 `claude/project-thread-ef4waq`, 커밋 `898041b`)
 - 적용 스킬: ① `dev-project-planning`(7단계 산출물 체계) ② `dev-plan-doc-creation`(결정 트리·확인 게이트) ③ `superpowers:writing-plans`(작업 단위·검증 명령)
 - 용어: SRS(요구사항 명세서), PRD/FS(기능 명세서), IA(정보구조도), PKCE(브라우저용 OAuth 로그인 방식), CSP(브라우저 스크립트 출처 제한 헤더), RBAC(역할 기반 접근 제어), Projection(타 시스템 원본의 읽기 전용 사본), E2E(종단 간 실제 연동 검증)
@@ -14,7 +14,7 @@
 |---|---|
 | 지금 위치 | Phase 0(Rust 전환) 구현은 끝났고, **"실제 Keycloak 로그인·공유 DB 관통 검증·UI 점검·PR"만 남았다** |
 | 다음 순서(권장) | Phase 0 마무리(T1~T6, 약 3~4일) → 산출물 문서 패키지(01~07) → Phase 1 → 2 → 3 → 4 |
-| 결정 필요 | Round 1 세 건(D1 Phase 0 선완료, D2 견적 소유권, D3 Keycloak 속성). 답에 따라 Round 2(D4~D6) 질문이 정해진다 |
+| 결정 | D1~D7 확정(4장). 비차단 미결은 Q5(파이프라인 단계 정의) 하나 |
 | 외부 승인 | Keycloak realm 시드·사용자 속성, 이벤트 레지스트리 등록은 IMP 담당 소관이라 일정이 묶인다 |
 
 ---
@@ -52,25 +52,21 @@
 
 ---
 
-## 4. 결정 트리 (dev-plan-doc-creation)
+## 4. 확정 결정 (2026-12-10)
 
-선행 결정이 끝난 질문만 한 라운드에 묻는다.
+결정 트리(dev-plan-doc-creation)에 따라 Round 1(D1~D3) 확정 후 후속 결정(D4~D7)까지 모두 확정했다. `crm-prd-v2.md` 13장과 같은 내용이다.
 
-```text
-Round 1 (지금)                      Round 2 (Round 1 답 이후)
-D1 Phase 0 선완료? ───────────────▶ D6 Phase 0 E2E에 공유 Keycloak·DB 사용 승인 범위
-D2 견적 버전 CRM 소유? ───────────▶ D4 환율 원천·기준 통화 (견적·전망 금액 저장 방식이 D2에 의존)
-D3 거점·사업부 권한 = Keycloak 속성? ▶ D5 클레임 이름·다중 거점 표현(예: sales_org 배열) / 아니면 CRM 로컬 범위 테이블 설계
-독립: Q5 파이프라인 4종 단계 정의 (영업 현업, 비차단)
-```
+| # | 주제 | 확정 내용 | 계획 영향 |
+|---|---|---|---|
+| D1 | 진행 순서 | Phase 0 선완료 후 Phase 1. 완료 조건에 Keycloak `crm:*` 역할·CRM 클라이언트 등록 포함 | T5가 IMP 요청 R1·R2에 묶인다 |
+| D2 | 견적 소유권 | CRM이 초안·버전·승인·공식 견적번호까지 소유. ERP에는 `SALES_ORDER`만 인계, QUOTATION 인계 폐지 | 커밋 `74cf4b2`로 API·제안 계약 반영. 공용 event-schema `handoffType`은 IMP 요청 R4 |
+| D3 | 거점·사업부 권한 | Keycloak 다중값 속성 `sales_org_codes`·`business_unit_codes`(기존 `plant_codes` 매퍼 방식). 전사는 `platform:executive`·`crm:admin` 역할, `*` 클레임 없음 | Phase 1 행 필터, IMP 요청 R3 |
+| D4 | 통화·환율 | 기준 통화 KRW(보조 USD), CRM 관리자 일자별 환율 입력표, 저장 시 환율·환율일 고정 | Phase 3 환율표 화면·테이블 |
+| D5 | 범위 클레임 없는 토큰 | 기본 거부(목록 빈 결과, 단건 404), `company_code` 경계 항상 적용 | Phase 1 침투 테스트 기준 |
+| D6 | Phase 0 E2E | 로컬 공유 Postgres+Keycloak로 PKCE·34 API·401/403, ERP·QMS는 Outbox/Inbox 기록까지 | T5 범위 |
+| D7 | IMP 요청 방식 | Claude 초안 → 사용자 검토 → IMP 전달. realm 파일 직접 수정 금지 | `imp-request-keycloak-crm.md` |
 
-### Round 1 질문과 결정 (2026-12-10 세 건 모두 권장안 채택)
-
-| # | 질문 | 권장안 | 이유 | 다른 답일 때 계획 변화 |
-|---|---|---|---|---|
-| D1 | 현재 Rust 전환(화면·연동 검증)을 끝낸 뒤 1단계로 넘어갈지 | **예** | 남은 일이 3~4일이고, Phase 1 RBAC는 실제 Keycloak 토큰을 전제로 한다. 미검증 상태 위에 쌓으면 결함 원인이 섞인다 | 병행 시 T5(실 Keycloak E2E)가 Phase 1과 같은 외부 승인을 기다려 둘 다 지연 |
-| D2 | 견적 버전 이력은 CRM이 갖고 승인본만 ERP로 넘길지 | **예** | 초안·버전 협상은 영업 업무이고, 기존 `erp-handoff.requested.v1`(QUOTATION) 계약을 그대로 쓸 수 있어 ERP 변경이 없다 | ERP 소유 시 Phase 3가 ERP 견적 API 신설에 묶이고 CRM은 조회 화면만 남는다 |
-| D3 | 거점·사업부별 권한을 Keycloak 사용자 속성으로 관리하도록 IMP 담당에 요청할지 | **예** | AX-EP 전 모듈이 같은 토큰 클레임을 쓰게 되고, CRM은 행 필터만 구현하면 된다 | 아니면 CRM에 `user_data_scope` 테이블·관리 화면이 추가되고(약 +3일), 다른 모듈과 범위가 어긋날 수 있다 |
+비차단 미결: Q5 4종 파이프라인 단계 정의(영업 현업, Phase 2 전).
 
 ---
 
@@ -107,13 +103,13 @@ D3 거점·사업부 권한 = Keycloak 속성? ▶ D5 클레임 이름·다중 �
 
 ---
 
-## 6. Phase 1~4 로드맵 (Round 1 권장안 기준)
+## 6. Phase 1~4 로드맵 (D1~D7 확정 기준)
 
 | Phase | 핵심 | 착수 조건 | 완료 기준 | 추정 |
 |---|---|---|---|---|
-| 1 거래처 계층·데이터 범위 RBAC | `account_hierarchy` overlay, MDM partner Projection, `sales_org`·`business_unit` 행 필터, Account 360, i18n(ko·en) | Phase 0 PR 머지, D3·D5 확정, IMP 클레임 매퍼 반영 | 교차 거점 침투 테스트 누출 0, 계층 순환 거부 | 2주 |
+| 1 거래처 계층·데이터 범위 RBAC | `account_hierarchy` overlay, MDM partner Projection, `sales_org_codes`·`business_unit_codes` 행 필터(기본 거부, 전사는 `platform:executive`·`crm:admin`), Account 360, i18n(ko·en) | Phase 0 PR 머지, IMP 요청 R3 반영 | 교차 거점 침투 테스트 누출 0, 계층 순환 거부 | 2주 |
 | 2 멀티 파이프라인·영업활동 | `pipeline_definitions` 4종, `policy.rs` 일반화, 칸반, 영업일보 | Q5 초기값 합의(비차단) | 유형별 전이·필수 필드 테스트 100%, STANDARD 무손실 이관 | 2주 |
-| 3 견적·물량 전망·다통화 | `quotes`·`quote_lines`(버전 불변), 다통화 6필드, `sales-forecast.submitted.v1` | D2·D4 확정, SCM 이벤트 IMP 등록 | 승인 후 수정 불가, 환산 정확도, SCM 계약 테스트 | 2~3주 |
+| 3 견적·물량 전망·다통화 | `quotes`·`quote_lines`(버전 불변, CRM 공식 견적번호 채번), 다통화 6필드(KRW 기준, 일자별 환율표, 저장 시 고정), `sales-forecast.submitted.v1` | SCM 이벤트 IMP 등록 | 승인 후 수정 불가, 환산 정확도, SCM 계약 테스트 | 2~3주 |
 | 4 실적 연동·경영 대시보드 | 출하·매출 Projection 확대, 기준 통화 대시보드 | ERP 채권 이벤트 협의(선택) | 대시보드 합계 = 원장 합계 | 1.5주 |
 
 > 추정은 1인 + AI 페어 기준이며 외부 승인 대기 시간은 포함하지 않았다.
@@ -123,6 +119,6 @@ D3 거점·사업부 권한 = Keycloak 속성? ▶ D5 클레임 이름·다중 �
 ## 7. 다음 행동
 
 1. ~~사용자: D1~D3 답변~~ 완료 (권장안 채택)
-2. IMP 요청서 `imp-request-keycloak-crm.md` 초안 → 사용자가 IMP 담당에 전달 (T5·Phase 1 선행 조건)
-3. T1~T4 진행 (외부 승인 불필요), T5는 IMP 반영 후
-4. 사용자: Round 2(D4~D6) 답변
+2. IMP 요청서 `imp-request-keycloak-crm.md`(R1~R4) → 사용자 검토 후 IMP 담당에 전달 (D7, T5·Phase 1 선행 조건)
+3. ~~T1~T3~~ 완료. T4 진행, T5는 IMP R1·R2 반영 후
+4. ~~사용자: Round 2 답변~~ D4~D7 확정
