@@ -5,7 +5,7 @@ const clientId = 'ax-crm-web';
 const pendingKey = 'ax.crm.oidc.pending';
 const silentKey = 'ax.crm.oidc.silent-attempted';
 const CALLBACK = ['code', 'state', 'session_state', 'iss', 'error', 'error_description'];
-let tokens = null; // { access, refresh, expiresAt }
+let tokens = null; // { access, refresh, id, expiresAt }
 
 const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 const random = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -37,7 +37,7 @@ async function tokenRequest(body) {
   if (!res.ok) throw new Error('SSO 토큰을 발급하지 못했습니다');
   const t = await res.json();
   if (!t.access_token) throw new Error('SSO access token이 없습니다');
-  tokens = { access: t.access_token, refresh: t.refresh_token, expiresAt: Date.now() + Math.max(0, (t.expires_in ?? 60) - 20) * 1000 };
+  tokens = { access: t.access_token, refresh: t.refresh_token, id: t.id_token ?? tokens?.id, expiresAt: Date.now() + Math.max(0, (t.expires_in ?? 60) - 20) * 1000 };
 }
 
 /** 토큰 본문을 표시용으로만 읽는다. 검증은 서버가 수행한다. */
@@ -79,7 +79,11 @@ export async function start() {
     sessionStorage.removeItem(silentKey);
     const user = await profile();
     window.AX_USER = user;
-    window.AX_LOGOUT = async () => { tokens = null; sessionStorage.removeItem(pendingKey); sessionStorage.removeItem(silentKey); };
+    window.AX_LOGOUT = async () => {
+      const idToken = tokens?.id;
+      tokens = null; sessionStorage.removeItem(pendingKey); sessionStorage.removeItem(silentKey);
+      return idToken ? { idToken, clientId } : null; // ax-common.js가 id_token_hint로 쓴다
+    };
     return user;
   }
   if (!sessionStorage.getItem(silentKey)) {

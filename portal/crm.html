@@ -9,6 +9,10 @@
     <style>
       .ep-badge.crm { background: #b45309; }
       .ep-nav .tab-btn { font-size: 0.9rem; font-weight: 700; }
+      /* STD-UI-00: 탭바 52px, 활성 #1976d2, 사이드바 머리글 #1b2a57 (공용 mother-portal.css 값과 차이 보정) */
+      .ep-nav { min-height: 52px; }
+      .ep-nav a.active, .ep-nav button.active { background: #1976d2; }
+      .sidebar-head { background: #1b2a57; color: #fff; }
       .ep-nav .home-link svg { width: 18px; height: 18px; }
       .tab-pane { display: none; }
       .tab-pane.active { display: flex; flex-direction: column; gap: 18px; }
