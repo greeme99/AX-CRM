@@ -837,7 +837,7 @@ components:
       type: object
       required: [handoffType]
       properties:
-        handoffType: { type: string, enum: [QUOTATION, SALES_ORDER] }
+        handoffType: { type: string, enum: [SALES_ORDER], description: "D2 결정으로 신규 인계는 SALES_ORDER만 허용. 조회 응답의 QUOTATION은 과거 이력" }
         note: { type: string, maxLength: 500 }
     OpportunityPage:
       type: object

@@ -32,6 +32,7 @@ check "list leads page" "$(call rep GET '/leads?size=10')" 200
 check "page shape" "$(j "sorted(d.keys())")" "['items', 'page', 'size', 'total']"
 check "rep stage change 403" "$(call rep POST /opportunities/$OPP/stage "$OV" '{"stage":"PROPOSAL"}')" 403
 for s in DISCOVERY PROPOSAL NEGOTIATION WON; do check "stage $s" "$(call mgr POST /opportunities/$OPP/stage "$OV" "{\"stage\":\"$s\"}")" 200; OV=$(j "d['version']"); done
+check "quotation handoff rejected 400 (D2)" "$(call mgr POST /opportunities/$OPP/handoff "$OV" '{"handoffType":"QUOTATION"}')" 400
 check "handoff 202" "$(call mgr POST /opportunities/$OPP/handoff "$OV" '{"handoffType":"SALES_ORDER"}')" 202
 check "contact create" "$(call agent POST /contacts '' "{\"erpCustomerId\":\"$CUST\",\"fullName\":\"Lee\",\"email\":\"lee@acme.test\"}")" 201
 CON=$(j "d['id']")

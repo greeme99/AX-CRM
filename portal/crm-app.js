@@ -93,7 +93,7 @@ const views = {
     return card('Opportunity 파이프라인', table(page.items, [['name', '기회명'], ['stage', '단계'], ['expectedAmount', '예상 금액'], ['currency', '통화'], ['probability', '확률(%)'], ['handoffStatus', 'ERP 인계']], (r) => [
       ['단계 변경', () => ask('단계 변경', [{ name: 'stage', label: '단계', options: ['DISCOVERY', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'] }, { name: 'reason', label: '사유' }],
         (v) => api(`/opportunities/${r.id}/stage`, { method: 'POST', version: r.version, body: v }))],
-      ['ERP 인계', () => ask('ERP 인계 요청', [{ name: 'handoffType', label: '인계 유형', options: ['QUOTATION', 'SALES_ORDER'] }, { name: 'note', label: '메모' }],
+      ['ERP 인계', () => ask('ERP 인계 요청', [{ name: 'handoffType', label: '인계 유형', options: ['SALES_ORDER'] }, { name: 'note', label: '메모' }],
         (v) => api(`/opportunities/${r.id}/handoff`, { method: 'POST', version: r.version, body: v }))],
     ]), button('+ Opportunity 등록', () => ask('Opportunity 등록', [
       { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)', required: true }, { name: 'name', label: '기회명', required: true },

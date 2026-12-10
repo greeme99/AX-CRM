@@ -418,7 +418,8 @@ pub struct Handoff {
 
 pub async fn request_handoff(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<Handoff>) -> ApiResult<Response> {
     actor.require(SALES_MANAGER)?;
-    one_of("handoffType", &d.handoff_type, &["QUOTATION", "SALES_ORDER"])?;
+    // D2(2026-12-10): 견적은 CRM이 소유하므로 ERP에는 수주만 인계한다. DB enum의 QUOTATION은 과거 이력 호환용으로 남긴다.
+    one_of("handoffType", &d.handoff_type, &["SALES_ORDER"])?;
     opt_text("note", &d.note, 500)?;
     let current = find(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor.company_code).await?;
     let v = version(&h)?;
