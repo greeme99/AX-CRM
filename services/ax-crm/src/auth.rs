@@ -58,6 +58,10 @@ struct Claims {
     company_code: String,
     #[serde(default)]
     roles: Vec<String>,
+    #[serde(default)]
+    sales_org_codes: Vec<String>,
+    #[serde(default)]
+    business_unit_codes: Vec<String>,
 }
 
 /// 요청 행위자. 업무 데이터는 항상 `company_code` 경계 안에서만 다룬다.
@@ -66,12 +70,25 @@ pub struct Actor {
     pub actor_id: String,
     pub company_code: String,
     pub roles: Vec<String>,
+    pub sales_org_codes: Vec<String>,
+    pub business_unit_codes: Vec<String>,
     pub trace_id: Option<String>,
 }
 
 const LEVELS: [&str; 4] = ["viewer", "operator", "supervisor", "admin"];
 
 impl Actor {
+    pub fn unrestricted_scope(&self) -> bool {
+        self.has_role("platform:executive") || self.has_role("crm:admin")
+    }
+
+    /// 범위가 없는 일반 토큰은 전사 조회로 승격되지 않는다.
+    pub fn has_data_scope(&self, sales_org_code: Option<&str>, business_unit_code: Option<&str>) -> bool {
+        self.unrestricted_scope()
+            || (sales_org_code.is_some_and(|v| self.sales_org_codes.iter().any(|allowed| allowed == v))
+                || business_unit_code.is_some_and(|v| self.business_unit_codes.iter().any(|allowed| allowed == v)))
+    }
+
     pub fn has_role(&self, role: &str) -> bool {
         self.roles.iter().any(|r| r == role || r == "platform:admin")
     }
@@ -154,6 +171,8 @@ pub async fn authenticate(State(app): State<App>, mut req: Request, next: Next) 
                 actor_id: claims.sub,
                 company_code: claims.company_code,
                 roles: claims.roles.into_iter().filter(|r| r.contains(':')).collect(),
+                sales_org_codes: claims.sales_org_codes.into_iter().filter(|v| !v.is_empty()).collect(),
+                business_unit_codes: claims.business_unit_codes.into_iter().filter(|v| !v.is_empty()).collect(),
                 trace_id,
             });
             next.run(req).await
@@ -170,7 +189,7 @@ mod tests {
     use super::*;
 
     fn actor(roles: &[&str]) -> Actor {
-        Actor { actor_id: "u".into(), company_code: "1000".into(), roles: roles.iter().map(|r| r.to_string()).collect(), trace_id: None }
+        Actor { actor_id: "u".into(), company_code: "1000".into(), roles: roles.iter().map(|r| r.to_string()).collect(), sales_org_codes: vec![], business_unit_codes: vec![], trace_id: None }
     }
 
     #[test]
@@ -196,5 +215,16 @@ mod tests {
         assert!(serde_json::from_value::<Claims>(missing).is_err());
         let present = serde_json::json!({ "sub": "u", "company_code": "1000" });
         assert!(serde_json::from_value::<Claims>(present).is_ok());
+    }
+
+    #[test]
+    fn data_scope_defaults_to_deny_and_executive_is_unrestricted() {
+        let mut scoped = actor(&["crm:viewer"]);
+        assert!(!scoped.has_data_scope(Some("KR01"), Some("AUTO")));
+        scoped.sales_org_codes.push("KR01".into());
+        assert!(scoped.has_data_scope(Some("KR01"), None));
+        assert!(!scoped.has_data_scope(Some("VN01"), Some("ELEC")));
+        assert!(actor(&["platform:executive"]).has_data_scope(None, None));
+        assert!(actor(&["crm:admin"]).has_data_scope(None, None));
     }
 }
