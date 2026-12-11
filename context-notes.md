@@ -84,3 +84,12 @@
 
 - `crm:admin` 전용 `PATCH /api/v1/accounts/hierarchy/{id}`를 추가했다. `If-Match-Version` 낙관적 잠금과 부모 계층 순환 검사를 적용했으며, 기존 migration은 checksum 보호를 위해 수정하지 않고 신규 migration으로 version 컬럼을 추가했다.
 - Account 360 관리자 UI에서 계층 등록·수정을 제공한다. 검증: `cargo test` 26/26, `cargo build`, `node --check portal/crm-app.js`, `git diff --check` 통과.
+
+## 2026-12-12 유관 저장소 동기화 및 통합규칙 재점검
+
+- AX-CRM·AX-Platform·AX-IMP·AX-AMP·AX-HRP·ERP·MES·QMS 원격을 fetch했다. AX-CRM 현재 작업 브랜치는 원격과 동일하다.
+- AX-Platform 원격에 `ax-crm-web` client seed, ERP/QMS CRM 소비자·Outbox relay, `@ax/event-schema` 0.9.0 및 MDM partner 이벤트가 반영되어 R1·연계 기반은 진전되었다.
+- AX-IMP 원격에는 `crm:*` 역할과 `sales_org_codes`·`business_unit_codes` mapper 반영 증적이 없어 R2·R3는 미완료다. 실제 Keycloak realm 검증도 미완료다.
+- 공용 `ax-common.js` 로그아웃 `id_token_hint`와 공통 CSS는 AX-Platform 작업 트리에 미커밋 상태로 남아 있어, 외부 저장소 소유 변경을 보존하기 위해 pull·merge하지 않았다.
+- AX-Platform 공용 Event Schema는 R4 필드를 포함하지만 `handoffType` 선택값 범위가 CRM 정본의 `SALES_ORDER` 전용 계약과 달라 담당자 정합화가 필요하다.
+- 검증: 원격 fetch 성공, `cargo test` 26/26, `cargo build`, 양 portal JavaScript `node --check`, `git diff --check` 통과. 실 Keycloak·공유 DB·ERP/QMS/Archive T5는 외부 선행 조건 대기다.
