@@ -14,7 +14,7 @@ use std::{env, net::SocketAddr, sync::Arc};
 use axum::{
     http::{header, HeaderName, HeaderValue, Method},
     middleware,
-    routing::{get, post},
+    routing::{get, patch, post},
     Json, Router,
 };
 use serde_json::json;
@@ -101,6 +101,7 @@ fn api(app: App) -> Router {
     let protected = Router::new()
         .route("/accounts/:customer", get(account::get))
         .route("/accounts/hierarchy", get(account::list).post(account::create))
+        .route("/accounts/hierarchy/:id", patch(account::update))
         .route("/leads", get(s::list_leads).post(s::create_lead))
         .route("/leads/:id", get(s::get_lead).patch(s::update_lead))
         .route("/leads/:id/qualify", post(s::qualify_lead))

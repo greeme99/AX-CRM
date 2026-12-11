@@ -1,10 +1,10 @@
 // 거래처 계층 overlay API. ERP 거래처 원본은 수정하지 않는다.
-use axum::{extract::{Query, State}, http::StatusCode, response::Response};
+use axum::{extract::{Path, Query, State}, http::{HeaderMap, StatusCode}, response::Response};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::{auth::Actor, db::{camel, new_id, opt_text, one_of}, problem::{problem, ApiResult, Body}, sales::out, App};
+use crate::{auth::Actor, db::{camel, new_id, opt_text, one_of, version}, problem::{problem, ApiResult, Body}, sales::out, App};
 
 const LEVELS: &[&str] = &["GROUP", "HQ", "SUBSIDIARY", "DIVISION", "PLANT"];
 
@@ -17,6 +17,25 @@ pub struct HierarchyInput {
     country_code: Option<String>,
     sales_org_code: Option<String>,
     business_unit_code: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HierarchyUpdate {
+    parent_erp_customer_id: Option<Uuid>,
+    level: Option<String>,
+    country_code: Option<String>,
+    sales_org_code: Option<String>,
+    business_unit_code: Option<String>,
+}
+
+impl HierarchyUpdate {
+    fn check(&self) -> ApiResult<()> {
+        if let Some(level) = &self.level { one_of("level", level, LEVELS)?; }
+        opt_text("countryCode", &self.country_code, 2)?;
+        opt_text("salesOrgCode", &self.sales_org_code, 32)?;
+        opt_text("businessUnitCode", &self.business_unit_code, 32)
+    }
 }
 
 impl HierarchyInput {
@@ -64,6 +83,30 @@ pub async fn create(State(a): State<App>, actor: Actor, Body(d): Body<HierarchyI
     out(StatusCode::CREATED, camel(row))
 }
 
+pub async fn update(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<HierarchyUpdate>) -> ApiResult<Response> {
+    actor.require(&["crm:admin"])?;
+    d.check()?;
+    let current: Value = sqlx::query_scalar("select to_jsonb(t) from crm.account_hierarchy t where id=$1 and company_code=$2")
+        .bind(id).bind(&actor.company_code).fetch_optional(&a.pool).await?.ok_or_else(|| problem(404, "Account hierarchy not found"))?;
+    let customer = current.get("erp_customer_id").and_then(Value::as_str).and_then(|v| Uuid::parse_str(v).ok()).ok_or_else(|| problem(500, "Invalid account hierarchy"))?;
+    let parent = d.parent_erp_customer_id.or_else(|| current.get("parent_erp_customer_id").and_then(Value::as_str).and_then(|v| Uuid::parse_str(v).ok()));
+    if parent == Some(customer) { return Err(problem(400, "Invalid request").detail("parentErpCustomerId cannot equal erpCustomerId")); }
+    if !actor.has_data_scope(d.sales_org_code.as_deref().or_else(|| current.get("sales_org_code").and_then(Value::as_str)), d.business_unit_code.as_deref().or_else(|| current.get("business_unit_code").and_then(Value::as_str))) {
+        return Err(problem(403, "Forbidden").detail("sales or business data scope is required"));
+    }
+    if let Some(parent) = parent {
+        let cycle: bool = sqlx::query_scalar("with recursive ancestors(id) as (select erp_customer_id from crm.account_hierarchy where company_code=$1 and erp_customer_id=$2 union all select h.parent_erp_customer_id from crm.account_hierarchy h join ancestors a on h.erp_customer_id=a.id where h.company_code=$1 and h.parent_erp_customer_id is not null) select exists(select 1 from ancestors where id=$3)")
+            .bind(&actor.company_code).bind(parent).bind(customer).fetch_one(&a.pool).await?;
+        if cycle { return Err(problem(409, "Account hierarchy cycle")); }
+    }
+    let expected = version(&h)?;
+    let result = sqlx::query("update crm.account_hierarchy set parent_erp_customer_id=coalesce($4,parent_erp_customer_id),level=coalesce($5,level),country_code=coalesce($6,country_code),sales_org_code=coalesce($7,sales_org_code),business_unit_code=coalesce($8,business_unit_code),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(expected).bind(d.parent_erp_customer_id).bind(&d.level).bind(&d.country_code).bind(&d.sales_org_code).bind(&d.business_unit_code).execute(&a.pool).await?;
+    if result.rows_affected() != 1 { return Err(problem(409, "Account hierarchy version conflict")); }
+    let row: Value = sqlx::query_scalar("select to_jsonb(t) from crm.account_hierarchy t where id=$1 and company_code=$2").bind(id).bind(&actor.company_code).fetch_one(&a.pool).await?;
+    out(StatusCode::OK, camel(row))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +120,10 @@ mod tests {
         assert!(input(Some(Uuid::nil()), "HQ").check().is_err());
         assert!(input(None, "UNKNOWN").check().is_err());
         assert!(input(None, "HQ").check().is_ok());
+    }
+
+    #[test]
+    fn hierarchy_update_rejects_unknown_level() {
+        assert!(HierarchyUpdate { parent_erp_customer_id: None, level: Some("UNKNOWN".into()), country_code: None, sales_org_code: None, business_unit_code: None }.check().is_err());
     }
 }
