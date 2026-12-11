@@ -67,3 +67,9 @@
 
 - Customer 360 Timeline 조회에도 `account_hierarchy`와 JWT `sales_org_codes`·`business_unit_codes` 범위를 적용했다. `platform:executive`·`crm:admin`만 전사 조회할 수 있다.
 - 검증: `cargo test` 20/20, `cargo build`, `git diff --check` 통과.
+
+## 2026-12-11 Service·Claim 범위 필터 및 외부 선행 요청
+
+- Service Request·Customer Claim 목록·단건·상태 변경 경로에 `account_hierarchy` 기반 거래처 범위를 적용했다. 생성 시에도 요청자의 거래처 범위를 확인하고, 연관 Contact는 동일한 행 범위로 검사한다.
+- AX-EP/Platform 선행 요청을 `domains/core/imp-request-keycloak-crm.md` §5에 기록했다. 대상은 Keycloak R1~R3, Platform 공용 로그아웃 변경, 공유 PostgreSQL migration·T5 환경이다.
+- 검증: `cargo test` 20/20, `git diff --check` 통과. 실제 외부 반영과 공유 DB 관통 검증은 요청 회신 후 수행한다.

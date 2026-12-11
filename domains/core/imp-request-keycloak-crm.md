@@ -94,3 +94,16 @@
 2. R3 코드 체계(MDM 조직 코드 연계 여부)
 3. R4 반영 버전
 4. 회신 전에는 AX-CRM이 Keycloak seed 파일·공용 event-schema를 수정하지 않는다
+
+## 5. 2026-12-11 후속 요청 — Phase 1-A·T5 착수 조건
+
+| 수신 | 요청 사항 | 완료 증적 | 차단 작업 |
+|---|---|---|---|
+| AX-IMP / Keycloak 담당 | R1 `ax-crm-web` PKCE 클라이언트 등록 | realm 설정 또는 seed 반영 회신, redirect·audience 확인 | T5 실 PKCE 로그인 |
+| AX-IMP / Keycloak 담당 | R2 `crm:*` 9개 역할 및 검증 사용자 시드 | 역할 목록·테스트 사용자 company scope 회신 | T5 401/403·업무 E2E |
+| AX-IMP / Keycloak 담당 | R3 `sales_org_codes`·`business_unit_codes` 다중값 매퍼 반영 | 실제 JWT 디코드 결과에 두 배열과 `company_code` 존재 | Phase 1 교차 거점 침투 테스트 |
+| AX-Platform 담당 | 사용자 승인된 `ax-common.js` 로그아웃 `id_token_hint` 전달 변경 반영 | 공용 패키지 커밋 또는 반영 버전 | T5 로그아웃·SSO 회귀 검증 |
+| AX-EP 운영 담당 | 공유 PostgreSQL에 CRM migration 실행 및 T5 접속 정보 제공 | migration 성공 로그와 비밀값 없는 접속 대상·포트 | 공유 DB 관통 E2E |
+
+- AX-CRM은 realm export, 공용 패키지, AX-EP 실행 스크립트와 공유 DB를 직접 수정하지 않는다.
+- R3 반영 전에도 AX-CRM 단위 테스트는 실행 가능하지만, 범위 클레임이 없는 실제 토큰의 기본 거부와 교차 거점 침투 테스트는 R3 반영 후에만 관통 검증할 수 있다.
