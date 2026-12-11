@@ -1,5 +1,5 @@
-// ERP·QMS·WMS CloudEvent 멱등 수신, Outbox Shadow 릴레이, Event Archive 전달을 담당한다.
-use std::time::Duration;
+// ERP·QMS·WMS·MDM CloudEvent 멱등 수신, Outbox HTTP·Shadow 릴레이, Event Archive 전달을 담당한다.
+use std::{collections::HashMap, time::Duration};
 
 use axum::{extract::State, http::StatusCode, response::Response};
 use chrono::{DateTime, Utc};
@@ -155,6 +155,17 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
                 if let Some(customer) = customer { timeline(tx, c, customer, "QMS", req(d, "capaId")?, "CAPA 완료").await?; }
             }
         }
+        "com.ax.mdm.item.created.v1" | "com.ax.mdm.item.updated.v1" | "com.ax.mdm.item.deactivated.v1" => {
+            let item = uuid(d, "id")?;
+            let code = req(d, "itemCode")?;
+            // deactivated는 id·itemCode·status만 오므로 나머지 컬럼은 기존 값을 유지한다.
+            let status = opt(d, "status").or(c.ev.kind.ends_with("deactivated.v1").then_some("INACTIVE"));
+            // MDM 품목 이벤트에는 version이 없으므로 이벤트 시각이 더 오래되면 덮어쓰지 않는다.
+            sqlx::query("insert into crm.item_projections(id,company_code,item_id,item_code,item_name,item_type,base_uom,spec,status,last_event_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict (company_code,item_id) do update set item_code=excluded.item_code,item_name=coalesce(excluded.item_name,crm.item_projections.item_name),item_type=coalesce(excluded.item_type,crm.item_projections.item_type),base_uom=coalesce(excluded.base_uom,crm.item_projections.base_uom),spec=coalesce(excluded.spec,crm.item_projections.spec),status=coalesce(excluded.status,crm.item_projections.status),last_event_at=excluded.last_event_at where excluded.last_event_at >= crm.item_projections.last_event_at")
+                .bind(new_id()).bind(c.company).bind(item).bind(code).bind(opt(d, "itemName")).bind(opt(d, "itemType")).bind(opt(d, "baseUom"))
+                .bind(d.get("spec").and_then(Value::as_str).map(|v| v.chars().take(500).collect::<String>())).bind(status).bind(c.time)
+                .execute(&mut **tx).await?;
+        }
         other => return Err(problem(422, "Unsupported Event type").detail(other.to_owned())),
     }
     Ok(())
@@ -202,6 +213,102 @@ pub async fn relay(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
     }
     sqlx::query("update crm.outbox set published_at=now(),attempts=attempts+1 where id = any($1) and published_at is null").bind(&ids).execute(&a.pool).await?;
     out(StatusCode::OK, json!({ "mode": "shadow", "delivered": ids.len(), "liveExternalDelivery": false, "eventIds": ids }))
+}
+
+// ---------- Outbox HTTP 릴레이 (R-3, EVENT_RELAY_MAP) ----------
+
+/// 이벤트 유형별 전달 URL 목록. 값은 URL 문자열, URL 배열, `{target,url}` 배열(ADR-025 MDM 형식)을 모두 받는다.
+pub type RelayMap = HashMap<String, Vec<String>>;
+
+pub fn parse_relay_map(raw: &str) -> Result<RelayMap, String> {
+    let parsed: Map<String, Value> = serde_json::from_str(raw).map_err(|e| format!("EVENT_RELAY_MAP must be a JSON object: {e}"))?;
+    let url = |v: &Value| v.as_str().or_else(|| v.get("url").and_then(Value::as_str)).map(str::trim).filter(|u| u.starts_with("http://") || u.starts_with("https://")).map(str::to_owned);
+    let mut map = RelayMap::new();
+    for (kind, value) in parsed {
+        let mut urls: Vec<String> = match &value {
+            Value::Array(items) => items.iter().filter_map(url).collect(),
+            other => url(other).into_iter().collect(),
+        };
+        urls.dedup();
+        if urls.is_empty() { return Err(format!("EVENT_RELAY_MAP[{kind}] has no valid http(s) URL")); }
+        map.insert(kind.trim().to_owned(), urls);
+    }
+    Ok(map)
+}
+
+/// 전달 결과 분류. 5xx·네트워크 오류만 재시도하고 4xx는 운영 조치 대상으로 격리한다(R-3 공통 전달 계약).
+#[derive(Debug, PartialEq)]
+enum Delivery {
+    Delivered,
+    Retry(String),
+    DeadLetter(String),
+}
+
+fn classify(status: u16) -> Delivery {
+    match status {
+        200..=299 => Delivery::Delivered,
+        400..=499 => Delivery::DeadLetter(format!("HTTP {status}")),
+        _ => Delivery::Retry(format!("HTTP {status}")),
+    }
+}
+
+/// 한 이벤트를 모든 대상에 보낸다. 수신측은 CloudEvent id로 멱등 처리하므로 재시도 시 이미 성공한 대상에 다시 보내도 안전하다.
+async fn deliver(http: &reqwest::Client, secret: &str, urls: &[String], id: Uuid, payload: &Value) -> Delivery {
+    for url in urls {
+        let sent = http.post(url).header("X-Internal-Event-Secret", secret).header("X-Trace-Id", id.to_string()).header("X-AX-Relay", "crm-outbox")
+            .json(payload).timeout(Duration::from_secs(5)).send().await;
+        let result = match sent {
+            Ok(r) => classify(r.status().as_u16()),
+            Err(e) => Delivery::Retry(e.to_string()),
+        };
+        match result {
+            Delivery::Delivered => {}
+            Delivery::Retry(e) => return Delivery::Retry(format!("{url}: {e}")),
+            Delivery::DeadLetter(e) => return Delivery::DeadLetter(format!("{url}: {e}")),
+        }
+    }
+    Delivery::Delivered
+}
+
+/// 매핑된 유형의 미발행 Outbox 이벤트를 주기적으로 HTTP 전달한다. 매핑이 없거나 시크릿이 없으면 시작하지 않는다.
+/// 매핑되지 않은 유형(예: customer-claim.received.v1)은 손대지 않는다.
+// ponytail: 단일 인스턴스 가정(행 잠금 없음), 다중 기동 시 `for update skip locked` 임대 방식으로 바꾼다
+pub fn spawn_event_relay(a: App) {
+    if a.cfg.event_relay_map.is_empty() {
+        tracing::warn!("EVENT_RELAY_MAP 미설정: Outbox HTTP 릴레이를 비활성화한다");
+        return;
+    }
+    let Some(secret) = a.cfg.internal_event_secret.clone() else {
+        tracing::error!("INTERNAL_EVENT_SECRET 미설정: 수신측 인증이 불가하므로 Outbox HTTP 릴레이를 시작하지 않는다");
+        return;
+    };
+    let kinds: Vec<String> = a.cfg.event_relay_map.keys().cloned().collect();
+    let interval = Duration::from_millis(a.cfg.relay_interval_ms);
+    tracing::info!(?kinds, "Outbox HTTP 릴레이 시작");
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(interval).await;
+            let rows = match sqlx::query("select id, type, payload from crm.outbox where published_at is null and dead_lettered_at is null and type = any($1) order by created_at asc limit 100")
+                .bind(&kinds).fetch_all(&a.pool).await {
+                Ok(rows) => rows,
+                Err(e) => { tracing::error!(error = %e, "relay batch query failed"); continue; }
+            };
+            for row in rows {
+                let (id, kind, payload): (Uuid, String, Value) = (row.get(0), row.get(1), row.get(2));
+                let Some(urls) = a.cfg.event_relay_map.get(&kind) else { continue };
+                let (sql, error) = match deliver(&a.http, &secret, urls, id, &payload).await {
+                    Delivery::Delivered => ("update crm.outbox set published_at=now(),attempts=attempts+1,last_error=null where id=$1 and published_at is null", None),
+                    Delivery::Retry(e) => ("update crm.outbox set attempts=attempts+1,last_error=$2 where id=$1", Some(e)),
+                    Delivery::DeadLetter(e) => ("update crm.outbox set attempts=attempts+1,last_error=$2,dead_lettered_at=now() where id=$1", Some(e)),
+                };
+                if let Some(e) = &error { tracing::error!(%id, %kind, error = %e, "outbox relay failed"); }
+                let error: Option<String> = error.map(|e| e.chars().take(1000).collect());
+                if let Err(e) = sqlx::query(sql).bind(id).bind(error).execute(&a.pool).await {
+                    tracing::error!(%id, error = %e, "outbox relay mark failed");
+                }
+            }
+        }
+    });
 }
 
 // ---------- Event Archive 중계 (EDP-SPEC-028, 4050) ----------
@@ -283,5 +390,60 @@ mod tests {
         // 버전이 없는 쪽은 비교할 수 없으므로 적용한다 (기존 SQL 규약과 동일).
         assert!(!is_stale(None, Some(1)));
         assert!(!is_stale(Some(1), None));
+    }
+
+    #[test]
+    fn relay_map_accepts_string_array_and_target_objects() {
+        let map = parse_relay_map(r#"{
+            "com.ax.crm.erp-handoff.requested.v1": "http://127.0.0.1:4020/api/v1/internal/events/crm-erp-handoff-requested",
+            "com.ax.crm.customer-claim.referred.v1": ["http://127.0.0.1:4070/a", "http://127.0.0.1:4070/a", "https://b"],
+            "x": [{"target":"qms","url":"http://q"}]
+        }"#).unwrap();
+        assert_eq!(map["com.ax.crm.erp-handoff.requested.v1"], vec!["http://127.0.0.1:4020/api/v1/internal/events/crm-erp-handoff-requested"]);
+        assert_eq!(map["com.ax.crm.customer-claim.referred.v1"], vec!["http://127.0.0.1:4070/a", "https://b"]);
+        assert_eq!(map["x"], vec!["http://q"]);
+    }
+
+    #[test]
+    fn relay_map_rejects_invalid_input() {
+        assert!(parse_relay_map("[]").is_err());
+        assert!(parse_relay_map("not json").is_err());
+        assert!(parse_relay_map(r#"{"a":"ftp://x"}"#).is_err());
+        assert!(parse_relay_map(r#"{"a":[]}"#).is_err());
+    }
+
+    /// 모의 수신자: 경로 끝 숫자를 상태 코드로 돌려주고, 시크릿 헤더가 다르면 401을 준다.
+    async fn mock_receiver() -> String {
+        use axum::{extract::Path, http::HeaderMap, routing::post, Router};
+        let app = Router::new().route("/:code", post(|Path(code): Path<u16>, h: HeaderMap| async move {
+            if h.get("x-internal-event-secret").and_then(|v| v.to_str().ok()) != Some("s3cret") { return StatusCode::UNAUTHORIZED; }
+            StatusCode::from_u16(code).unwrap()
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        base
+    }
+
+    #[tokio::test]
+    async fn deliver_sends_secret_and_classifies_each_target() {
+        let base = mock_receiver().await;
+        let http = reqwest::Client::new();
+        let (id, body) = (Uuid::now_v7(), json!({"specversion":"1.0"}));
+        let urls = |codes: &[u16]| codes.iter().map(|c| format!("{base}/{c}")).collect::<Vec<_>>();
+        assert_eq!(deliver(&http, "s3cret", &urls(&[202, 200]), id, &body).await, Delivery::Delivered);
+        assert!(matches!(deliver(&http, "s3cret", &urls(&[202, 503]), id, &body).await, Delivery::Retry(e) if e.ends_with("HTTP 503")));
+        assert!(matches!(deliver(&http, "s3cret", &urls(&[422]), id, &body).await, Delivery::DeadLetter(_)));
+        assert!(matches!(deliver(&http, "wrong", &urls(&[202]), id, &body).await, Delivery::DeadLetter(e) if e.ends_with("HTTP 401")));
+        // 수신자 미기동(연결 거부)은 재시도 대상이다.
+        assert!(matches!(deliver(&http, "s3cret", &["http://127.0.0.1:9/x".to_owned()], id, &body).await, Delivery::Retry(_)));
+    }
+
+    #[test]
+    fn only_5xx_is_retried_and_4xx_is_dead_lettered() {
+        assert_eq!(classify(202), Delivery::Delivered);
+        assert_eq!(classify(200), Delivery::Delivered);
+        assert_eq!(classify(503), Delivery::Retry("HTTP 503".into()));
+        assert_eq!(classify(409), Delivery::DeadLetter("HTTP 409".into()));
     }
 }
