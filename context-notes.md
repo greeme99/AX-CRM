@@ -55,3 +55,10 @@
 - **착수 조건.** `R-1 완료 → R-2 완료 → Claude의 apps/archive 가동 통지 → R-6`. **지금 착수하지 않는다.** 아카이브 앱이 뜨기 전에 배선만 하면 실패 로그만 쌓인다.
 - **제외.** `crm.interaction.recorded` 등 개인정보 포함 이벤트는 개인정보 정책 승인 전까지 배선에서 제외한다(26 §9-3).
 - **발행 재개 시점.** 발행 보류 이벤트의 재개는 **각 도메인 G1 DDL 적용 시점**이다(ADR-024 A-4). 아카이브가 생겨도 지금 발행을 켜지 않는다.
+
+## 2026-12-11 Phase 1-A 범위 RBAC·거래처 계층 구현
+
+- JWT의 `sales_org_codes`·`business_unit_codes` 다중값 클레임을 `Actor`에 반영하고, `platform:executive`·`crm:admin`만 전사 범위를 허용했다. 일반 토큰은 범위가 없으면 기본 거부한다.
+- Lead·Contact·Opportunity에 범위 컬럼과 조회·단건·연관 리소스 필터를 적용했다. 거래처 계층은 `crm.account_hierarchy` overlay로 추가했으며 `/api/v1/accounts/hierarchy`에서 조회·등록한다.
+- 계층 등록은 `crm:admin`으로 제한하고 자기 부모 및 재귀 순환을 거부한다. ERP 원본 데이터는 수정하지 않는다.
+- 검증: `cargo test` 20/20, `cargo build` 성공, `git diff --check` 통과. 실제 Keycloak 클레임·공유 PostgreSQL 관통 검증은 T5 외부 시드 반영 후 수행한다.
