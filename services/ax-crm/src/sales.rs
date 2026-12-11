@@ -53,6 +53,29 @@ pub async fn find(ex: impl PgExecutor<'_>, expr: &str, table: &str, label: &str,
         .ok_or_else(|| problem(404, format!("{label} not found")))
 }
 
+/// 회사 경계와 JWT 데이터 범위를 함께 적용하는 영업 데이터 단건 조회.
+pub async fn find_scoped(ex: impl PgExecutor<'_>, expr: &str, table: &str, label: &str, id: Uuid, actor: &Actor) -> ApiResult<Value> {
+    sqlx::query_scalar::<_, Value>(&format!(
+        "select {expr} from crm.{table} t where t.id=$1 and t.company_code=$2 and ($3 or (cardinality($4::text[]) > 0 and (t.sales_org_code = any($4) or t.business_unit_code = any($5))))"
+    ))
+    .bind(id)
+    .bind(&actor.company_code)
+    .bind(actor.unrestricted_scope())
+    .bind(&actor.sales_org_codes)
+    .bind(&actor.business_unit_codes)
+    .fetch_optional(ex)
+    .await?
+    .ok_or_else(|| problem(404, format!("{label} not found")))
+}
+
+fn require_scope(actor: &Actor, sales_org_code: Option<&str>, business_unit_code: Option<&str>) -> ApiResult<()> {
+    if actor.has_data_scope(sales_org_code, business_unit_code) {
+        Ok(())
+    } else {
+        Err(problem(403, "Forbidden").detail("sales or business data scope is required"))
+    }
+}
+
 pub fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -74,6 +97,8 @@ pub struct LeadInput {
     email: Option<String>,
     phone: Option<String>,
     source: Option<String>,
+    sales_org_code: Option<String>,
+    business_unit_code: Option<String>,
 }
 
 impl LeadInput {
@@ -87,6 +112,8 @@ impl LeadInput {
         email(&self.email)?;
         opt_text("phone", &self.phone, 50)?;
         opt_text("source", &self.source, 50)
+            .and_then(|_| opt_text("salesOrgCode", &self.sales_org_code, 32))
+            .and_then(|_| opt_text("businessUnitCode", &self.business_unit_code, 32))
     }
 }
 
@@ -94,27 +121,29 @@ pub async fn list_leads(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<R
     actor.read()?;
     let status = status_filter(&q, LEAD_STATUS)?;
     let (page, size) = page(&q);
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.leads t where company_code=$1 and ($2::text is null or status::text=$2) order by created_at desc limit $3 offset $4")
-        .bind(&actor.company_code).bind(&status).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
-    let total: i64 = sqlx::query_scalar("select count(*) from crm.leads where company_code=$1 and ($2::text is null or status::text=$2)")
-        .bind(&actor.company_code).bind(&status).fetch_one(&a.pool).await?;
+    let scope = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4))))";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from crm.leads t where {scope} and ($5::text is null or status::text=$5) order by created_at desc limit $6 offset $7"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.leads t where {scope} and ($5::text is null or status::text=$5)"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).fetch_one(&a.pool).await?;
     out(StatusCode::OK, json!({ "items": camel(Value::Array(items)), "page": page, "size": size, "total": total }))
 }
 
 pub async fn get_lead(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
     actor.read()?;
-    out(StatusCode::OK, find(&a.pool, ROW, "leads", "Lead", id, &actor.company_code).await?)
+    out(StatusCode::OK, find_scoped(&a.pool, ROW, "leads", "Lead", id, &actor).await?)
 }
 
 pub async fn create_lead(State(a): State<App>, actor: Actor, Body(d): Body<LeadInput>) -> ApiResult<Response> {
     actor.require(SALES)?;
     d.check(true)?;
+    require_scope(&actor, d.sales_org_code.as_deref(), d.business_unit_code.as_deref())?;
     let id = new_id();
     let duplicate: Option<Uuid> = sqlx::query_scalar("select id from crm.leads where company_code=$1 and status in ('NEW','QUALIFYING','QUALIFIED') and (lower(prospect_name)=lower($2) or ($3::text is not null and lower(email)=lower($3))) limit 1")
         .bind(&actor.company_code).bind(&d.prospect_name).bind(&d.email).fetch_optional(&a.pool).await?;
     let mut tx = a.pool.begin().await?;
-    sqlx::query("insert into crm.leads(id,company_code,prospect_name,contact_name,email,phone,source,owner_id) values($1,$2,$3,$4,$5,$6,$7,$8)")
-        .bind(id).bind(&actor.company_code).bind(&d.prospect_name).bind(&d.contact_name).bind(&d.email).bind(&d.phone).bind(&d.source).bind(&actor.actor_id)
+    sqlx::query("insert into crm.leads(id,company_code,prospect_name,contact_name,email,phone,source,sales_org_code,business_unit_code,owner_id) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+        .bind(id).bind(&actor.company_code).bind(&d.prospect_name).bind(&d.contact_name).bind(&d.email).bind(&d.phone).bind(&d.source).bind(&d.sales_org_code).bind(&d.business_unit_code).bind(&actor.actor_id)
         .execute(&mut *tx).await?;
     audit(&mut *tx, &actor, "LEAD_CREATED", "Lead", id, None).await?;
     if let (Some(dup), true) = (duplicate, a.cfg.ai_mock) {
@@ -128,13 +157,18 @@ pub async fn create_lead(State(a): State<App>, actor: Actor, Body(d): Body<LeadI
 pub async fn update_lead(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<LeadInput>) -> ApiResult<Response> {
     actor.require(SALES)?;
     d.check(false)?;
-    let current = find(&a.pool, ROW, "leads", "Lead", id, &actor.company_code).await?;
+    let current = find_scoped(&a.pool, ROW, "leads", "Lead", id, &actor).await?;
     let v = version(&h)?;
+    require_scope(
+        &actor,
+        d.sales_org_code.as_deref().or_else(|| current.get("sales_org_code").and_then(Value::as_str)),
+        d.business_unit_code.as_deref().or_else(|| current.get("business_unit_code").and_then(Value::as_str)),
+    )?;
     if matches!(s(&current, "status"), "CONVERTED" | "DISQUALIFIED") {
         return Err(problem(409, "Terminal Lead is immutable"));
     }
-    let r = sqlx::query("update crm.leads set prospect_name=coalesce($4,prospect_name),contact_name=coalesce($5,contact_name),email=coalesce($6,email),phone=coalesce($7,phone),source=coalesce($8,source),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
-        .bind(id).bind(&actor.company_code).bind(v).bind(&d.prospect_name).bind(&d.contact_name).bind(&d.email).bind(&d.phone).bind(&d.source)
+    let r = sqlx::query("update crm.leads set prospect_name=coalesce($4,prospect_name),contact_name=coalesce($5,contact_name),email=coalesce($6,email),phone=coalesce($7,phone),source=coalesce($8,source),sales_org_code=coalesce($9,sales_org_code),business_unit_code=coalesce($10,business_unit_code),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).bind(&d.prospect_name).bind(&d.contact_name).bind(&d.email).bind(&d.phone).bind(&d.source).bind(&d.sales_org_code).bind(&d.business_unit_code)
         .execute(&a.pool).await?;
     conflict(r.rows_affected(), "Lead")?;
     audit(&a.pool, &actor, "LEAD_UPDATED", "Lead", id, None).await?;
@@ -152,7 +186,7 @@ pub async fn qualify_lead(State(a): State<App>, actor: Actor, Path(id): Path<Uui
     actor.require(SALES)?;
     one_of("decision", &d.decision, &["START", "QUALIFY", "DISQUALIFY"])?;
     opt_text("reason", &d.reason, 500)?;
-    let current = find(&a.pool, ROW, "leads", "Lead", id, &actor.company_code).await?;
+    let current = find_scoped(&a.pool, ROW, "leads", "Lead", id, &actor).await?;
     let v = version(&h)?;
     let next = match d.decision.as_str() { "START" => "QUALIFYING", "QUALIFY" => "QUALIFIED", _ => "DISQUALIFIED" };
     let from = s(&current, "status");
@@ -192,7 +226,7 @@ pub async fn convert_lead(State(a): State<App>, actor: Actor, Path(id): Path<Uui
     amount(&d.expected_amount)?;
     let cur = currency(&d.currency)?;
     if let Some(date) = &d.expected_close_date { iso_date("expectedCloseDate", date)?; }
-    let lead = find(&a.pool, ROW, "leads", "Lead", id, &actor.company_code).await?;
+    let lead = find_scoped(&a.pool, ROW, "leads", "Lead", id, &actor).await?;
     let v = version(&h)?;
     if !policy::can_transition(policy::LEAD, s(&lead, "status"), "CONVERTED") {
         return Err(problem(409, "Only QUALIFIED Lead can be converted"));
@@ -203,12 +237,14 @@ pub async fn convert_lead(State(a): State<App>, actor: Actor, Path(id): Path<Uui
         .bind(id).bind(&actor.company_code).bind(v).execute(&mut *tx).await?;
     conflict(r.rows_affected(), "Lead")?;
     let full_name = lead.get("contact_name").and_then(Value::as_str).unwrap_or(s(&lead, "prospect_name"));
-    sqlx::query("insert into crm.contacts(id,company_code,source_lead_id,erp_customer_id,full_name,email,phone,owner_id) values($1,$2,$3,$4,$5,$6,$7,$8)")
+    sqlx::query("insert into crm.contacts(id,company_code,source_lead_id,erp_customer_id,full_name,email,phone,sales_org_code,business_unit_code,owner_id) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
         .bind(contact_id).bind(&actor.company_code).bind(id).bind(d.erp_customer_id).bind(full_name)
-        .bind(lead.get("email").and_then(Value::as_str)).bind(lead.get("phone").and_then(Value::as_str)).bind(&actor.actor_id)
+        .bind(lead.get("email").and_then(Value::as_str)).bind(lead.get("phone").and_then(Value::as_str))
+        .bind(lead.get("sales_org_code").and_then(Value::as_str)).bind(lead.get("business_unit_code").and_then(Value::as_str)).bind(&actor.actor_id)
         .execute(&mut *tx).await?;
-    sqlx::query("insert into crm.opportunities(id,company_code,source_lead_id,contact_id,erp_customer_id,name,expected_amount,currency,expected_close_date,owner_id) values($1,$2,$3,$4,$5,$6,coalesce($7::numeric,0),$8,$9::date,$10)")
-        .bind(opp_id).bind(&actor.company_code).bind(id).bind(contact_id).bind(d.erp_customer_id).bind(&d.opportunity_name).bind(&d.expected_amount).bind(&cur).bind(&d.expected_close_date).bind(&actor.actor_id)
+    sqlx::query("insert into crm.opportunities(id,company_code,source_lead_id,contact_id,erp_customer_id,name,expected_amount,currency,expected_close_date,sales_org_code,business_unit_code,owner_id) values($1,$2,$3,$4,$5,$6,coalesce($7::numeric,0),$8,$9::date,$10,$11,$12)")
+        .bind(opp_id).bind(&actor.company_code).bind(id).bind(contact_id).bind(d.erp_customer_id).bind(&d.opportunity_name).bind(&d.expected_amount).bind(&cur).bind(&d.expected_close_date)
+        .bind(lead.get("sales_org_code").and_then(Value::as_str)).bind(lead.get("business_unit_code").and_then(Value::as_str)).bind(&actor.actor_id)
         .execute(&mut *tx).await?;
     audit(&mut *tx, &actor, "LEAD_CONVERTED", "Lead", id, None).await?;
     let result = json!({
@@ -234,6 +270,8 @@ pub struct ContactInput {
     phone: Option<String>,
     preferred_channel: Option<String>,
     consent_status: Option<String>,
+    sales_org_code: Option<String>,
+    business_unit_code: Option<String>,
 }
 
 impl ContactInput {
@@ -247,6 +285,8 @@ impl ContactInput {
         opt_text("phone", &self.phone, 50)?;
         if let Some(c) = &self.preferred_channel { one_of("preferredChannel", c, CHANNELS)?; }
         if let Some(c) = &self.consent_status { one_of("consentStatus", c, CONSENTS)?; }
+        opt_text("salesOrgCode", &self.sales_org_code, 32)?;
+        opt_text("businessUnitCode", &self.business_unit_code, 32)?;
         Ok(())
     }
 }
@@ -255,38 +295,45 @@ pub async fn list_contacts(State(a): State<App>, actor: Actor, q: Q) -> ApiResul
     actor.read()?;
     let customer = uuid_filter(&q, "erpCustomerId")?;
     let (page, size) = page(&q);
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.contacts t where company_code=$1 and ($2::uuid is null or erp_customer_id=$2) order by full_name limit $3 offset $4")
-        .bind(&actor.company_code).bind(customer).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
+    let scope = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4))))";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from crm.contacts t where {scope} and ($5::uuid is null or erp_customer_id=$5) order by full_name limit $6 offset $7"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
     out(StatusCode::OK, Value::Array(items))
 }
 
 pub async fn get_contact(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
     actor.read()?;
-    out(StatusCode::OK, find(&a.pool, ROW, "contacts", "Contact", id, &actor.company_code).await?)
+    out(StatusCode::OK, find_scoped(&a.pool, ROW, "contacts", "Contact", id, &actor).await?)
 }
 
 pub async fn create_contact(State(a): State<App>, actor: Actor, Body(d): Body<ContactInput>) -> ApiResult<Response> {
     actor.require(CONTACT_WRITERS)?;
     d.check(true)?;
+    require_scope(&actor, d.sales_org_code.as_deref(), d.business_unit_code.as_deref())?;
     let id = new_id();
-    sqlx::query("insert into crm.contacts(id,company_code,erp_customer_id,full_name,email,phone,preferred_channel,consent_status,owner_id) values($1,$2,$3,$4,$5,$6,coalesce($7,'NONE')::crm.\"PreferredChannel\",coalesce($8,'UNKNOWN')::crm.\"ConsentStatus\",$9)")
-        .bind(id).bind(&actor.company_code).bind(d.erp_customer_id).bind(&d.full_name).bind(&d.email).bind(&d.phone).bind(&d.preferred_channel).bind(&d.consent_status).bind(&actor.actor_id)
+    sqlx::query("insert into crm.contacts(id,company_code,erp_customer_id,full_name,email,phone,preferred_channel,consent_status,sales_org_code,business_unit_code,owner_id) values($1,$2,$3,$4,$5,$6,coalesce($7,'NONE')::crm.\"PreferredChannel\",coalesce($8,'UNKNOWN')::crm.\"ConsentStatus\",$9,$10,$11)")
+        .bind(id).bind(&actor.company_code).bind(d.erp_customer_id).bind(&d.full_name).bind(&d.email).bind(&d.phone).bind(&d.preferred_channel).bind(&d.consent_status).bind(&d.sales_org_code).bind(&d.business_unit_code).bind(&actor.actor_id)
         .execute(&a.pool).await?;
     audit(&a.pool, &actor, "CONTACT_CREATED", "Contact", id, None).await?;
-    out(StatusCode::CREATED, find(&a.pool, ROW, "contacts", "Contact", id, &actor.company_code).await?)
+    out(StatusCode::CREATED, find_scoped(&a.pool, ROW, "contacts", "Contact", id, &actor).await?)
 }
 
 pub async fn update_contact(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<ContactInput>) -> ApiResult<Response> {
     actor.require(CONTACT_WRITERS)?;
     d.check(false)?;
-    find(&a.pool, ROW, "contacts", "Contact", id, &actor.company_code).await?;
+    let current = find_scoped(&a.pool, ROW, "contacts", "Contact", id, &actor).await?;
+    require_scope(
+        &actor,
+        d.sales_org_code.as_deref().or_else(|| current.get("sales_org_code").and_then(Value::as_str)),
+        d.business_unit_code.as_deref().or_else(|| current.get("business_unit_code").and_then(Value::as_str)),
+    )?;
     let v = version(&h)?;
-    let r = sqlx::query("update crm.contacts set erp_customer_id=coalesce($4,erp_customer_id),full_name=coalesce($5,full_name),email=coalesce($6,email),phone=coalesce($7,phone),preferred_channel=coalesce($8::crm.\"PreferredChannel\",preferred_channel),consent_status=coalesce($9::crm.\"ConsentStatus\",consent_status),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
-        .bind(id).bind(&actor.company_code).bind(v).bind(d.erp_customer_id).bind(&d.full_name).bind(&d.email).bind(&d.phone).bind(&d.preferred_channel).bind(&d.consent_status)
+    let r = sqlx::query("update crm.contacts set erp_customer_id=coalesce($4,erp_customer_id),full_name=coalesce($5,full_name),email=coalesce($6,email),phone=coalesce($7,phone),preferred_channel=coalesce($8::crm.\"PreferredChannel\",preferred_channel),consent_status=coalesce($9::crm.\"ConsentStatus\",consent_status),sales_org_code=coalesce($10,sales_org_code),business_unit_code=coalesce($11,business_unit_code),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).bind(d.erp_customer_id).bind(&d.full_name).bind(&d.email).bind(&d.phone).bind(&d.preferred_channel).bind(&d.consent_status).bind(&d.sales_org_code).bind(&d.business_unit_code)
         .execute(&a.pool).await?;
     conflict(r.rows_affected(), "Contact")?;
     audit(&a.pool, &actor, "CONTACT_UPDATED", "Contact", id, None).await?;
-    out(StatusCode::OK, find(&a.pool, ROW, "contacts", "Contact", id, &actor.company_code).await?)
+    out(StatusCode::OK, find_scoped(&a.pool, ROW, "contacts", "Contact", id, &actor).await?)
 }
 
 // ---------- Opportunity ----------
@@ -301,6 +348,8 @@ pub struct OppInput {
     currency: Option<String>,
     probability: Option<i32>,
     expected_close_date: Option<String>,
+    sales_org_code: Option<String>,
+    business_unit_code: Option<String>,
 }
 
 impl OppInput {
@@ -322,7 +371,11 @@ impl OppInput {
             (Some(c), _) => currency(c).map(Some),
             (None, true) => currency("").map(Some),
             (None, false) => Ok(None),
-        }
+        } .and_then(|result| {
+            opt_text("salesOrgCode", &self.sales_org_code, 32)?;
+            opt_text("businessUnitCode", &self.business_unit_code, 32)?;
+            Ok(result)
+        })
     }
 }
 
@@ -331,46 +384,52 @@ pub async fn list_opportunities(State(a): State<App>, actor: Actor, q: Q) -> Api
     let status = status_filter(&q, OPP_STATUS)?;
     let customer = uuid_filter(&q, "erpCustomerId")?;
     let (page, size) = page(&q);
-    let filter = "company_code=$1 and ($2::text is null or status::text=$2) and ($3::uuid is null or erp_customer_id=$3)";
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select {OPP_ROW} from crm.opportunities t where {filter} order by updated_at desc limit $4 offset $5"))
-        .bind(&actor.company_code).bind(&status).bind(customer).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
-    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.opportunities where {filter}"))
-        .bind(&actor.company_code).bind(&status).bind(customer).fetch_one(&a.pool).await?;
+    let filter = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4)))) and ($5::text is null or status::text=$5) and ($6::uuid is null or erp_customer_id=$6)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select {OPP_ROW} from crm.opportunities t where {filter} order by updated_at desc limit $7 offset $8"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.opportunities t where {filter}"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).fetch_one(&a.pool).await?;
     out(StatusCode::OK, json!({ "items": camel(Value::Array(items)), "page": page, "size": size, "total": total }))
 }
 
 pub async fn get_opportunity(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
     actor.read()?;
-    out(StatusCode::OK, find(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor.company_code).await?)
+    out(StatusCode::OK, find_scoped(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor).await?)
 }
 
 pub async fn create_opportunity(State(a): State<App>, actor: Actor, Body(d): Body<OppInput>) -> ApiResult<Response> {
     actor.require(SALES)?;
     let cur = d.check(true)?;
-    if let Some(c) = d.contact_id { find(&a.pool, ROW, "contacts", "Contact", c, &actor.company_code).await?; }
+    require_scope(&actor, d.sales_org_code.as_deref(), d.business_unit_code.as_deref())?;
+    if let Some(c) = d.contact_id { find_scoped(&a.pool, ROW, "contacts", "Contact", c, &actor).await?; }
     let id = new_id();
-    sqlx::query("insert into crm.opportunities(id,company_code,erp_customer_id,contact_id,name,expected_amount,currency,expected_close_date,owner_id) values($1,$2,$3,$4,$5,coalesce($6::numeric,0),$7,$8::date,$9)")
-        .bind(id).bind(&actor.company_code).bind(d.erp_customer_id).bind(d.contact_id).bind(&d.name).bind(&d.expected_amount).bind(&cur).bind(&d.expected_close_date).bind(&actor.actor_id)
+    sqlx::query("insert into crm.opportunities(id,company_code,erp_customer_id,contact_id,name,expected_amount,currency,expected_close_date,sales_org_code,business_unit_code,owner_id) values($1,$2,$3,$4,$5,coalesce($6::numeric,0),$7,$8::date,$9,$10,$11)")
+        .bind(id).bind(&actor.company_code).bind(d.erp_customer_id).bind(d.contact_id).bind(&d.name).bind(&d.expected_amount).bind(&cur).bind(&d.expected_close_date).bind(&d.sales_org_code).bind(&d.business_unit_code).bind(&actor.actor_id)
         .execute(&a.pool).await?;
     audit(&a.pool, &actor, "OPPORTUNITY_CREATED", "Opportunity", id, None).await?;
-    out(StatusCode::CREATED, find(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor.company_code).await?)
+    out(StatusCode::CREATED, find_scoped(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor).await?)
 }
 
 pub async fn update_opportunity(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<OppInput>) -> ApiResult<Response> {
     actor.require(SALES)?;
     let cur = d.check(false)?;
-    let current = find(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor.company_code).await?;
+    let current = find_scoped(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor).await?;
     let v = version(&h)?;
+    require_scope(
+        &actor,
+        d.sales_org_code.as_deref().or_else(|| current.get("sales_org_code").and_then(Value::as_str)),
+        d.business_unit_code.as_deref().or_else(|| current.get("business_unit_code").and_then(Value::as_str)),
+    )?;
     if s(&current, "status") != "OPEN" {
         return Err(problem(409, "Closed Opportunity is immutable"));
     }
-    if let Some(c) = d.contact_id { find(&a.pool, ROW, "contacts", "Contact", c, &actor.company_code).await?; }
-    let r = sqlx::query("update crm.opportunities set erp_customer_id=coalesce($4,erp_customer_id),contact_id=coalesce($5,contact_id),name=coalesce($6,name),expected_amount=coalesce($7::numeric,expected_amount),currency=coalesce($8,currency),probability=coalesce($9,probability),expected_close_date=coalesce($10::date,expected_close_date),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
-        .bind(id).bind(&actor.company_code).bind(v).bind(d.erp_customer_id).bind(d.contact_id).bind(&d.name).bind(&d.expected_amount).bind(&cur).bind(d.probability).bind(&d.expected_close_date)
+    if let Some(c) = d.contact_id { find_scoped(&a.pool, ROW, "contacts", "Contact", c, &actor).await?; }
+    let r = sqlx::query("update crm.opportunities set erp_customer_id=coalesce($4,erp_customer_id),contact_id=coalesce($5,contact_id),name=coalesce($6,name),expected_amount=coalesce($7::numeric,expected_amount),currency=coalesce($8,currency),probability=coalesce($9,probability),expected_close_date=coalesce($10::date,expected_close_date),sales_org_code=coalesce($11,sales_org_code),business_unit_code=coalesce($12,business_unit_code),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).bind(d.erp_customer_id).bind(d.contact_id).bind(&d.name).bind(&d.expected_amount).bind(&cur).bind(d.probability).bind(&d.expected_close_date).bind(&d.sales_org_code).bind(&d.business_unit_code)
         .execute(&a.pool).await?;
     conflict(r.rows_affected(), "Opportunity")?;
     audit(&a.pool, &actor, "OPPORTUNITY_UPDATED", "Opportunity", id, None).await?;
-    out(StatusCode::OK, find(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor.company_code).await?)
+    out(StatusCode::OK, find_scoped(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor).await?)
 }
 
 #[derive(Deserialize)]
@@ -384,7 +443,7 @@ pub async fn change_stage(State(a): State<App>, actor: Actor, Path(id): Path<Uui
     actor.require(SALES_MANAGER)?;
     one_of("stage", &d.stage, &["DISCOVERY", "PROPOSAL", "NEGOTIATION", "WON", "LOST"])?;
     opt_text("reason", &d.reason, 500)?;
-    let current = find(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor.company_code).await?;
+    let current = find_scoped(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor).await?;
     let v = version(&h)?;
     let from = s(&current, "stage");
     if !policy::can_transition(policy::OPPORTUNITY, from, &d.stage) {
@@ -474,8 +533,8 @@ pub async fn create_interaction(State(a): State<App>, actor: Actor, Body(d): Bod
     if d.contact_id.is_none() && d.erp_customer_id.is_none() && d.opportunity_id.is_none() {
         return Err(problem(400, "Interaction reference required"));
     }
-    if let Some(c) = d.contact_id { find(&a.pool, ROW, "contacts", "Contact", c, &actor.company_code).await?; }
-    if let Some(o) = d.opportunity_id { find(&a.pool, ROW, "opportunities", "Opportunity", o, &actor.company_code).await?; }
+    if let Some(c) = d.contact_id { find_scoped(&a.pool, ROW, "contacts", "Contact", c, &actor).await?; }
+    if let Some(o) = d.opportunity_id { find_scoped(&a.pool, ROW, "opportunities", "Opportunity", o, &actor).await?; }
     let id = new_id();
     let mut tx = a.pool.begin().await?;
     sqlx::query("insert into crm.interactions(id,company_code,erp_customer_id,contact_id,opportunity_id,channel,subject,content,occurred_at,created_by) values($1,$2,$3,$4,$5,$6::crm.\"InteractionChannel\",$7,$8,$9::timestamptz,$10)")
@@ -499,8 +558,8 @@ pub async fn create_interaction(State(a): State<App>, actor: Actor, Body(d): Bod
 
 pub async fn timeline(State(a): State<App>, actor: Actor, Path(customer): Path<Uuid>) -> ApiResult<Response> {
     actor.read()?;
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.timeline_entries t where company_code=$1 and erp_customer_id=$2 order by occurred_at desc limit 200")
-        .bind(&actor.company_code).bind(customer).fetch_all(&a.pool).await?;
+    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.timeline_entries t where company_code=$1 and erp_customer_id=$2 and ($3 or exists (select 1 from crm.account_hierarchy h where h.company_code=t.company_code and h.erp_customer_id=t.erp_customer_id and (h.sales_org_code = any($4) or h.business_unit_code = any($5)))) order by occurred_at desc limit 200")
+        .bind(&actor.company_code).bind(customer).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).fetch_all(&a.pool).await?;
     out(StatusCode::OK, Value::Array(items))
 }
 

@@ -390,6 +390,41 @@ paths:
                 items: { $ref: '#/components/schemas/TimelineEntry' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/accounts/hierarchy:
+    get:
+      tags: [Customer360]
+      operationId: listAccountHierarchy
+      parameters:
+        - $ref: '#/components/parameters/ErpCustomerIdQuery'
+      responses:
+        '200':
+          description: CRM 거래처 계층 overlay
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AccountHierarchy' } }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Customer360]
+      operationId: createAccountHierarchy
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateAccountHierarchy' }
+      responses:
+        '201':
+          description: 거래처 계층 등록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountHierarchy' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/service-requests:
     get:
       tags: [ServiceRequests]
@@ -741,6 +776,8 @@ components:
         email: { type: [string, 'null'], format: email }
         phone: { type: [string, 'null'] }
         source: { type: [string, 'null'] }
+        salesOrgCode: { type: [string, 'null'], maxLength: 32 }
+        businessUnitCode: { type: [string, 'null'], maxLength: 32 }
         status: { type: string, enum: [NEW, QUALIFYING, QUALIFIED, CONVERTED, DISQUALIFIED] }
         ownerId: { type: string }
         disqualifyReason: { type: [string, 'null'] }
@@ -755,6 +792,8 @@ components:
         email: { type: string, format: email }
         phone: { type: string, maxLength: 50 }
         source: { type: string, maxLength: 50 }
+        salesOrgCode: { type: string, maxLength: 32 }
+        businessUnitCode: { type: string, maxLength: 32 }
     UpdateLead:
       type: object
       minProperties: 1
@@ -764,6 +803,8 @@ components:
         email: { type: [string, 'null'], format: email }
         phone: { type: [string, 'null'], maxLength: 50 }
         source: { type: [string, 'null'], maxLength: 50 }
+        salesOrgCode: { type: [string, 'null'], maxLength: 32 }
+        businessUnitCode: { type: [string, 'null'], maxLength: 32 }
     QualifyLead:
       type: object
       required: [decision]
@@ -806,7 +847,31 @@ components:
         phone: { type: [string, 'null'] }
         preferredChannel: { type: string, enum: [EMAIL, PHONE, NONE] }
         consentStatus: { type: string, enum: [UNKNOWN, GRANTED, WITHDRAWN] }
+        salesOrgCode: { type: [string, 'null'], maxLength: 32 }
+        businessUnitCode: { type: [string, 'null'], maxLength: 32 }
         version: { type: integer }
+    AccountHierarchy:
+      type: object
+      required: [id, companyCode, erpCustomerId, level]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        erpCustomerId: { type: string, format: uuid }
+        parentErpCustomerId: { type: [string, 'null'], format: uuid }
+        level: { type: string, enum: [GROUP, HQ, SUBSIDIARY, DIVISION, PLANT] }
+        countryCode: { type: [string, 'null'], maxLength: 2 }
+        salesOrgCode: { type: [string, 'null'], maxLength: 32 }
+        businessUnitCode: { type: [string, 'null'], maxLength: 32 }
+    CreateAccountHierarchy:
+      type: object
+      required: [erpCustomerId, level]
+      properties:
+        erpCustomerId: { type: string, format: uuid }
+        parentErpCustomerId: { type: string, format: uuid }
+        level: { type: string, enum: [GROUP, HQ, SUBSIDIARY, DIVISION, PLANT] }
+        countryCode: { type: string, maxLength: 2 }
+        salesOrgCode: { type: string, maxLength: 32 }
+        businessUnitCode: { type: string, maxLength: 32 }
     CreateContact:
       type: object
       required: [fullName]
@@ -817,6 +882,8 @@ components:
         phone: { type: string, maxLength: 50 }
         preferredChannel: { type: string, enum: [EMAIL, PHONE, NONE] }
         consentStatus: { type: string, enum: [UNKNOWN, GRANTED, WITHDRAWN] }
+        salesOrgCode: { type: string, maxLength: 32 }
+        businessUnitCode: { type: string, maxLength: 32 }
     UpdateContact:
       type: object
       minProperties: 1
@@ -827,6 +894,8 @@ components:
         phone: { type: [string, 'null'], maxLength: 50 }
         preferredChannel: { type: string, enum: [EMAIL, PHONE, NONE] }
         consentStatus: { type: string, enum: [UNKNOWN, GRANTED, WITHDRAWN] }
+        salesOrgCode: { type: [string, 'null'], maxLength: 32 }
+        businessUnitCode: { type: [string, 'null'], maxLength: 32 }
     Opportunity:
       type: object
       required: [id, companyCode, name, stage, status, currency, ownerId, handoffStatus, version]
@@ -846,6 +915,8 @@ components:
         closeReason: { type: [string, 'null'] }
         handoffStatus: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
         erpReferenceId: { type: [string, 'null'] }
+        salesOrgCode: { type: [string, 'null'], maxLength: 32 }
+        businessUnitCode: { type: [string, 'null'], maxLength: 32 }
         version: { type: integer }
     CreateOpportunity:
       type: object
@@ -857,6 +928,8 @@ components:
         expectedAmount: { type: string, pattern: '^\\d{1,14}(\\.\\d{1,4})?$' }
         currency: { type: string, pattern: '^[A-Z]{3}$' }
         expectedCloseDate: { type: string, format: date }
+        salesOrgCode: { type: string, maxLength: 32 }
+        businessUnitCode: { type: string, maxLength: 32 }
     UpdateOpportunity:
       type: object
       minProperties: 1
@@ -868,6 +941,8 @@ components:
         currency: { type: string, pattern: '^[A-Z]{3}$' }
         probability: { type: integer, minimum: 0, maximum: 100 }
         expectedCloseDate: { type: [string, 'null'], format: date }
+        salesOrgCode: { type: [string, 'null'], maxLength: 32 }
+        businessUnitCode: { type: [string, 'null'], maxLength: 32 }
     ChangeOpportunityStage:
       type: object
       required: [stage]

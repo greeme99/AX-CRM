@@ -1,5 +1,6 @@
 // AX-CRM Rust 서비스 진입점: 설정, 스키마 마이그레이션, API(4060)·포털(3003) 라우팅을 구성한다.
 mod auth;
+mod account;
 mod db;
 mod idempotency;
 mod integration;
@@ -98,6 +99,7 @@ fn api(app: App) -> Router {
     use sales as s;
     use service as v;
     let protected = Router::new()
+        .route("/accounts/hierarchy", get(account::list).post(account::create))
         .route("/leads", get(s::list_leads).post(s::create_lead))
         .route("/leads/:id", get(s::get_lead).patch(s::update_lead))
         .route("/leads/:id/qualify", post(s::qualify_lead))

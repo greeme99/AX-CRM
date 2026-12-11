@@ -1,0 +1,74 @@
+// 거래처 계층 overlay API. ERP 거래처 원본은 수정하지 않는다.
+use axum::{extract::{Query, State}, http::StatusCode, response::Response};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::{auth::Actor, db::{camel, new_id, opt_text, one_of}, problem::{problem, ApiResult, Body}, sales::out, App};
+
+const LEVELS: &[&str] = &["GROUP", "HQ", "SUBSIDIARY", "DIVISION", "PLANT"];
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HierarchyInput {
+    erp_customer_id: Uuid,
+    parent_erp_customer_id: Option<Uuid>,
+    level: String,
+    country_code: Option<String>,
+    sales_org_code: Option<String>,
+    business_unit_code: Option<String>,
+}
+
+impl HierarchyInput {
+    fn check(&self) -> ApiResult<()> {
+        one_of("level", &self.level, LEVELS)?;
+        if self.parent_erp_customer_id == Some(self.erp_customer_id) {
+            return Err(problem(400, "Invalid request").detail("parentErpCustomerId cannot equal erpCustomerId"));
+        }
+        opt_text("countryCode", &self.country_code, 2)?;
+        opt_text("salesOrgCode", &self.sales_org_code, 32)?;
+        opt_text("businessUnitCode", &self.business_unit_code, 32)
+    }
+}
+
+pub async fn list(State(a): State<App>, actor: Actor, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    actor.read()?;
+    let customer = q.get("erpCustomerId").map(|v| Uuid::parse_str(v).map_err(|_| problem(400, "Invalid request").detail("erpCustomerId must be a UUID"))).transpose()?;
+    let rows: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.account_hierarchy t where company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4)))) and ($5::uuid is null or erp_customer_id=$5) order by erp_customer_id")
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).fetch_all(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": camel(Value::Array(rows))}))
+}
+
+pub async fn create(State(a): State<App>, actor: Actor, Body(d): Body<HierarchyInput>) -> ApiResult<Response> {
+    actor.require(&["crm:admin"])?;
+    d.check()?;
+    if !actor.has_data_scope(d.sales_org_code.as_deref(), d.business_unit_code.as_deref()) {
+        return Err(problem(403, "Forbidden").detail("sales or business data scope is required"));
+    }
+    if let Some(parent) = d.parent_erp_customer_id {
+        let cycle: bool = sqlx::query_scalar("with recursive ancestors(id) as (select erp_customer_id from crm.account_hierarchy where company_code=$1 and erp_customer_id=$2 union all select h.parent_erp_customer_id from crm.account_hierarchy h join ancestors a on h.erp_customer_id=a.id where h.company_code=$1 and h.parent_erp_customer_id is not null) select exists(select 1 from ancestors where id=$3)")
+            .bind(&actor.company_code).bind(parent).bind(d.erp_customer_id).fetch_one(&a.pool).await?;
+        if cycle { return Err(problem(409, "Account hierarchy cycle")); }
+    }
+    let id = new_id();
+    sqlx::query("insert into crm.account_hierarchy(id,company_code,erp_customer_id,parent_erp_customer_id,level,country_code,sales_org_code,business_unit_code) values($1,$2,$3,$4,$5,$6,$7,$8)")
+        .bind(id).bind(&actor.company_code).bind(d.erp_customer_id).bind(d.parent_erp_customer_id).bind(&d.level).bind(&d.country_code).bind(&d.sales_org_code).bind(&d.business_unit_code).execute(&a.pool).await?;
+    let row: Value = sqlx::query_scalar("select to_jsonb(t) from crm.account_hierarchy t where id=$1 and company_code=$2").bind(id).bind(&actor.company_code).fetch_one(&a.pool).await?;
+    out(StatusCode::CREATED, camel(row))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(parent: Option<Uuid>, level: &str) -> HierarchyInput {
+        HierarchyInput { erp_customer_id: Uuid::nil(), parent_erp_customer_id: parent, level: level.into(), country_code: None, sales_org_code: None, business_unit_code: None }
+    }
+
+    #[test]
+    fn hierarchy_rejects_self_parent_and_unknown_level() {
+        assert!(input(Some(Uuid::nil()), "HQ").check().is_err());
+        assert!(input(None, "UNKNOWN").check().is_err());
+        assert!(input(None, "HQ").check().is_ok());
+    }
+}
