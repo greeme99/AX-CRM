@@ -62,3 +62,8 @@
 - Lead·Contact·Opportunity에 범위 컬럼과 조회·단건·연관 리소스 필터를 적용했다. 거래처 계층은 `crm.account_hierarchy` overlay로 추가했으며 `/api/v1/accounts/hierarchy`에서 조회·등록한다.
 - 계층 등록은 `crm:admin`으로 제한하고 자기 부모 및 재귀 순환을 거부한다. ERP 원본 데이터는 수정하지 않는다.
 - 검증: `cargo test` 20/20, `cargo build` 성공, `git diff --check` 통과. 실제 Keycloak 클레임·공유 PostgreSQL 관통 검증은 T5 외부 시드 반영 후 수행한다.
+
+## 2026-12-11 Customer 360 범위 필터 보강
+
+- Customer 360 Timeline 조회에도 `account_hierarchy`와 JWT `sales_org_codes`·`business_unit_codes` 범위를 적용했다. `platform:executive`·`crm:admin`만 전사 조회할 수 있다.
+- 검증: `cargo test` 20/20, `cargo build`, `git diff --check` 통과.
