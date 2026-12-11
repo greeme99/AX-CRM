@@ -557,8 +557,8 @@ pub async fn create_interaction(State(a): State<App>, actor: Actor, Body(d): Bod
 
 pub async fn timeline(State(a): State<App>, actor: Actor, Path(customer): Path<Uuid>) -> ApiResult<Response> {
     actor.read()?;
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.timeline_entries t where company_code=$1 and erp_customer_id=$2 order by occurred_at desc limit 200")
-        .bind(&actor.company_code).bind(customer).fetch_all(&a.pool).await?;
+    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.timeline_entries t where company_code=$1 and erp_customer_id=$2 and ($3 or exists (select 1 from crm.account_hierarchy h where h.company_code=t.company_code and h.erp_customer_id=t.erp_customer_id and (h.sales_org_code = any($4) or h.business_unit_code = any($5)))) order by occurred_at desc limit 200")
+        .bind(&actor.company_code).bind(customer).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).fetch_all(&a.pool).await?;
     out(StatusCode::OK, Value::Array(items))
 }
 
