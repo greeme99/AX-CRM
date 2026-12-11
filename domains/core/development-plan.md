@@ -1,7 +1,7 @@
 # AX-CRM 통합 개발 계획 (확정안, D1~D7 결정 완료)
 
 - 작성일: 2026-12-10
-- 상태: 계획 확정. **D1~D7 2026-12-10 확정**(4장). Phase 0 마무리 T1~T3 완료, T4~T6 남음
+- 상태: 계획 확정. **D1~D7 2026-12-10 확정**(4장). Phase 0 구현과 T1~T3 완료, T4 증적 완료(실 로그인 후 UI-09 확인 대기), T5 외부 환경 대기, T6 문서·PR 정리 단계.
 - 근거: `crm-prd-v2.md` (v2.1에 이 계획 반영), `rust-migration-plan.md`, AX-CRM 저장소 실제 코드(브랜치 `claude/project-thread-ef4waq`, 커밋 `898041b`)
 - 적용 스킬: ① `dev-project-planning`(7단계 산출물 체계) ② `dev-plan-doc-creation`(결정 트리·확인 게이트) ③ `superpowers:writing-plans`(작업 단위·검증 명령)
 - 용어: SRS(요구사항 명세서), PRD/FS(기능 명세서), IA(정보구조도), PKCE(브라우저용 OAuth 로그인 방식), CSP(브라우저 스크립트 출처 제한 헤더), RBAC(역할 기반 접근 제어), Projection(타 시스템 원본의 읽기 전용 사본), E2E(종단 간 실제 연동 검증)
@@ -12,7 +12,7 @@
 
 | 항목 | 결론 |
 |---|---|
-| 지금 위치 | Phase 0(Rust 전환) 구현은 끝났고, **"실제 Keycloak 로그인·공유 DB 관통 검증·UI 점검·PR"만 남았다** |
+| 지금 위치 | Phase 0(Rust 전환) 구현은 끝났고, **실제 Keycloak 로그인·공유 DB 관통 검증·로그인 후 UI-09 확인·PR만 남았다** |
 | 다음 순서(권장) | Phase 0 마무리(T1~T6, 약 3~4일) → 산출물 문서 패키지(01~07) → Phase 1 → 2 → 3 → 4 |
 | 결정 | D1~D7 확정(4장). 비차단 미결은 Q5(파이프라인 단계 정의) 하나 |
 | 외부 승인 | Keycloak realm 시드·사용자 속성, 이벤트 레지스트리 등록은 IMP 담당 소관이라 일정이 묶인다 |
@@ -27,7 +27,7 @@
 | 단위 테스트 | 9건 통과. `sales.rs`·`service.rs`·`integration.rs`·`idempotency.rs`는 단위 테스트 0건 | `#[test]` 집계 |
 | API E2E | 58건 통과. 단 **임시 JWKS + 일회성 PostgreSQL** 기준 | `tests/e2e/run.sh`, 전환 계획 9장 |
 | 포털 UI | `crm.html`·`crm-app.js`·`crm-sso.js` 6대 메뉴, `data-ax-tools`, `html.ax-dark` 토큰 반영 | `portal/` |
-| 미검증 | 실제 Keycloak PKCE 로그인, `crm:*` 역할 시드, 브라우저 런타임 STD-UI 점검 | 전환 계획 9장 |
+| 미검증 | 실제 Keycloak PKCE 로그인, `crm:*` 역할·범위 클레임 시드, 로그인 후 브라우저 런타임 STD-UI-09 점검 | 전환 계획 9장 |
 | 남은 보안 위험 | `OIDC_AUDIENCE` 미설정 시 경고만(기동 허용), 포털 CSP 없음, 로그아웃 시 Keycloak 세션 미종료 | `main.rs:157`, `main.rs` ponytail 주석, `crm-sso.js:82` |
 | PR | 원격 브랜치 푸시됨, PR 미생성. `doc/` 폴더 미추적 | `git status` |
 
@@ -120,5 +120,5 @@
 
 1. ~~사용자: D1~D3 답변~~ 완료 (권장안 채택)
 2. IMP 요청서 `imp-request-keycloak-crm.md`(R1~R4) → 사용자 검토 후 IMP 담당에 전달 (D7, T5·Phase 1 선행 조건)
-3. ~~T1~T3~~ 완료. T4 진행, T5는 IMP R1·R2 반영 후
+3. ~~T1~T3~~ 완료. T4는 UI-09 로그인 후 확인만 남겼고, T5는 AX-Platform의 R1 seed 확인 후에도 AX-IMP R2·R3와 공유 환경이 없어 대기 중이다.
 4. ~~사용자: Round 2 답변~~ D4~D7 확정

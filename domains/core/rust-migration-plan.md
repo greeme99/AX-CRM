@@ -98,7 +98,7 @@ AX-CRM/
 - 검증 중 수정한 결함. QMS 이벤트 `qmsCaseId`를 UUID 컬럼에 문자열로 저장하던 오류
 - 보안 검토 반영. 이벤트 회사 경계(타 회사 `companyCode` 거부), 멱등성 범위에 행위자 포함, QMS·ERP 인계 완료 이벤트의 상태 전제 확인, JWKS 재조회 간격·HTTP 타임아웃, 포털 `X-Frame-Options`·`nosniff`, 이벤트 문자열 길이 제한
 - 남은 위험. `OIDC_AUDIENCE` 미설정 시 같은 realm 다른 클라이언트 토큰 허용(운영 설정 필수), 포털 CSP 미적용, 로그아웃 시 refresh token 폐기 없음, 인사이트 승인은 NestJS와 같이 `crm:operator` 이상만 가능(업무 역할 불가)
-- 미검증. 실제 Keycloak PKCE 로그인과 crm:* 역할 시드(외부 모듈 변경이라 승인 대기)
+- 미검증. 실제 Keycloak PKCE 로그인과 `crm:*` 역할·범위 클레임 시드. AX-Platform 원격에는 `ax-crm-web` client seed가 확인되었으나 AX-IMP 역할·매퍼와 실행 realm 검증은 승인 대기다.
 
 ## 10. 남은 작업 (2026-12-10 통합 개발 계획 반영)
 
