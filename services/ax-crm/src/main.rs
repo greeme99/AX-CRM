@@ -29,6 +29,7 @@ pub struct Cfg {
     pub outbox_transport: String,
     pub relay_interval_ms: u64,
     pub archive: Option<integration::ArchiveCfg>,
+    pub internal_event_secret: Option<String>,
     pub cors_origins: Vec<String>,
     pub portal_dir: String,
 }
@@ -64,6 +65,7 @@ impl Cfg {
             outbox_transport: var("OUTBOX_TRANSPORT").unwrap_or_else(|| "log".into()),
             relay_interval_ms: var("OUTBOX_RELAY_INTERVAL_MS").and_then(|v| v.parse().ok()).unwrap_or(2000).max(500),
             archive,
+            internal_event_secret: var("INTERNAL_EVENT_SECRET"),
             cors_origins: var("CORS_ORIGINS").unwrap_or_else(|| "http://localhost:3003,http://localhost:3010".into())
                 .split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect(),
             portal_dir: var("PORTAL_DIR").unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../portal").into()),
@@ -118,13 +120,15 @@ fn api(app: App) -> Router {
         .route("/insights", get(v::list_insights))
         .route("/insights/:id/accept", post(v::accept_insight))
         .route("/insights/:id/reject", post(v::reject_insight))
-        .route("/internal/events", post(i::consume))
         .route("/internal/outbox/relay", post(i::relay))
         // 레이어는 아래에서 위로 감싼다: 인증(바깥) → 멱등성(안쪽, Actor 필요).
         .route_layer(middleware::from_fn_with_state(app.clone(), idempotency::idempotency))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth::authenticate));
+    let internal_events = Router::new()
+        .route("/internal/events", post(i::consume))
+        .route_layer(middleware::from_fn_with_state(app.clone(), auth::authenticate_internal_or_jwt));
     let public = Router::new().route("/health", get(health)).route("/health/ready", get(ready));
-    Router::new().nest("/api/v1", public.merge(protected)).with_state(app)
+    Router::new().nest("/api/v1", public.merge(internal_events).merge(protected)).with_state(app)
 }
 
 fn cors(origins: &[String]) -> CorsLayer {
@@ -219,6 +223,7 @@ mod tests {
             outbox_transport: "log".into(),
             relay_interval_ms: 2000,
             archive: None,
+            internal_event_secret: None,
             cors_origins: vec![],
             portal_dir: ".".into(),
         }
