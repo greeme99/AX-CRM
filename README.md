@@ -60,6 +60,8 @@ DATABASE_URL=<PostgreSQL URL> cargo run --release
 | `CORS_ORIGINS` | `http://localhost:3003,http://localhost:3010` | 허용 출처 |
 | `OUTBOX_TRANSPORT` | `log` | `log`(기록만) 또는 `shadow`(수동 릴레이 API 허용). Archive 전송은 아래 ARCHIVE_* 설정으로 켭니다 |
 | `OUTBOX_RELAY_INTERVAL_MS` | 2000 | Outbox 전송 주기(최소 500) |
+| `EVENT_RELAY_MAP` | 없음 | 이벤트 유형별 HTTP 전달 URL(JSON). 설정하면 해당 유형의 미발행 Outbox를 주기적으로 전달합니다. 형식은 `domains/core/contracts/r3-consumer-endpoint-contract-draft.md` 참고 |
+| `INTERNAL_EVENT_SECRET` | 없음 | 내부 이벤트 수신 인증 및 릴레이 전송 헤더(`X-Internal-Event-Secret`). 릴레이에 필수 |
 | `ARCHIVE_URL`, `ARCHIVE_TOKEN_URL`, `ARCHIVE_CLIENT_ID`, `ARCHIVE_CLIENT_SECRET` | 없음 | Event Archive 전송 설정. 네 값을 모두 주거나 모두 비웁니다 |
 | `AI_MODE` | `mock` | 인사이트 생성 방식 |
 | `PORTAL_DIR` | `../../portal` | 포털 정적 파일 위치 |

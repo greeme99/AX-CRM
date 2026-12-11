@@ -235,7 +235,10 @@ pub async fn refer_claim(State(a): State<App>, actor: Actor, Path(id): Path<Uuid
         .bind(id).bind(&actor.company_code).bind(v).bind(correlation).execute(&mut *tx).await?;
     conflict(r.rows_affected(), "Customer Claim")?;
     audit(&mut *tx, &actor, "CUSTOMER_CLAIM_REFERRED", "CustomerClaim", id, None).await?;
-    event(&mut *tx, "com.ax.crm.customer-claim.referred.v1", json!({ "claimId": id, "qmsCorrelationId": correlation, "referredAt": Utc::now(), "companyCode": actor.company_code })).await?;
+    event(&mut *tx, "com.ax.crm.customer-claim.referred.v1", json!({
+        "claimId": id, "qmsCorrelationId": correlation, "erpCustomerId": current.get("erp_customer_id"), "productId": current.get("product_id"),
+        "severity": current.get("severity"), "title": current.get("title"), "referredAt": Utc::now(), "companyCode": actor.company_code,
+    })).await?;
     let row = find_customer_scoped(&mut *tx, ROW, "customer_claims", "Customer Claim", id, &actor).await?;
     tx.commit().await?;
     out(StatusCode::ACCEPTED, row)

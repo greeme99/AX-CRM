@@ -68,9 +68,10 @@ proposedEvents:
     trigger: 사용자가 WON Opportunity의 ERP Handoff를 명시적으로 요청할 때.
     businessKey: "{companyCode}:{handoffId}"
     payload:
-      required: [handoffId, opportunityId, erpCustomerId, handoffType, requestedAt, companyCode]
+      required: [handoffId, correlationId, opportunityId, erpCustomerId, handoffType, requestedAt, companyCode]
       properties:
         handoffId: { type: string, format: uuid }
+        correlationId: { type: string, format: uuid, description: "crm.external_handoffs.correlation_id. ERP 회신(crm-handoff.completed.v1)의 상관키" }
         opportunityId: { type: string, format: uuid }
         erpCustomerId: { type: string, format: uuid }
         handoffType: { type: string, enum: [SALES_ORDER] }
@@ -131,10 +132,14 @@ proposedEvents:
     trigger: Customer Claim을 QMS로 인계할 때.
     businessKey: "{companyCode}:{claimId}"
     payload:
-      required: [claimId, qmsCorrelationId, referredAt, companyCode]
+      required: [claimId, qmsCorrelationId, erpCustomerId, severity, title, referredAt, companyCode]
       properties:
         claimId: { type: string, format: uuid }
         qmsCorrelationId: { type: string, format: uuid }
+        erpCustomerId: { type: string, format: uuid }
+        productId: { type: [string, 'null'], format: uuid }
+        severity: { type: string, enum: [LOW, NORMAL, HIGH, CRITICAL] }
+        title: { type: string, maxLength: 200 }
         referredAt: { type: string, format: date-time }
         companyCode: { type: string }
 
