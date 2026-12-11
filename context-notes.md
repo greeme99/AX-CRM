@@ -79,3 +79,8 @@
 - `com.ax.mdm.partner.created.v1`·`updated.v1`을 기존 Inbox/CloudEvent 경로에서 소비해 `account_projections`를 갱신하고, `GET /api/v1/accounts/{erpCustomerId}` Account 360 상세 조회를 추가했다.
 - MDM 원본 변경 없이 국가·통화·거래처 역할을 읽기 Projection으로 보존한다. 이벤트 계약 승인과 중앙 Catalog 등록은 MDM·Platform 요청사항으로 분리했다.
 - 요청서: `domains/core/mdm-request-crm.md`. 검증: `cargo test` 20/20, `cargo build`, `git diff --check` 통과.
+
+## 2026-12-12 거래처 계층 수정 증분
+
+- `crm:admin` 전용 `PATCH /api/v1/accounts/hierarchy/{id}`를 추가했다. `If-Match-Version` 낙관적 잠금과 부모 계층 순환 검사를 적용했으며, 기존 migration은 checksum 보호를 위해 수정하지 않고 신규 migration으로 version 컬럼을 추가했다.
+- Account 360 관리자 UI에서 계층 등록·수정을 제공한다. 검증: `cargo test` 26/26, `cargo build`, `node --check portal/crm-app.js`, `git diff --check` 통과.
