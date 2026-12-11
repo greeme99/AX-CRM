@@ -28,6 +28,7 @@ pub struct Cfg {
     pub ai_mock: bool,
     pub outbox_transport: String,
     pub relay_interval_ms: u64,
+    pub event_relay_map: integration::RelayMap,
     pub archive: Option<integration::ArchiveCfg>,
     pub internal_event_secret: Option<String>,
     pub cors_origins: Vec<String>,
@@ -51,12 +52,13 @@ fn port(key: &str, default: u16) -> u16 {
 }
 
 impl Cfg {
-    fn from_env() -> Self {
+    fn from_env() -> Result<Self, String> {
         let archive = match (var("ARCHIVE_URL"), var("ARCHIVE_TOKEN_URL"), var("ARCHIVE_CLIENT_ID"), var("ARCHIVE_CLIENT_SECRET")) {
             (Some(url), Some(token_url), Some(client_id), Some(client_secret)) => Some(integration::ArchiveCfg { url, token_url, client_id, client_secret }),
             _ => None,
         };
-        Cfg {
+        let event_relay_map = var("EVENT_RELAY_MAP").map(|raw| integration::parse_relay_map(&raw)).transpose()?.unwrap_or_default();
+        Ok(Cfg {
             port: port("PORT", 4060),
             web_port: port("WEB_PORT", 3003),
             issuer: var("OIDC_ISSUER").unwrap_or_else(|| "http://localhost:8081/realms/ax-enterprise".into()),
@@ -64,12 +66,13 @@ impl Cfg {
             ai_mock: var("AI_MODE").as_deref().unwrap_or("mock") == "mock",
             outbox_transport: var("OUTBOX_TRANSPORT").unwrap_or_else(|| "log".into()),
             relay_interval_ms: var("OUTBOX_RELAY_INTERVAL_MS").and_then(|v| v.parse().ok()).unwrap_or(2000).max(500),
+            event_relay_map,
             archive,
             internal_event_secret: var("INTERNAL_EVENT_SECRET"),
             cors_origins: var("CORS_ORIGINS").unwrap_or_else(|| "http://localhost:3003,http://localhost:3010".into())
                 .split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect(),
             portal_dir: var("PORTAL_DIR").unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../portal").into()),
-        }
+        })
     }
 
     /// 운영(APP_ENV=production)에서는 audience 검증 없이 기동하지 않는다.
@@ -106,7 +109,9 @@ fn api(app: App) -> Router {
         .route("/contacts", get(s::list_contacts).post(s::create_contact))
         .route("/contacts/:id", get(s::get_contact).patch(s::update_contact))
         .route("/interactions", get(s::list_interactions).post(s::create_interaction))
+        .route("/accounts", get(s::list_accounts))
         .route("/accounts/:customer/timeline", get(s::timeline))
+        .route("/items", get(s::list_items))
         .route("/service-requests", get(v::list_requests).post(v::create_request))
         .route("/service-requests/:id", get(v::get_request))
         .route("/service-requests/:id/assign", post(v::assign_request))
@@ -174,7 +179,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "ax_crm=info,tower_http=info".into()))
         .init();
-    let cfg = Arc::new(Cfg::from_env());
+    let cfg = Arc::new(Cfg::from_env()?);
     cfg.validate(var("APP_ENV").as_deref())?;
     let url = var("DATABASE_URL").ok_or("DATABASE_URL is required")?;
     let pool = PgPoolOptions::new().max_connections(10).connect(&url).await?;
@@ -189,6 +194,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build()?;
     let app = App { cfg: cfg.clone(), pool, http, jwks: auth::JwksCache::default() };
     integration::spawn_archive_relay(app.clone());
+    integration::spawn_event_relay(app.clone());
 
     let trace = TraceLayer::new_for_http();
     let api_router = api(app.clone()).layer(cors(&cfg.cors_origins)).layer(trace.clone());
@@ -222,6 +228,7 @@ mod tests {
             ai_mock: true,
             outbox_transport: "log".into(),
             relay_interval_ms: 2000,
+            event_relay_map: Default::default(),
             archive: None,
             internal_event_secret: None,
             cors_origins: vec![],
