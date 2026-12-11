@@ -14,7 +14,7 @@ use crate::{
     db::{audit, event, new_id, one_of, opt_text, text, version, INSIGHT_ROW, ROW},
     policy,
     problem::{problem, ApiResult, Body},
-    sales::{conflict, find, out, s, status_filter, uuid_filter, Q},
+    sales::{conflict, find, find_customer_scoped, find_scoped, out, require_customer_scope, s, status_filter, uuid_filter, Q},
     App,
 };
 
@@ -37,14 +37,14 @@ pub async fn list_requests(State(a): State<App>, actor: Actor, q: Q) -> ApiResul
     actor.read()?;
     let status = status_filter(&q, SR_STATUS)?;
     let customer = uuid_filter(&q, "erpCustomerId")?;
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.service_requests t where company_code=$1 and ($2::text is null or status::text=$2) and ($3::uuid is null or erp_customer_id=$3) order by priority desc, created_at asc limit 100")
-        .bind(&actor.company_code).bind(&status).bind(customer).fetch_all(&a.pool).await?;
+    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.service_requests t where company_code=$1 and ($2 or exists (select 1 from crm.account_hierarchy h where h.company_code=t.company_code and h.erp_customer_id=t.erp_customer_id and (h.sales_org_code = any($3) or h.business_unit_code = any($4)))) and ($5::text is null or status::text=$5) and ($6::uuid is null or erp_customer_id=$6) order by priority desc, created_at asc limit 100")
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).fetch_all(&a.pool).await?;
     out(StatusCode::OK, Value::Array(items))
 }
 
 pub async fn get_request(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
     actor.read()?;
-    out(StatusCode::OK, find(&a.pool, ROW, "service_requests", "Service Request", id, &actor.company_code).await?)
+    out(StatusCode::OK, find_customer_scoped(&a.pool, ROW, "service_requests", "Service Request", id, &actor).await?)
 }
 
 #[derive(Deserialize)]
@@ -62,7 +62,8 @@ pub async fn create_request(State(a): State<App>, actor: Actor, Body(d): Body<Ne
     text("title", &d.title, 1, 200)?;
     text("description", &d.description, 1, 10000)?;
     one_of("priority", &d.priority, PRIORITIES)?;
-    if let Some(c) = d.contact_id { find(&a.pool, ROW, "contacts", "Contact", c, &actor.company_code).await?; }
+    require_customer_scope(&a.pool, &actor, d.erp_customer_id).await?;
+    if let Some(c) = d.contact_id { find_scoped(&a.pool, ROW, "contacts", "Contact", c, &actor).await?; }
     let (response, resolution) = policy::sla_hours(&d.priority).unwrap_or((8, 72));
     let now = Utc::now();
     let id = new_id();
@@ -73,7 +74,7 @@ pub async fn create_request(State(a): State<App>, actor: Actor, Body(d): Body<Ne
         .execute(&mut *tx).await?;
     sla_event(&mut *tx, id, "SLA_ASSIGNED", json!({ "priority": d.priority, "responseHours": response, "resolutionHours": resolution })).await?;
     audit(&mut *tx, &actor, "SERVICE_REQUEST_OPENED", "ServiceRequest", id, None).await?;
-    let row = find(&mut *tx, ROW, "service_requests", "Service Request", id, &actor.company_code).await?;
+    let row = find_customer_scoped(&mut *tx, ROW, "service_requests", "Service Request", id, &actor).await?;
     event(&mut *tx, "com.ax.crm.service-request.opened.v1", json!({ "serviceRequestId": id, "erpCustomerId": d.erp_customer_id, "priority": d.priority, "openedAt": row.get("created_at"), "companyCode": actor.company_code })).await?;
     tx.commit().await?;
     out(StatusCode::CREATED, row)
@@ -90,7 +91,7 @@ pub async fn assign_request(State(a): State<App>, actor: Actor, Path(id): Path<U
     actor.require(SERVICE)?;
     text("queue", &d.queue, 1, 100)?;
     text("assigneeId", &d.assignee_id, 1, 100)?;
-    let current = find(&a.pool, ROW, "service_requests", "Service Request", id, &actor.company_code).await?;
+    let current = find_customer_scoped(&a.pool, ROW, "service_requests", "Service Request", id, &actor).await?;
     let v = version(&h)?;
     if !policy::can_transition(policy::SERVICE, s(&current, "status"), "TRIAGED") {
         return Err(problem(409, "Only NEW request can be assigned"));
@@ -101,7 +102,7 @@ pub async fn assign_request(State(a): State<App>, actor: Actor, Path(id): Path<U
     conflict(r.rows_affected(), "Service Request")?;
     sla_event(&mut *tx, id, "ASSIGNED", json!({ "queue": d.queue, "assigneeId": d.assignee_id, "actorId": actor.actor_id })).await?;
     audit(&mut *tx, &actor, "SERVICE_REQUEST_ASSIGNED", "ServiceRequest", id, None).await?;
-    let row = find(&mut *tx, ROW, "service_requests", "Service Request", id, &actor.company_code).await?;
+    let row = find_customer_scoped(&mut *tx, ROW, "service_requests", "Service Request", id, &actor).await?;
     tx.commit().await?;
     out(StatusCode::OK, row)
 }
@@ -117,7 +118,7 @@ pub async fn change_request_status(State(a): State<App>, actor: Actor, Path(id):
     actor.require(SERVICE)?;
     one_of("status", &d.status, &["IN_PROGRESS", "WAITING_CUSTOMER"])?;
     opt_text("reason", &d.reason, 500)?;
-    let current = find(&a.pool, ROW, "service_requests", "Service Request", id, &actor.company_code).await?;
+    let current = find_customer_scoped(&a.pool, ROW, "service_requests", "Service Request", id, &actor).await?;
     let v = version(&h)?;
     let from = s(&current, "status");
     if !policy::can_transition(policy::SERVICE, from, &d.status) {
@@ -129,7 +130,7 @@ pub async fn change_request_status(State(a): State<App>, actor: Actor, Path(id):
     conflict(r.rows_affected(), "Service Request")?;
     sla_event(&mut *tx, id, &d.status, json!({ "actorId": actor.actor_id, "reason": d.reason })).await?;
     audit(&mut *tx, &actor, &format!("SERVICE_REQUEST_{}", d.status), "ServiceRequest", id, d.reason.as_deref()).await?;
-    let row = find(&mut *tx, ROW, "service_requests", "Service Request", id, &actor.company_code).await?;
+    let row = find_customer_scoped(&mut *tx, ROW, "service_requests", "Service Request", id, &actor).await?;
     tx.commit().await?;
     out(StatusCode::OK, row)
 }
@@ -145,7 +146,7 @@ pub async fn resolve_request(State(a): State<App>, actor: Actor, Path(id): Path<
     actor.require(SERVICE)?;
     text("resolutionCode", &d.resolution_code, 1, 50)?;
     text("resolutionNote", &d.resolution_note, 1, 5000)?;
-    let current = find(&a.pool, ROW, "service_requests", "Service Request", id, &actor.company_code).await?;
+    let current = find_customer_scoped(&a.pool, ROW, "service_requests", "Service Request", id, &actor).await?;
     let v = version(&h)?;
     if !policy::can_transition(policy::SERVICE, s(&current, "status"), "RESOLVED") {
         return Err(problem(409, "Service Request cannot be resolved from current status"));
@@ -155,7 +156,7 @@ pub async fn resolve_request(State(a): State<App>, actor: Actor, Path(id): Path<
         .bind(id).bind(&actor.company_code).bind(v).bind(&d.resolution_code).bind(&d.resolution_note).execute(&mut *tx).await?;
     conflict(r.rows_affected(), "Service Request")?;
     audit(&mut *tx, &actor, "SERVICE_REQUEST_RESOLVED", "ServiceRequest", id, None).await?;
-    let row = find(&mut *tx, ROW, "service_requests", "Service Request", id, &actor.company_code).await?;
+    let row = find_customer_scoped(&mut *tx, ROW, "service_requests", "Service Request", id, &actor).await?;
     event(&mut *tx, "com.ax.crm.service-request.resolved.v1", json!({ "serviceRequestId": id, "resolutionCode": d.resolution_code, "resolvedAt": row.get("resolved_at"), "companyCode": actor.company_code })).await?;
     tx.commit().await?;
     out(StatusCode::OK, row)
@@ -163,7 +164,7 @@ pub async fn resolve_request(State(a): State<App>, actor: Actor, Path(id): Path<
 
 pub async fn close_request(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap) -> ApiResult<Response> {
     actor.require(SERVICE_MANAGER)?;
-    let current = find(&a.pool, ROW, "service_requests", "Service Request", id, &actor.company_code).await?;
+    let current = find_customer_scoped(&a.pool, ROW, "service_requests", "Service Request", id, &actor).await?;
     let v = version(&h)?;
     if !policy::can_transition(policy::SERVICE, s(&current, "status"), "CLOSED") {
         return Err(problem(409, "Only RESOLVED request can be closed"));
@@ -172,7 +173,7 @@ pub async fn close_request(State(a): State<App>, actor: Actor, Path(id): Path<Uu
         .bind(id).bind(&actor.company_code).bind(v).execute(&a.pool).await?;
     conflict(r.rows_affected(), "Service Request")?;
     audit(&a.pool, &actor, "SERVICE_REQUEST_CLOSED", "ServiceRequest", id, None).await?;
-    out(StatusCode::OK, find(&a.pool, ROW, "service_requests", "Service Request", id, &actor.company_code).await?)
+    out(StatusCode::OK, find_customer_scoped(&a.pool, ROW, "service_requests", "Service Request", id, &actor).await?)
 }
 
 // ---------- Customer Claim ----------
@@ -181,14 +182,14 @@ pub async fn list_claims(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<
     actor.read()?;
     let status = status_filter(&q, CLAIM_STATUS)?;
     let customer = uuid_filter(&q, "erpCustomerId")?;
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.customer_claims t where company_code=$1 and ($2::text is null or status::text=$2) and ($3::uuid is null or erp_customer_id=$3) order by created_at desc limit 100")
-        .bind(&actor.company_code).bind(&status).bind(customer).fetch_all(&a.pool).await?;
+    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.customer_claims t where company_code=$1 and ($2 or exists (select 1 from crm.account_hierarchy h where h.company_code=t.company_code and h.erp_customer_id=t.erp_customer_id and (h.sales_org_code = any($3) or h.business_unit_code = any($4)))) and ($5::text is null or status::text=$5) and ($6::uuid is null or erp_customer_id=$6) order by created_at desc limit 100")
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).fetch_all(&a.pool).await?;
     out(StatusCode::OK, Value::Array(items))
 }
 
 pub async fn get_claim(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
     actor.read()?;
-    out(StatusCode::OK, find(&a.pool, ROW, "customer_claims", "Customer Claim", id, &actor.company_code).await?)
+    out(StatusCode::OK, find_customer_scoped(&a.pool, ROW, "customer_claims", "Customer Claim", id, &actor).await?)
 }
 
 #[derive(Deserialize)]
@@ -207,14 +208,15 @@ pub async fn create_claim(State(a): State<App>, actor: Actor, Body(d): Body<NewC
     text("title", &d.title, 1, 200)?;
     text("description", &d.description, 1, 10000)?;
     one_of("severity", &d.severity, PRIORITIES)?;
-    if let Some(c) = d.contact_id { find(&a.pool, ROW, "contacts", "Contact", c, &actor.company_code).await?; }
+    require_customer_scope(&a.pool, &actor, d.erp_customer_id).await?;
+    if let Some(c) = d.contact_id { find_scoped(&a.pool, ROW, "contacts", "Contact", c, &actor).await?; }
     let id = new_id();
     let mut tx = a.pool.begin().await?;
     sqlx::query("insert into crm.customer_claims(id,company_code,erp_customer_id,contact_id,product_id,title,description,severity) values($1,$2,$3,$4,$5,$6,$7,$8::crm.\"Priority\")")
         .bind(id).bind(&actor.company_code).bind(d.erp_customer_id).bind(d.contact_id).bind(d.product_id).bind(&d.title).bind(&d.description).bind(&d.severity)
         .execute(&mut *tx).await?;
     audit(&mut *tx, &actor, "CUSTOMER_CLAIM_RECEIVED", "CustomerClaim", id, None).await?;
-    let row = find(&mut *tx, ROW, "customer_claims", "Customer Claim", id, &actor.company_code).await?;
+    let row = find_customer_scoped(&mut *tx, ROW, "customer_claims", "Customer Claim", id, &actor).await?;
     event(&mut *tx, "com.ax.crm.customer-claim.received.v1", json!({ "claimId": id, "erpCustomerId": d.erp_customer_id, "productId": d.product_id, "severity": d.severity, "receivedAt": row.get("created_at"), "companyCode": actor.company_code })).await?;
     tx.commit().await?;
     out(StatusCode::CREATED, row)
@@ -222,7 +224,7 @@ pub async fn create_claim(State(a): State<App>, actor: Actor, Body(d): Body<NewC
 
 pub async fn refer_claim(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap) -> ApiResult<Response> {
     actor.require(&["crm:service-manager", "crm:quality-liaison"])?;
-    let current = find(&a.pool, ROW, "customer_claims", "Customer Claim", id, &actor.company_code).await?;
+    let current = find_customer_scoped(&a.pool, ROW, "customer_claims", "Customer Claim", id, &actor).await?;
     let v = version(&h)?;
     if !policy::can_transition(policy::CLAIM, s(&current, "status"), "REFERRED_TO_QMS") {
         return Err(problem(409, "Claim cannot be referred from current status"));
@@ -234,7 +236,7 @@ pub async fn refer_claim(State(a): State<App>, actor: Actor, Path(id): Path<Uuid
     conflict(r.rows_affected(), "Customer Claim")?;
     audit(&mut *tx, &actor, "CUSTOMER_CLAIM_REFERRED", "CustomerClaim", id, None).await?;
     event(&mut *tx, "com.ax.crm.customer-claim.referred.v1", json!({ "claimId": id, "qmsCorrelationId": correlation, "referredAt": Utc::now(), "companyCode": actor.company_code })).await?;
-    let row = find(&mut *tx, ROW, "customer_claims", "Customer Claim", id, &actor.company_code).await?;
+    let row = find_customer_scoped(&mut *tx, ROW, "customer_claims", "Customer Claim", id, &actor).await?;
     tx.commit().await?;
     out(StatusCode::ACCEPTED, row)
 }
@@ -248,7 +250,7 @@ pub struct CloseClaim {
 pub async fn close_claim(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<CloseClaim>) -> ApiResult<Response> {
     actor.require(SERVICE_MANAGER)?;
     text("customerResponse", &d.customer_response, 1, 10000)?;
-    let current = find(&a.pool, ROW, "customer_claims", "Customer Claim", id, &actor.company_code).await?;
+    let current = find_customer_scoped(&a.pool, ROW, "customer_claims", "Customer Claim", id, &actor).await?;
     let v = version(&h)?;
     if !policy::can_transition(policy::CLAIM, s(&current, "status"), "CLOSED") {
         return Err(problem(409, "QMS response must be ready before Claim closure"));
@@ -258,7 +260,7 @@ pub async fn close_claim(State(a): State<App>, actor: Actor, Path(id): Path<Uuid
         .bind(id).bind(&actor.company_code).bind(v).bind(&d.customer_response).execute(&mut *tx).await?;
     conflict(r.rows_affected(), "Customer Claim")?;
     audit(&mut *tx, &actor, "CUSTOMER_CLAIM_CLOSED", "CustomerClaim", id, None).await?;
-    let row = find(&mut *tx, ROW, "customer_claims", "Customer Claim", id, &actor.company_code).await?;
+    let row = find_customer_scoped(&mut *tx, ROW, "customer_claims", "Customer Claim", id, &actor).await?;
     event(&mut *tx, "com.ax.crm.customer-claim.closed.v1", json!({ "claimId": id, "qmsCaseId": current.get("qms_case_id"), "closedAt": row.get("closed_at"), "companyCode": actor.company_code })).await?;
     tx.commit().await?;
     out(StatusCode::OK, row)
