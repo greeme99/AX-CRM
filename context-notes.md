@@ -73,3 +73,9 @@
 - Service Request·Customer Claim 목록·단건·상태 변경 경로에 `account_hierarchy` 기반 거래처 범위를 적용했다. 생성 시에도 요청자의 거래처 범위를 확인하고, 연관 Contact는 동일한 행 범위로 검사한다.
 - AX-EP/Platform 선행 요청을 `domains/core/imp-request-keycloak-crm.md` §5에 기록했다. 대상은 Keycloak R1~R3, Platform 공용 로그아웃 변경, 공유 PostgreSQL migration·T5 환경이다.
 - 검증: `cargo test` 20/20, `git diff --check` 통과. 실제 외부 반영과 공유 DB 관통 검증은 요청 회신 후 수행한다.
+
+## 2026-12-11 MDM 거래처 Projection·Account 360
+
+- `com.ax.mdm.partner.created.v1`·`updated.v1`을 기존 Inbox/CloudEvent 경로에서 소비해 `account_projections`를 갱신하고, `GET /api/v1/accounts/{erpCustomerId}` Account 360 상세 조회를 추가했다.
+- MDM 원본 변경 없이 국가·통화·거래처 역할을 읽기 Projection으로 보존한다. 이벤트 계약 승인과 중앙 Catalog 등록은 MDM·Platform 요청사항으로 분리했다.
+- 요청서: `domains/core/mdm-request-crm.md`. 검증: `cargo test` 20/20, `cargo build`, `git diff --check` 통과.
