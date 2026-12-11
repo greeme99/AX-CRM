@@ -85,7 +85,7 @@ fn is_stale(current: Option<i32>, incoming: Option<i32>) -> bool {
 
 async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, Value>) -> ApiResult<()> {
     match c.ev.kind.as_str() {
-        "com.ax.erp.customer.updated.v1" => {
+        "com.ax.erp.customer.updated.v1" | "com.ax.mdm.partner.created.v1" | "com.ax.mdm.partner.updated.v1" => {
             let customer = uuid(d, "erpCustomerId")?;
             // 더 오래된 sourceVersion 이벤트는 Projection을 덮어쓰지 않는다.
             let current: Option<Option<i32>> = sqlx::query_scalar("select source_version from crm.account_projections where company_code=$1 and erp_customer_id=$2 for update")
@@ -94,8 +94,9 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
                 return Ok(());
             }
             // SQL 조건은 첫 insert 동시 경합(잠글 행 없음)에 대비한 2차 방어다.
-            sqlx::query("insert into crm.account_projections(id,company_code,erp_customer_id,customer_code,customer_name,status,source_version,last_event_at) values($1,$2,$3,$4,$5,$6,$7,$8) on conflict (company_code,erp_customer_id) do update set customer_code=excluded.customer_code,customer_name=excluded.customer_name,status=excluded.status,source_version=excluded.source_version,last_event_at=excluded.last_event_at where crm.account_projections.source_version is null or excluded.source_version is null or excluded.source_version >= crm.account_projections.source_version")
-                .bind(new_id()).bind(c.company).bind(customer).bind(opt(d, "customerCode")).bind(opt(d, "customerName")).bind(opt(d, "status")).bind(c.version).bind(c.time)
+            let roles = d.get("roles").cloned().unwrap_or_else(|| json!([]));
+            sqlx::query("insert into crm.account_projections(id,company_code,erp_customer_id,customer_code,customer_name,status,country_code,currency,roles,source_version,last_event_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict (company_code,erp_customer_id) do update set customer_code=excluded.customer_code,customer_name=excluded.customer_name,status=excluded.status,country_code=excluded.country_code,currency=excluded.currency,roles=excluded.roles,source_version=excluded.source_version,last_event_at=excluded.last_event_at where crm.account_projections.source_version is null or excluded.source_version is null or excluded.source_version >= crm.account_projections.source_version")
+                .bind(new_id()).bind(c.company).bind(customer).bind(opt(d, "customerCode")).bind(opt(d, "customerName")).bind(opt(d, "status")).bind(opt(d, "countryCode")).bind(opt(d, "currency")).bind(roles).bind(c.version).bind(c.time)
                 .execute(&mut **tx).await?;
         }
         "com.ax.erp.sales-order.confirmed.v1" | "com.ax.erp.sales-order.cancelled.v1" => {
