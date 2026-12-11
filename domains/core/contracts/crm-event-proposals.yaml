@@ -67,7 +67,7 @@ proposedEvents:
         handoffId: { type: string, format: uuid }
         opportunityId: { type: string, format: uuid }
         erpCustomerId: { type: string, format: uuid }
-        handoffType: { type: string, enum: [QUOTATION, SALES_ORDER] }
+        handoffType: { type: string, enum: [SALES_ORDER] }
         requestedAt: { type: string, format: date-time }
         companyCode: { type: string }
 

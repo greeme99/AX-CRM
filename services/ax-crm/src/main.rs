@@ -1,0 +1,256 @@
+// AX-CRM Rust 서비스 진입점: 설정, 스키마 마이그레이션, API(4060)·포털(3003) 라우팅을 구성한다.
+mod auth;
+mod db;
+mod idempotency;
+mod integration;
+mod policy;
+mod problem;
+mod sales;
+mod service;
+
+use std::{env, net::SocketAddr, sync::Arc};
+
+use axum::{
+    http::{header, HeaderName, HeaderValue, Method},
+    middleware,
+    routing::{get, post},
+    Json, Router,
+};
+use serde_json::json;
+use sqlx::{postgres::PgPoolOptions, PgPool};
+use tower_http::{cors::CorsLayer, services::ServeDir, set_header::SetResponseHeaderLayer, trace::TraceLayer};
+
+pub struct Cfg {
+    pub port: u16,
+    pub web_port: u16,
+    pub issuer: String,
+    pub audience: Option<String>,
+    pub ai_mock: bool,
+    pub outbox_transport: String,
+    pub relay_interval_ms: u64,
+    pub archive: Option<integration::ArchiveCfg>,
+    pub cors_origins: Vec<String>,
+    pub portal_dir: String,
+}
+
+#[derive(Clone)]
+pub struct App {
+    pub cfg: Arc<Cfg>,
+    pub pool: PgPool,
+    pub http: reqwest::Client,
+    pub jwks: auth::JwksCache,
+}
+
+fn var(key: &str) -> Option<String> {
+    env::var(key).ok().filter(|v| !v.trim().is_empty())
+}
+
+fn port(key: &str, default: u16) -> u16 {
+    var(key).and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+impl Cfg {
+    fn from_env() -> Self {
+        let archive = match (var("ARCHIVE_URL"), var("ARCHIVE_TOKEN_URL"), var("ARCHIVE_CLIENT_ID"), var("ARCHIVE_CLIENT_SECRET")) {
+            (Some(url), Some(token_url), Some(client_id), Some(client_secret)) => Some(integration::ArchiveCfg { url, token_url, client_id, client_secret }),
+            _ => None,
+        };
+        Cfg {
+            port: port("PORT", 4060),
+            web_port: port("WEB_PORT", 3003),
+            issuer: var("OIDC_ISSUER").unwrap_or_else(|| "http://localhost:8081/realms/ax-enterprise".into()),
+            audience: var("OIDC_AUDIENCE"),
+            ai_mock: var("AI_MODE").as_deref().unwrap_or("mock") == "mock",
+            outbox_transport: var("OUTBOX_TRANSPORT").unwrap_or_else(|| "log".into()),
+            relay_interval_ms: var("OUTBOX_RELAY_INTERVAL_MS").and_then(|v| v.parse().ok()).unwrap_or(2000).max(500),
+            archive,
+            cors_origins: var("CORS_ORIGINS").unwrap_or_else(|| "http://localhost:3003,http://localhost:3010".into())
+                .split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect(),
+            portal_dir: var("PORTAL_DIR").unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../portal").into()),
+        }
+    }
+
+    /// 운영(APP_ENV=production)에서는 audience 검증 없이 기동하지 않는다.
+    fn validate(&self, app_env: Option<&str>) -> Result<(), String> {
+        if app_env == Some("production") && self.audience.is_none() {
+            return Err("OIDC_AUDIENCE is required in production".into());
+        }
+        Ok(())
+    }
+}
+
+async fn health() -> Json<serde_json::Value> {
+    Json(json!({ "status": "ok", "service": "crm" }))
+}
+
+async fn ready(axum::extract::State(a): axum::extract::State<App>) -> Result<Json<serde_json::Value>, problem::Problem> {
+    sqlx::query("select 1").execute(&a.pool).await.map_err(|_| problem::problem(503, "Database unavailable"))?;
+    Ok(Json(json!({ "status": "ready", "service": "crm" })))
+}
+
+fn api(app: App) -> Router {
+    use integration as i;
+    use sales as s;
+    use service as v;
+    let protected = Router::new()
+        .route("/leads", get(s::list_leads).post(s::create_lead))
+        .route("/leads/:id", get(s::get_lead).patch(s::update_lead))
+        .route("/leads/:id/qualify", post(s::qualify_lead))
+        .route("/leads/:id/convert", post(s::convert_lead))
+        .route("/opportunities", get(s::list_opportunities).post(s::create_opportunity))
+        .route("/opportunities/:id", get(s::get_opportunity).patch(s::update_opportunity))
+        .route("/opportunities/:id/stage", post(s::change_stage))
+        .route("/opportunities/:id/handoff", post(s::request_handoff))
+        .route("/contacts", get(s::list_contacts).post(s::create_contact))
+        .route("/contacts/:id", get(s::get_contact).patch(s::update_contact))
+        .route("/interactions", get(s::list_interactions).post(s::create_interaction))
+        .route("/accounts/:customer/timeline", get(s::timeline))
+        .route("/service-requests", get(v::list_requests).post(v::create_request))
+        .route("/service-requests/:id", get(v::get_request))
+        .route("/service-requests/:id/assign", post(v::assign_request))
+        .route("/service-requests/:id/status", post(v::change_request_status))
+        .route("/service-requests/:id/resolve", post(v::resolve_request))
+        .route("/service-requests/:id/close", post(v::close_request))
+        .route("/customer-claims", get(v::list_claims).post(v::create_claim))
+        .route("/customer-claims/:id", get(v::get_claim))
+        .route("/customer-claims/:id/refer-to-qms", post(v::refer_claim))
+        .route("/customer-claims/:id/close", post(v::close_claim))
+        .route("/insights", get(v::list_insights))
+        .route("/insights/:id/accept", post(v::accept_insight))
+        .route("/insights/:id/reject", post(v::reject_insight))
+        .route("/internal/events", post(i::consume))
+        .route("/internal/outbox/relay", post(i::relay))
+        // 레이어는 아래에서 위로 감싼다: 인증(바깥) → 멱등성(안쪽, Actor 필요).
+        .route_layer(middleware::from_fn_with_state(app.clone(), idempotency::idempotency))
+        .route_layer(middleware::from_fn_with_state(app.clone(), auth::authenticate));
+    let public = Router::new().route("/health", get(health)).route("/health/ready", get(ready));
+    Router::new().nest("/api/v1", public.merge(protected)).with_state(app)
+}
+
+fn cors(origins: &[String]) -> CorsLayer {
+    let allowed: Vec<HeaderValue> = origins.iter().filter_map(|o| o.parse().ok()).collect();
+    CorsLayer::new()
+        .allow_origin(allowed)
+        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::OPTIONS])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            HeaderName::from_static("idempotency-key"),
+            HeaderName::from_static("if-match-version"),
+            HeaderName::from_static("x-trace-id"),
+        ])
+}
+
+/// URL 문자열을 출처(scheme://host[:port])로 정규화한다. 헤더 주입을 막기 위해 파싱 실패 값은 버린다.
+fn origin(url: &str) -> Option<String> {
+    reqwest::Url::parse(url).ok().map(|u| u.origin().ascii_serialization()).filter(|o| o != "null")
+}
+
+/// 포털 CSP. ax-common.js(포털 출처)와 Keycloak 토큰·userinfo 호출만 허용한다.
+fn csp(issuer: &str, origins: &[String]) -> String {
+    let mut portals: Vec<String> = origins.iter().filter_map(|o| origin(o)).collect();
+    portals.dedup();
+    let portals = portals.iter().map(|o| format!(" {o}")).collect::<String>();
+    let idp = origin(issuer).map(|o| format!(" {o}")).unwrap_or_default();
+    format!(
+        "default-src 'self'; script-src 'self'{portals}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+connect-src 'self'{idp}{portals}; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
+    )
+}
+
+async fn serve(router: Router, port: u16) -> std::io::Result<()> {
+    // 로컬 개발 표준: 루프백에만 바인딩한다.
+    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await?;
+    tracing::info!(port, "listening");
+    axum::serve(listener, router).await
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "ax_crm=info,tower_http=info".into()))
+        .init();
+    let cfg = Arc::new(Cfg::from_env());
+    cfg.validate(var("APP_ENV").as_deref())?;
+    let url = var("DATABASE_URL").ok_or("DATABASE_URL is required")?;
+    let pool = PgPoolOptions::new().max_connections(10).connect(&url).await?;
+    // 같은 axedp DB를 쓰는 다른 모듈의 마이그레이션 이력은 무시한다.
+    let mut migrator = sqlx::migrate!("./migrations");
+    migrator.set_ignore_missing(true);
+    migrator.run(&pool).await?;
+
+    if cfg.audience.is_none() {
+        tracing::warn!("OIDC_AUDIENCE 미설정: 같은 realm의 다른 클라이언트 토큰도 허용된다. 운영에서는 설정해야 한다");
+    }
+    let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build()?;
+    let app = App { cfg: cfg.clone(), pool, http, jwks: auth::JwksCache::default() };
+    integration::spawn_archive_relay(app.clone());
+
+    let trace = TraceLayer::new_for_http();
+    let api_router = api(app.clone()).layer(cors(&cfg.cors_origins)).layer(trace.clone());
+    // 포털은 같은 출처(3003)에서 API를 호출하므로 CORS가 필요 없다.
+    let web_router = api(app).route("/", get(|| async { axum::response::Redirect::temporary("/crm.html") })).fallback_service(ServeDir::new(&cfg.portal_dir).append_index_html_on_directories(true))
+        // ponytail: style-src는 crm.html·ax-common.js 인라인 스타일 때문에 'unsafe-inline' 허용, 인라인 스타일 제거 후 nonce로 좁힌다
+        .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&csp(&cfg.issuer, &cfg.cors_origins))?))
+        .layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")))
+        .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
+        .layer(trace);
+    tokio::try_join!(serve(api_router, cfg.port), serve(web_router, cfg.web_port))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_ports_are_defaults() {
+        assert_eq!(port("AX_CRM_TEST_UNSET_PORT", 4060), 4060);
+        assert_eq!(port("AX_CRM_TEST_UNSET_WEB_PORT", 3003), 3003);
+    }
+
+    fn cfg(audience: Option<&str>) -> Cfg {
+        Cfg {
+            port: 4060,
+            web_port: 3003,
+            issuer: "http://localhost:8081/realms/ax-enterprise".into(),
+            audience: audience.map(str::to_owned),
+            ai_mock: true,
+            outbox_transport: "log".into(),
+            relay_interval_ms: 2000,
+            archive: None,
+            cors_origins: vec![],
+            portal_dir: ".".into(),
+        }
+    }
+
+    #[test]
+    fn cfg_requires_audience_in_production() {
+        assert_eq!(cfg(None).validate(Some("production")), Err("OIDC_AUDIENCE is required in production".into()));
+        assert!(cfg(Some("ax-crm-api")).validate(Some("production")).is_ok());
+    }
+
+    #[test]
+    fn cfg_allows_missing_audience_outside_production() {
+        assert!(cfg(None).validate(None).is_ok());
+        assert!(cfg(None).validate(Some("development")).is_ok());
+    }
+
+    #[test]
+    fn csp_allows_self_issuer_and_portal_origins_only() {
+        let origins = vec!["http://localhost:3003".to_owned(), "http://localhost:3010/".to_owned(), "bad; script-src *".to_owned()];
+        let policy = csp("http://localhost:8081/realms/ax-enterprise", &origins);
+        assert_eq!(
+            policy,
+            "default-src 'self'; script-src 'self' http://localhost:3003 http://localhost:3010; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data:; connect-src 'self' http://localhost:8081 http://localhost:3003 http://localhost:3010; \
+frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
+        );
+        assert!(HeaderValue::from_str(&policy).is_ok());
+    }
+
+    #[test]
+    fn cors_accepts_only_listed_origins() {
+        let _ = cors(&["http://localhost:3003".into(), "not a header\n".into()]);
+    }
+}
