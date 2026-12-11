@@ -421,6 +421,28 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: '#/components/schemas/AccountHierarchy' } }
         default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/accounts/hierarchy/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    patch:
+      tags: [Customer360]
+      operationId: updateAccountHierarchy
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateAccountHierarchy' }
+      responses:
+        '200':
+          description: 거래처 계층 수정
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountHierarchy' }
+        default: { $ref: '#/components/responses/Problem' }
     post:
       tags: [Customer360]
       operationId: createAccountHierarchy
@@ -905,6 +927,15 @@ components:
       required: [erpCustomerId, level]
       properties:
         erpCustomerId: { type: string, format: uuid }
+        parentErpCustomerId: { type: string, format: uuid }
+        level: { type: string, enum: [GROUP, HQ, SUBSIDIARY, DIVISION, PLANT] }
+        countryCode: { type: string, maxLength: 2 }
+        salesOrgCode: { type: string, maxLength: 32 }
+        businessUnitCode: { type: string, maxLength: 32 }
+    UpdateAccountHierarchy:
+      type: object
+      minProperties: 1
+      properties:
         parentErpCustomerId: { type: string, format: uuid }
         level: { type: string, enum: [GROUP, HQ, SUBSIDIARY, DIVISION, PLANT] }
         countryCode: { type: string, maxLength: 2 }
