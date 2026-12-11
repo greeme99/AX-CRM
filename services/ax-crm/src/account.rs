@@ -39,6 +39,13 @@ pub async fn list(State(a): State<App>, actor: Actor, Query(q): Query<std::colle
     out(StatusCode::OK, json!({"items": camel(Value::Array(rows))}))
 }
 
+pub async fn get(State(a): State<App>, actor: Actor, axum::extract::Path(customer): axum::extract::Path<Uuid>) -> ApiResult<Response> {
+    actor.read()?;
+    let row: Option<Value> = sqlx::query_scalar("select jsonb_build_object('account', to_jsonb(p), 'hierarchy', (select to_jsonb(h) from crm.account_hierarchy h where h.company_code=p.company_code and h.erp_customer_id=p.erp_customer_id)) from crm.account_projections p where p.company_code=$1 and p.erp_customer_id=$2 and ($3 or exists (select 1 from crm.account_hierarchy h where h.company_code=p.company_code and h.erp_customer_id=p.erp_customer_id and (h.sales_org_code = any($4) or h.business_unit_code = any($5))))")
+        .bind(&actor.company_code).bind(customer).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).fetch_optional(&a.pool).await?;
+    row.map(|v| out(StatusCode::OK, camel(v))).unwrap_or_else(|| Err(problem(404, "Account not found")))
+}
+
 pub async fn create(State(a): State<App>, actor: Actor, Body(d): Body<HierarchyInput>) -> ApiResult<Response> {
     actor.require(&["crm:admin"])?;
     d.check()?;

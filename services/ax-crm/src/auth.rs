@@ -211,6 +211,8 @@ pub async fn authenticate_internal_or_jwt(State(app): State<App>, mut req: Reque
                     actor_id: "svc-internal-relay".into(),
                     company_code: "*".into(),
                     roles: vec!["platform:admin".into(), "crm:admin".into()],
+                    sales_org_codes: vec![],
+                    business_unit_codes: vec![],
                     trace_id,
                 });
                 return next.run(req).await;

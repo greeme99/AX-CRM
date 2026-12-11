@@ -68,6 +68,30 @@ pub async fn find_scoped(ex: impl PgExecutor<'_>, expr: &str, table: &str, label
     .ok_or_else(|| problem(404, format!("{label} not found")))
 }
 
+/// 거래처 ID를 소유한 Service·Claim 데이터의 회사·범위 경계를 함께 적용한다.
+pub async fn find_customer_scoped(ex: impl PgExecutor<'_>, expr: &str, table: &str, label: &str, id: Uuid, actor: &Actor) -> ApiResult<Value> {
+    sqlx::query_scalar::<_, Value>(&format!(
+        "select {expr} from crm.{table} t where t.id=$1 and t.company_code=$2 and ($3 or exists (select 1 from crm.account_hierarchy h where h.company_code=t.company_code and h.erp_customer_id=t.erp_customer_id and (h.sales_org_code = any($4) or h.business_unit_code = any($5))))"
+    ))
+    .bind(id)
+    .bind(&actor.company_code)
+    .bind(actor.unrestricted_scope())
+    .bind(&actor.sales_org_codes)
+    .bind(&actor.business_unit_codes)
+    .fetch_optional(ex)
+    .await?
+    .ok_or_else(|| problem(404, format!("{label} not found")))
+}
+
+pub async fn require_customer_scope(ex: impl PgExecutor<'_>, actor: &Actor, customer: Uuid) -> ApiResult<()> {
+    if actor.unrestricted_scope() {
+        return Ok(());
+    }
+    let allowed: bool = sqlx::query_scalar("select exists (select 1 from crm.account_hierarchy h where h.company_code=$1 and h.erp_customer_id=$2 and (h.sales_org_code = any($3) or h.business_unit_code = any($4)))")
+        .bind(&actor.company_code).bind(customer).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).fetch_one(ex).await?;
+    if allowed { Ok(()) } else { Err(problem(404, "Customer not found")) }
+}
+
 fn require_scope(actor: &Actor, sales_org_code: Option<&str>, business_unit_code: Option<&str>) -> ApiResult<()> {
     if actor.has_data_scope(sales_org_code, business_unit_code) {
         Ok(())

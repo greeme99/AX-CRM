@@ -99,6 +99,7 @@ fn api(app: App) -> Router {
     use sales as s;
     use service as v;
     let protected = Router::new()
+        .route("/accounts/:customer", get(account::get))
         .route("/accounts/hierarchy", get(account::list).post(account::create))
         .route("/leads", get(s::list_leads).post(s::create_lead))
         .route("/leads/:id", get(s::get_lead).patch(s::update_lead))

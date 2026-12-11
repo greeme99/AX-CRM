@@ -5,6 +5,12 @@ owner: CRM
 sourceProposal: /domains/crm
 
 consumedEvents:
+  - type: com.ax.mdm.partner.created.v1
+    status: OWNER_CONTRACT_REQUIRED
+    use: AccountProjection 생성.
+  - type: com.ax.mdm.partner.updated.v1
+    status: OWNER_CONTRACT_REQUIRED
+    use: AccountProjection 갱신.
   - type: com.ax.erp.customer.updated.v1
     status: OWNER_CONTRACT_REQUIRED
     use: AccountProjection 갱신.

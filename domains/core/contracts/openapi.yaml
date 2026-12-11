@@ -390,6 +390,20 @@ paths:
                 items: { $ref: '#/components/schemas/TimelineEntry' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/accounts/{erpCustomerId}:
+    parameters:
+      - $ref: '#/components/parameters/ErpCustomerId'
+    get:
+      tags: [Customer360]
+      operationId: getAccount360
+      responses:
+        '200':
+          description: MDM 거래처 Projection과 CRM 계층 overlay
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account360' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/accounts/hierarchy:
     get:
       tags: [Customer360]
@@ -862,6 +876,30 @@ components:
         countryCode: { type: [string, 'null'], maxLength: 2 }
         salesOrgCode: { type: [string, 'null'], maxLength: 32 }
         businessUnitCode: { type: [string, 'null'], maxLength: 32 }
+    Account360:
+      type: object
+      required: [account]
+      properties:
+        account: { $ref: '#/components/schemas/AccountProjection' }
+        hierarchy:
+          oneOf:
+            - { $ref: '#/components/schemas/AccountHierarchy' }
+            - { type: 'null' }
+    AccountProjection:
+      type: object
+      required: [id, companyCode, erpCustomerId, lastEventAt]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        erpCustomerId: { type: string, format: uuid }
+        customerCode: { type: [string, 'null'] }
+        customerName: { type: [string, 'null'] }
+        status: { type: [string, 'null'] }
+        countryCode: { type: [string, 'null'] }
+        currency: { type: [string, 'null'] }
+        roles: { type: array, items: { type: string } }
+        sourceVersion: { type: [integer, 'null'] }
+        lastEventAt: { type: string, format: date-time }
     CreateAccountHierarchy:
       type: object
       required: [erpCustomerId, level]
