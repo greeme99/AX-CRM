@@ -337,6 +337,43 @@ paths:
               schema: { $ref: '#/components/schemas/Interaction' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/accounts:
+    get:
+      tags: [Customer360]
+      operationId: listAccounts
+      description: ERP 고객 Projection(com.ax.erp.customer.updated.v1) 목록. q는 customerCode·customerName 부분 일치(대소문자 무시).
+      parameters:
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: 고객 Projection 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountPage' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/items:
+    get:
+      tags: [Customer360]
+      operationId: listItems
+      description: MDM 품목 Projection(com.ax.mdm.item.created/updated/deactivated.v1) 목록. q는 itemCode·itemName 부분 일치(대소문자 무시).
+      parameters:
+        - $ref: '#/components/parameters/SearchQuery'
+        - name: status
+          in: query
+          schema: { type: string, enum: [DRAFT, ACTIVE, INACTIVE, OBSOLETE] }
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: 품목 Projection 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItemPage' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/accounts/{erpCustomerId}/timeline:
     parameters:
       - $ref: '#/components/parameters/ErpCustomerId'
@@ -686,6 +723,10 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    SearchQuery:
+      name: q
+      in: query
+      schema: { type: string, maxLength: 100 }
     ErpCustomerId:
       name: erpCustomerId
       in: path
@@ -1072,6 +1113,48 @@ components:
       required: [customerResponse]
       properties:
         customerResponse: { type: string, minLength: 1, maxLength: 10000 }
+    AccountPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              companyCode: { type: string }
+              erpCustomerId: { type: string, format: uuid }
+              customerCode: { type: [string, 'null'] }
+              customerName: { type: [string, 'null'] }
+              status: { type: [string, 'null'] }
+              sourceVersion: { type: [integer, 'null'] }
+              lastEventAt: { type: string, format: date-time }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+    ItemPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              companyCode: { type: string }
+              itemId: { type: string, format: uuid }
+              itemCode: { type: string }
+              itemName: { type: [string, 'null'] }
+              itemType: { type: [string, 'null'] }
+              baseUom: { type: [string, 'null'] }
+              spec: { type: [string, 'null'] }
+              status: { type: [string, 'null'] }
+              lastEventAt: { type: string, format: date-time }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
     TimelineEntry:
       type: object
       required: [id, sourceSystem, sourceType, sourceId, occurredAt, summary]

@@ -184,9 +184,54 @@ pub async fn authenticate(State(app): State<App>, mut req: Request, next: Next) 
     }
 }
 
+/// 내부 이벤트 수신 전용 인증: Bearer JWT가 있으면 OIDC 검증, 없고 INTERNAL_EVENT_SECRET이 일치하면 내부 릴레이 주체(platform:admin)로 인가한다(ADR-025).
+fn secret_matches(expected: &str, provided: &str) -> bool {
+    let a = expected.as_bytes();
+    let b = provided.as_bytes();
+    if a.len() != b.len() || a.is_empty() {
+        return false;
+    }
+    a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+pub async fn authenticate_internal_or_jwt(State(app): State<App>, mut req: Request, next: Next) -> Response {
+    let has_bearer = req
+        .headers()
+        .get("authorization")
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|h| h.starts_with("Bearer "));
+    if !has_bearer {
+        if let (Some(expected), Some(provided)) = (
+            app.cfg.internal_event_secret.as_deref(),
+            req.headers().get("x-internal-event-secret").and_then(|h| h.to_str().ok()),
+        ) {
+            if secret_matches(expected, provided) {
+                let trace_id = req.headers().get("x-trace-id").and_then(|h| h.to_str().ok()).map(|s| s.chars().take(100).collect());
+                req.extensions_mut().insert(Actor {
+                    actor_id: "svc-internal-relay".into(),
+                    company_code: "*".into(),
+                    roles: vec!["platform:admin".into(), "crm:admin".into()],
+                    sales_org_codes: vec![],
+                    business_unit_codes: vec![],
+                    trace_id,
+                });
+                return next.run(req).await;
+            }
+        }
+    }
+    authenticate(State(app), req, next).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn internal_event_secret_comparison() {
+        assert!(secret_matches("ax-internal-dev-secret", "ax-internal-dev-secret"));
+        assert!(!secret_matches("ax-internal-dev-secret", "wrong-secret"));
+        assert!(!secret_matches("", ""));
+    }
 
     fn actor(roles: &[&str]) -> Actor {
         Actor { actor_id: "u".into(), company_code: "1000".into(), roles: roles.iter().map(|r| r.to_string()).collect(), sales_org_codes: vec![], business_unit_codes: vec![], trace_id: None }

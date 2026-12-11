@@ -511,15 +511,16 @@ pub async fn request_handoff(State(a): State<App>, actor: Actor, Path(id): Path<
         return Err(problem(409, "ERP Handoff blocked").detail(reason));
     }
     let handoff_id = new_id();
+    let correlation = new_id();
     let mut tx = a.pool.begin().await?;
     let r = sqlx::query("update crm.opportunities set handoff_status='PENDING',version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
         .bind(id).bind(&actor.company_code).bind(v).execute(&mut *tx).await?;
     conflict(r.rows_affected(), "Opportunity")?;
     sqlx::query("insert into crm.external_handoffs(id,company_code,opportunity_id,handoff_type,correlation_id) values($1,$2,$3,$4::crm.\"HandoffType\",$5)")
-        .bind(handoff_id).bind(&actor.company_code).bind(id).bind(&d.handoff_type).bind(new_id()).execute(&mut *tx).await?;
+        .bind(handoff_id).bind(&actor.company_code).bind(id).bind(&d.handoff_type).bind(correlation).execute(&mut *tx).await?;
     audit(&mut *tx, &actor, "ERP_HANDOFF_REQUESTED", "Opportunity", id, d.note.as_deref()).await?;
     let handoff = find(&mut *tx, ROW, "external_handoffs", "Handoff", handoff_id, &actor.company_code).await?;
-    event(&mut *tx, "com.ax.crm.erp-handoff.requested.v1", json!({ "handoffId": handoff_id, "opportunityId": id, "erpCustomerId": customer, "handoffType": d.handoff_type, "requestedAt": handoff.get("requested_at"), "companyCode": actor.company_code })).await?;
+    event(&mut *tx, "com.ax.crm.erp-handoff.requested.v1", json!({ "handoffId": handoff_id, "correlationId": correlation, "opportunityId": id, "erpCustomerId": customer, "handoffType": d.handoff_type, "requestedAt": handoff.get("requested_at"), "companyCode": actor.company_code })).await?;
     tx.commit().await?;
     out(StatusCode::ACCEPTED, handoff)
 }
@@ -584,6 +585,36 @@ pub async fn timeline(State(a): State<App>, actor: Actor, Path(customer): Path<U
     let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.timeline_entries t where company_code=$1 and erp_customer_id=$2 and ($3 or exists (select 1 from crm.account_hierarchy h where h.company_code=t.company_code and h.erp_customer_id=t.erp_customer_id and (h.sales_org_code = any($4) or h.business_unit_code = any($5)))) order by occurred_at desc limit 200")
         .bind(&actor.company_code).bind(customer).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).fetch_all(&a.pool).await?;
     out(StatusCode::OK, Value::Array(items))
+}
+
+// ---------- 조회용 Projection (ERP 고객·MDM 품목) ----------
+
+/// 코드·이름 부분 일치 검색어. LIKE 와일드카드를 피하려고 `position()`으로 비교한다.
+fn search(q: &HashMap<String, String>) -> ApiResult<Option<String>> {
+    q.get("q").map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| text("q", v, 1, 100).map(|_| v.to_lowercase())).transpose()
+}
+
+async fn list_projection(a: &App, actor: &Actor, q: &HashMap<String, String>, table: &str, code: &str, name: &str, status: Option<String>) -> ApiResult<Response> {
+    actor.read()?;
+    let term = search(q)?;
+    let (page, size) = page(q);
+    let filter = format!("company_code=$1 and ($2::text is null or position($2 in lower(coalesce({code},''))) > 0 or position($2 in lower(coalesce({name},''))) > 0) and ($3::text is null or status=$3)");
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from crm.{table} t where {filter} order by {code} asc nulls last limit $4 offset $5"))
+        .bind(&actor.company_code).bind(&term).bind(&status).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.{table} where {filter}"))
+        .bind(&actor.company_code).bind(&term).bind(&status).fetch_one(&a.pool).await?;
+    out(StatusCode::OK, json!({ "items": camel(Value::Array(items)), "page": page, "size": size, "total": total }))
+}
+
+/// ERP 고객 Projection 목록. 포털 고객 선택(예: CUST-E2E-001)용.
+pub async fn list_accounts(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
+    list_projection(&a, &actor, &q, "account_projections", "customer_code", "customer_name", None).await
+}
+
+/// MDM 품목 Projection 목록. 포털 제품 선택(예: PRD-E2E-001)용.
+pub async fn list_items(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
+    let status = status_filter(&q, &["DRAFT", "ACTIVE", "INACTIVE", "OBSOLETE"])?;
+    list_projection(&a, &actor, &q, "item_projections", "item_code", "item_name", status).await
 }
 
 /// AI Mock 제안. 사람 승인 전에는 어떤 업무 상태도 바꾸지 않는다.

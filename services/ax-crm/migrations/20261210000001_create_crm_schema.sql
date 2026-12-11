@@ -134,3 +134,10 @@ CREATE TABLE IF NOT EXISTS crm.audit_logs (
   id UUID NOT NULL, actor_id VARCHAR(100) NOT NULL, roles JSONB NOT NULL, action VARCHAR(100) NOT NULL, resource VARCHAR(100) NOT NULL, resource_id VARCHAR(100), company_code VARCHAR(32) NOT NULL,
   reason VARCHAR(2000), before JSONB, after JSONB, trace_id VARCHAR(100), created_at TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT audit_logs_pkey PRIMARY KEY (id));
 CREATE INDEX IF NOT EXISTS audit_logs_company_code_resource_resource_id_created_at_idx ON crm.audit_logs (company_code, resource, resource_id, created_at);
+
+-- 기존 Prisma 생성 테이블은 updated_at에 DEFAULT가 없어 Rust INSERT 시 NOT NULL 위반이 발생할 수 있으므로 멱등 보정한다.
+ALTER TABLE crm.leads ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE crm.contacts ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE crm.opportunities ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE crm.service_requests ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE crm.customer_claims ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP;
