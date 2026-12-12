@@ -46,8 +46,8 @@ fn opt_max<'a>(d: &'a Map<String, Value>, key: &str, max: usize) -> Option<&'a s
 }
 fn validate_handoff_completion(status: &str, external_id: Option<&str>, reason: Option<&str>) -> ApiResult<()> {
     match status {
-        "ACCEPTED" if external_id.is_none() => Err(bad("externalId")),
-        "REJECTED" if reason.is_none() => Err(bad("reason")),
+        "ACCEPTED" if external_id.is_none_or(|v| v.trim().is_empty()) => Err(bad("externalId")),
+        "REJECTED" if reason.is_none_or(|v| v.trim().is_empty()) => Err(bad("reason")),
         _ => Ok(()),
     }
 }
@@ -473,8 +473,10 @@ mod tests {
     fn handoff_completion_requires_result_details() {
         assert!(validate_handoff_completion("ACCEPTED", Some("SO-1"), None).is_ok());
         assert!(validate_handoff_completion("ACCEPTED", None, None).is_err());
+        assert!(validate_handoff_completion("ACCEPTED", Some("  "), None).is_err());
         assert!(validate_handoff_completion("REJECTED", None, Some("credit blocked")).is_ok());
         assert!(validate_handoff_completion("REJECTED", None, None).is_err());
+        assert!(validate_handoff_completion("REJECTED", None, Some("  ")).is_err());
         let mut payload = Map::new();
         payload.insert("reason".into(), Value::String("x".repeat(200)));
         assert_eq!(opt_max(&payload, "reason", 2000).map(str::len), Some(200));
