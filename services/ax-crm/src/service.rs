@@ -284,9 +284,14 @@ pub async fn close_claim(State(a): State<App>, actor: Actor, Path(id): Path<Uuid
 pub async fn list_insights(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.read()?;
     let status = status_filter(&q, INSIGHT_STATUS)?;
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select {INSIGHT_ROW} from crm.insights t where company_code=$1 and ($2::text is null or status::text=$2) order by generated_at desc limit 100"))
-        .bind(&actor.company_code).bind(&status).fetch_all(&a.pool).await?;
-    out(StatusCode::OK, Value::Array(items))
+    let (page_no, size) = page(&q);
+    let offset = (page_no - 1) * size;
+    let filter = "company_code=$1 and ($2::text is null or status::text=$2)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select {INSIGHT_ROW} from crm.insights t where {filter} order by generated_at desc limit $3 offset $4"))
+        .bind(&actor.company_code).bind(&status).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.insights where {filter}"))
+        .bind(&actor.company_code).bind(&status).fetch_one(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
 }
 
 #[derive(Deserialize)]
