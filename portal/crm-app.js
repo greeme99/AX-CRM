@@ -16,7 +16,9 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-const fmt = (v) => (v === null || v === undefined ? '' : String(v).length > 19 && /T\d\d:/.test(v) ? String(v).slice(0, 16).replace('T', ' ') : String(v));
+// 서버 시각(UTC ISO)은 브라우저 현지 시각 'YYYY-MM-DD HH:mm'으로 보여준다(sv-SE 로캘이 ISO 형식과 같은 순서).
+const localTime = (v) => { const d = new Date(v); return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleString('sv-SE', { hour12: false }).slice(0, 16); };
+const fmt = (v) => (v === null || v === undefined ? '' : String(v).length > 19 && /T\d\d:/.test(v) ? localTime(v) : String(v));
 const pill = (s) => el('span', { class: `pill ${/WON|CONVERTED|RESOLVED|CLOSED|ACCEPTED|QUALIFIED/.test(s) ? 'ok' : /LOST|DISQUALIFIED|REJECTED/.test(s) ? 'err' : 'info'}` }, s);
 
 // ---------- 공통 입력 대화상자 ----------
