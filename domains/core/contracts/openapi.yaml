@@ -247,6 +247,9 @@ paths:
         - name: status
           in: query
           schema: { type: string, enum: [DRAFT, SUBMITTED, APPROVED, REJECTED] }
+        - name: orderStatus
+          in: query
+          schema: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
       responses:
         '200':
           description: Opportunity의 Quote 초안 목록
