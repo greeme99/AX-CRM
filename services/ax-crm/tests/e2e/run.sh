@@ -10,13 +10,15 @@ call() { # who method path [version] [body]
 check() { if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "PASS $1 ($2)"; else FAIL=$((FAIL+1)); echo "FAIL $1 expected $3 got $2 :: $(head -c 300 "$D/body.json")"; fi; }
 j() { python -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));print(eval(sys.argv[2]))" "$D/body.json" "$1"; }
 CUST=0193a000-0000-7000-8000-000000000001
+# 데이터 범위 시드: 테스트 거래처를 KR01 영업조직 계층에 등록 (토큰 기본 범위 KR01)
+check "seed hierarchy" "$(call admin POST /accounts/hierarchy '' "{\"erpCustomerId\":\"$CUST\",\"level\":\"HQ\",\"salesOrgCode\":\"KR01\"}")" 201
 
 check health "$(curl -s -o /dev/null -w '%{http_code}' $B/health)" 200
 check ready "$(curl -s -o /dev/null -w '%{http_code}' $B/health/ready)" 200
 check "no token 401" "$(curl -s -o "$D/body.json" -w '%{http_code}' $B/leads)" 401
 check "problem+json type" "$(curl -s -D - -o /dev/null $B/leads | grep -i '^content-type' | tr -d '\r' | awk '{print $2}')" application/problem+json
 check "non-crm role read 403" "$(call none GET /leads)" 403
-check "lead create 201" "$(call rep POST /leads '' '{"prospectName":"Acme","contactName":"Kim","email":"kim@acme.test","source":"web"}')" 201
+check "lead create 201" "$(call rep POST /leads '' '{"prospectName":"Acme","salesOrgCode":"KR01","contactName":"Kim","email":"kim@acme.test","source":"web"}')" 201
 LEAD=$(j "d['id']"); V=$(j "d['version']")
 check "lead camelCase" "$(j "'prospectName' in d")" True
 check "viewer write 403" "$(call viewer POST /leads '' '{"prospectName":"X"}')" 403
@@ -34,7 +36,7 @@ check "rep stage change 403" "$(call rep POST /opportunities/$OPP/stage "$OV" '{
 for s in DISCOVERY PROPOSAL NEGOTIATION WON; do check "stage $s" "$(call mgr POST /opportunities/$OPP/stage "$OV" "{\"stage\":\"$s\"}")" 200; OV=$(j "d['version']"); done
 check "quotation handoff rejected 400 (D2)" "$(call mgr POST /opportunities/$OPP/handoff "$OV" '{"handoffType":"QUOTATION"}')" 400
 check "handoff 202" "$(call mgr POST /opportunities/$OPP/handoff "$OV" '{"handoffType":"SALES_ORDER"}')" 202
-check "contact create" "$(call agent POST /contacts '' "{\"erpCustomerId\":\"$CUST\",\"fullName\":\"Lee\",\"email\":\"lee@acme.test\"}")" 201
+check "contact create" "$(call agent POST /contacts '' "{\"erpCustomerId\":\"$CUST\",\"fullName\":\"Lee\",\"salesOrgCode\":\"KR01\",\"email\":\"lee@acme.test\"}")" 201
 CON=$(j "d['id']")
 check "interaction" "$(call agent POST /interactions '' "{\"contactId\":\"$CON\",\"erpCustomerId\":\"$CUST\",\"channel\":\"PHONE\",\"subject\":\"Inquiry\",\"content\":\"Late delivery\",\"occurredAt\":\"2026-12-10T09:00:00Z\"}")" 201
 check "timeline" "$(call viewer GET /accounts/$CUST/timeline)" 200
@@ -74,14 +76,60 @@ check "outbox relay" "$(call admin POST /internal/outbox/relay)" 200
 check "relay delivered >0" "$(j "d['delivered']>0")" True
 # 멱등 재전송: 같은 키·같은 본문은 같은 응답 재생
 K=$(python -c 'import uuid;print(uuid.uuid4())')
-A=$(curl -s -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $K" -H 'Content-Type: application/json' -d '{"prospectName":"Replay"}')
-Bv=$(curl -s -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $K" -H 'Content-Type: application/json' -d '{"prospectName":"Replay"}')
+A=$(curl -s -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $K" -H 'Content-Type: application/json' -d '{"prospectName":"Replay","salesOrgCode":"KR01"}')
+Bv=$(curl -s -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $K" -H 'Content-Type: application/json' -d '{"prospectName":"Replay","salesOrgCode":"KR01"}')
 check "idempotent replay same body" "$([ "$A" = "$Bv" ] && echo same || echo diff)" same
-check "idempotency conflict 409" "$(curl -s -o "$D/body.json" -w '%{http_code}' -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $K" -H 'Content-Type: application/json' -d '{"prospectName":"Other"}')" 409
+check "idempotency conflict 409" "$(curl -s -o "$D/body.json" -w '%{http_code}' -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $K" -H 'Content-Type: application/json' -d '{"prospectName":"Other","salesOrgCode":"KR01"}')" 409
 check "portal served" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13003/crm.html)" 200
 check "root redirect" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13003/)" 307
 check "api on web port" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13003/api/v1/health)" 200
-printf '{"prospectName":"한글 고객","source":"전시회"}' > "$D/utf8.json"
+printf '{"prospectName":"한글 고객","salesOrgCode":"KR01","source":"전시회"}' > "$D/utf8.json"
 check "utf8 body" "$(curl -s -o "$D/body.json" -w '%{http_code}' -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $(python -c 'import uuid;print(uuid.uuid4())')" -H 'Content-Type: application/json; charset=utf-8' --data-binary @"$D/utf8.json")" 201
 check "utf8 roundtrip" "$(python -c "import json;print(json.load(open('$D/body.json',encoding='utf-8'))['prospectName']=='한글 고객')")" True
+# PRM 선점 보호: 다른 등록자의 보호 중 건과 겹치면 승인 차단, 만료된 보호는 차단하지 않음
+FUT=$(date -u -d '+30 day' +%F); PAST=$(date -u -d '-1 day' +%F)
+check "deal p1 create" "$(call p1 POST /partner/deal-registrations '' '{"prospectName":"Proto Co","salesOrgCode":"KR01"}')" 201; D1=$(j "d['id']"); D1V=$(j "d['version']")
+check "deal p1 approve" "$(call pmgr POST /partner/deal-registrations/$D1/review $D1V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 200
+check "deal p2 create overlap" "$(call p2 POST /partner/deal-registrations '' '{"prospectName":"proto co","salesOrgCode":"KR01"}')" 201; D2=$(j "d['id']"); D2V=$(j "d['version']")
+check "deal p2 protected conflict count" "$(j "d.get('protectedConflictCount')")" 1
+check "deal p2 approve blocked 409" "$(call pmgr POST /partner/deal-registrations/$D2/review $D2V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 409
+check "deal p2 mark conflict" "$(call pmgr POST /partner/deal-registrations/$D2/review $D2V '{"decision":"CONFLICT","reason":"protected by another partner"}')" 200
+check "deal p1 expired create" "$(call p1 POST /partner/deal-registrations '' '{"prospectName":"Old Co","salesOrgCode":"KR01"}')" 201; D3=$(j "d['id']"); D3V=$(j "d['version']")
+check "deal p1 expired approve" "$(call pmgr POST /partner/deal-registrations/$D3/review $D3V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$PAST\"}")" 200
+check "deal p2 after expiry create" "$(call p2 POST /partner/deal-registrations '' '{"prospectName":"Old Co","salesOrgCode":"KR01"}')" 201; D4=$(j "d['id']"); D4V=$(j "d['version']")
+check "deal p2 after expiry count 0" "$(j "d.get('protectedConflictCount')")" 0
+check "deal p2 after expiry approve" "$(call pmgr POST /partner/deal-registrations/$D4/review $D4V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 200
+# PRM Lead 수락 기한: 기한이 지난 미수락 배정은 재배정을 막지 않음
+check "dist lead create" "$(call pmgr POST /leads '' '{"prospectName":"Dist Co","salesOrgCode":"KR01"}')" 201; DL=$(j "d['id']"); DLV=$(j "d['version']")
+check "dist lead assign p1" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p1\",\"acceptBy\":\"$(date -u -d '+2 sec' +%FT%TZ)\"}")" 201; DLV=$(j "d['lead']['version']")
+sleep 3
+check "dist lead reassign after expiry" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p2\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201
+# 환율표·다통화 환산 (D4): 저장 시 직전 환율·환율일·KRW 환산액 고정, KRW는 1, 환율 없으면 422
+YDAY=$(date -u -d '-1 day' +%F); TDAY=$(date -u +%F)
+check "fx non-admin 403" "$(call rep PUT /exchange-rates/USD/$YDAY '' '{"rateToKrw":"1350.5"}')" 403
+check "fx base currency 400" "$(call admin PUT /exchange-rates/KRW/$YDAY '' '{"rateToKrw":"1"}')" 400
+check "fx non-positive 400" "$(call admin PUT /exchange-rates/USD/$YDAY '' '{"rateToKrw":"0"}')" 400
+check "fx put USD yesterday" "$(call admin PUT /exchange-rates/USD/$YDAY '' '{"rateToKrw":"1350.5"}')" 200
+check "fx list" "$(call rep GET '/exchange-rates?currency=USD')" 200
+check "fx list rate" "$(j "d['items'][0]['rateToKrw']")" 1350.500000
+check "opp usd create" "$(call rep POST /opportunities '' '{"name":"FX Deal","expectedAmount":"100","currency":"usd","salesOrgCode":"KR01"}')" 201; FO=$(j "d['id']"); FOV=$(j "d['version']")
+check "opp usd fx rate" "$(j "d['fxRate']")" 1350.500000
+check "opp usd fx date" "$(j "d['fxRateDate']")" "$YDAY"
+check "opp usd krw" "$(j "d['expectedAmountKrw']")" 135050.0000
+check "fx put USD today" "$(call admin PUT /exchange-rates/USD/$TDAY '' '{"rateToKrw":"1400"}')" 200
+check "opp fixed after new rate" "$(call rep GET /opportunities/$FO)" 200
+check "opp still old rate" "$(j "d['fxRate']")" 1350.500000
+check "opp name edit" "$(call rep PATCH /opportunities/$FO $FOV '{"name":"FX Deal 2"}')" 200; FOV=$(j "d['version']")
+check "opp name edit keeps rate" "$(j "d['fxRate']")" 1350.500000
+check "opp amount edit" "$(call rep PATCH /opportunities/$FO $FOV '{"expectedAmount":"200"}')" 200
+check "opp amount edit refixes krw" "$(j "d['expectedAmountKrw']")" 280000.0000
+check "opp krw create" "$(call rep POST /opportunities '' '{"name":"KRW Deal","expectedAmount":"5000","currency":"KRW","salesOrgCode":"KR01"}')" 201
+check "opp krw rate 1" "$(j "d['fxRate']+' '+d['expectedAmountKrw']")" "1.000000 5000.0000"
+check "opp no rate 422" "$(call rep POST /opportunities '' '{"name":"EUR Deal","expectedAmount":"10","currency":"EUR","salesOrgCode":"KR01"}')" 422
+FXI=0193a000-0000-7000-8000-0000000000f1
+check "fx item event" "$(call admin POST /internal/events '' "{\"specversion\":\"1.0\",\"id\":\"$(python -c 'import uuid;print(uuid.uuid4())')\",\"source\":\"/domains/mdm\",\"type\":\"com.ax.mdm.item.created.v1\",\"time\":\"2026-12-10T10:00:00Z\",\"datacontenttype\":\"application/json\",\"data\":{\"companyCode\":\"C100\",\"id\":\"$FXI\",\"itemCode\":\"FX-ITEM\",\"status\":\"ACTIVE\"}}")" 200
+check "quote usd create" "$(call rep POST /partner/opportunities/$FO/quotes '' "{\"currency\":\"USD\",\"lines\":[{\"itemId\":\"$FXI\",\"quantity\":\"2\",\"unitPrice\":\"10.5\"}]}")" 201
+check "quote usd fixed" "$(j "d['fxRate']+' '+d['fxRateDate']+' '+d['totalAmountKrw']")" "1400.000000 $TDAY 29400.0000"
+check "quote no rate 422" "$(call rep POST /partner/opportunities/$FO/quotes '' "{\"currency\":\"EUR\",\"lines\":[{\"itemId\":\"$FXI\",\"quantity\":\"1\",\"unitPrice\":\"1\"}]}")" 422
 echo "RESULT pass=$PASS fail=$FAIL"
+[ "$FAIL" -eq 0 ]

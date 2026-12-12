@@ -1,0 +1,71 @@
+# AX-CRM CI: clippy(-D warnings) → 단위 테스트 → 일회성 Postgres + 임시 JWKS e2e
+name: ax-crm CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ax-crm-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ax-crm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: services/ax-crm
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          # CI 일회성 컨테이너 전용 값 (운영 시크릿 아님)
+          POSTGRES_PASSWORD: e2elocal
+          POSTGRES_DB: crm
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d crm"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/ax-crm
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: E2E dependencies
+        run: pip install cryptography
+      - name: E2E
+        env:
+          DATABASE_URL: postgres://postgres:e2elocal@127.0.0.1:5432/crm
+          OIDC_ISSUER: http://127.0.0.1:18081/realms/test
+          PORT: "14060"
+          WEB_PORT: "13003"
+          OUTBOX_TRANSPORT: shadow
+        run: |
+          cargo build
+          python tests/e2e/jwks.py tests/e2e > jwks.log 2>&1 &
+          for i in $(seq 30); do curl -sf -o /dev/null http://127.0.0.1:18081/realms/test/protocol/openid-connect/certs && break; sleep 1; done
+          ./target/debug/ax-crm > svc.log 2>&1 &
+          for i in $(seq 60); do curl -sf -o /dev/null http://127.0.0.1:14060/api/v1/health/ready && break; sleep 1; done
+          bash tests/e2e/run.sh
+      - name: E2E logs on failure
+        if: failure()
+        run: tail -n 100 svc.log jwks.log || true

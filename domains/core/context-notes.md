@@ -125,3 +125,4 @@
 - Lead 전환·Opportunity 생성·수정 입력의 통화 패턴도 공통 `currency()` 정책에 맞춰 `[A-Za-z]{3}`으로 통일했다. 응답 통화는 정규화된 대문자 값을 유지한다.
 - Opportunity 응답의 통화 필드에도 `^[A-Z]{3}$` 패턴을 명시해 정규화된 응답 계약을 완성했다.
 - PRM Quote 목록에 공통 페이지네이션을 적용했다. `page`·`size`를 받아 최대 100건 단위로 조회하고 `page`·`size`·`total`을 응답한다.
+- main의 환율 입력 계약(`ExchangeRateInput.rateToKrw`) 패턴도 YAML 이중 escape를 제거해 `[0-9]`·`[.]` 형식으로 통일했다. `1350.25` 같은 유효 환율이 계약 정규식에서 매칭된다.

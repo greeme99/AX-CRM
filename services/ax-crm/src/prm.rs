@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::{
     auth::Actor,
     db::{amount, audit, currency, event, new_id, one_of, opt_text, text, version},
-    policy,
+    fx, policy,
     problem::{problem, ApiResult, Body},
     sales::{conflict, find, find_scoped, out, page, require_customer_scope, Q},
     App,
@@ -70,6 +70,16 @@ fn manager(actor: &Actor) -> bool {
         || actor.has_role("platform:executive")
 }
 
+/// 매니저는 자기 영업조직·사업부 범위의 Deal Registration만 조회·심사한다(전사는 admin·executive).
+/// `list`의 SQL 조건은 이 규칙에 등록자 본인 건을 더한 것이다.
+fn can_review_deal(
+    actor: &Actor,
+    sales_org_code: Option<&str>,
+    business_unit_code: Option<&str>,
+) -> bool {
+    manager(actor) && actor.has_data_scope(sales_org_code, business_unit_code)
+}
+
 fn scope(actor: &Actor, input: &DealRegistrationInput) -> ApiResult<()> {
     if actor.unrestricted_scope()
         || actor.has_data_scope(
@@ -83,27 +93,40 @@ fn scope(actor: &Actor, input: &DealRegistrationInput) -> ApiResult<()> {
     }
 }
 
-fn row() -> &'static str {
-    "to_jsonb(t) || jsonb_build_object('duplicate_candidate_count', (select count(*) from crm.partner_deal_registrations d2 where d2.company_code=t.company_code and d2.id<>t.id and d2.status in ('SUBMITTED','UNDER_REVIEW','APPROVED') and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name))))"
+/// `t`(대상 건)와 겹치는 다른 등록자의 보호 중(`d2`) 건 조건. 보호기간은 사용 시점에 판정하며,
+/// 전환(CONVERTED) 후에도 보호기간은 유지된다. 고객은 ERP 고객 ID 또는 prospect 이름, 제품은 같거나 한쪽이 비면 겹친다.
+/// ponytail: 제품군 기준은 MDM 제품군 계약 이후 product_id 비교를 대체한다.
+const PROTECTED_OVERLAP: &str = "d2.company_code=t.company_code and d2.id<>t.id and d2.submitted_by<>t.submitted_by and d2.status in ('APPROVED','CONVERTED') and d2.protection_until >= current_date and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name)) and (t.product_id is null or d2.product_id is null or d2.product_id=t.product_id)";
+
+fn row() -> String {
+    format!("to_jsonb(t) || jsonb_build_object('duplicate_candidate_count', (select count(*) from crm.partner_deal_registrations d2 where d2.company_code=t.company_code and d2.id<>t.id and d2.status in ('SUBMITTED','UNDER_REVIEW','APPROVED') and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name)))) || jsonb_build_object('protected_conflict_count', (select count(*) from crm.partner_deal_registrations d2 where {PROTECTED_OVERLAP}))")
 }
 
 pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
     let (page_no, size) = page(&q);
     let offset = (page_no - 1) * size;
-    let owner: Option<&str> = (!manager(&actor)).then_some(actor.actor_id.as_str());
-    let filter = "t.company_code=$1 and ($2::text is null or t.submitted_by=$2)";
+    // 본인 등록분 또는 can_review_deal 규칙(범위 내 매니저, 전사는 admin·executive만).
+    let filter = "t.company_code=$1 and (t.submitted_by=$2 or ($3 and ($4 or t.sales_org_code = any($5) or t.business_unit_code = any($6))))";
     let total: i64 = sqlx::query_scalar(&format!(
         "select count(*) from crm.partner_deal_registrations t where {filter}"
     ))
     .bind(&actor.company_code)
-    .bind(owner)
+    .bind(&actor.actor_id)
+    .bind(manager(&actor))
+    .bind(actor.unrestricted_scope())
+    .bind(&actor.sales_org_codes)
+    .bind(&actor.business_unit_codes)
     .fetch_one(&a.pool)
     .await?;
-    let sql = format!("select {} from crm.partner_deal_registrations t where {filter} order by t.created_at desc limit $3 offset $4", row());
+    let sql = format!("select {} from crm.partner_deal_registrations t where {filter} order by t.created_at desc limit $7 offset $8", row());
     let items = sqlx::query_scalar::<_, Value>(&sql)
         .bind(&actor.company_code)
-        .bind(owner)
+        .bind(&actor.actor_id)
+        .bind(manager(&actor))
+        .bind(actor.unrestricted_scope())
+        .bind(&actor.sales_org_codes)
+        .bind(&actor.business_unit_codes)
         .bind(size)
         .bind(offset)
         .fetch_all(&a.pool)
@@ -200,6 +223,14 @@ pub async fn review(
         &actor.company_code,
     )
     .await?;
+    // 범위 밖 건은 존재 여부를 노출하지 않도록 404로 응답한다.
+    if !can_review_deal(
+        &actor,
+        current.get("sales_org_code").and_then(Value::as_str),
+        current.get("business_unit_code").and_then(Value::as_str),
+    ) {
+        return Err(problem(404, "Deal Registration not found"));
+    }
     if !matches!(
         current.get("status").and_then(Value::as_str),
         Some("SUBMITTED" | "UNDER_REVIEW")
@@ -215,6 +246,18 @@ pub async fn review(
         _ => "CONFLICT",
     };
     let mut tx = a.pool.begin().await?;
+    // ponytail: 겹치는 두 건을 동시에 승인하는 경합은 막지 않는다. 필요해지면 고객 단위 advisory lock을 추가한다.
+    if status == "APPROVED" {
+        let overlapped: bool = sqlx::query_scalar(&format!("select exists (select 1 from crm.partner_deal_registrations t join crm.partner_deal_registrations d2 on {PROTECTED_OVERLAP} where t.id=$1 and t.company_code=$2)"))
+            .bind(id).bind(&actor.company_code).fetch_one(&mut *tx).await?;
+        if overlapped {
+            return Err(problem(
+                409,
+                "Deal Registration overlaps an active partner protection",
+            )
+            .detail("reject or mark conflict instead of approving"));
+        }
+    }
     let updated = sqlx::query("update crm.partner_deal_registrations set status=$4,conflict_reason=$5,protection_until=$6,version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3 and status in ('SUBMITTED','UNDER_REVIEW')")
         .bind(id).bind(&actor.company_code).bind(expected).bind(status).bind(&input.reason).bind(input.protection_until)
         .execute(&mut *tx).await?;
@@ -244,6 +287,21 @@ pub async fn review(
     out(StatusCode::OK, result)
 }
 
+/// convert 조회 행: status, submitted_by, prospect_name, erp_customer_id, product_id,
+/// expected_amount(text), currency, expected_close_date, sales_org_code, business_unit_code
+type DealConversionRow = (
+    String,
+    String,
+    String,
+    Option<Uuid>,
+    Option<Uuid>,
+    Option<String>,
+    String,
+    Option<NaiveDate>,
+    Option<String>,
+    Option<String>,
+);
+
 pub async fn convert(
     State(a): State<App>,
     actor: Actor,
@@ -254,7 +312,7 @@ pub async fn convert(
     let expected = version(&headers)?;
     let owner: Option<&str> = (!manager(&actor)).then_some(actor.actor_id.as_str());
     let mut tx = a.pool.begin().await?;
-    let current: (String, String, String, Option<Uuid>, Option<Uuid>, Option<String>, String, Option<NaiveDate>, Option<String>, Option<String>) = sqlx::query_as("select status,submitted_by,prospect_name,erp_customer_id,product_id,expected_amount::text,currency,expected_close_date,sales_org_code,business_unit_code from crm.partner_deal_registrations where id=$1 and company_code=$2 and ($3::text is null or submitted_by=$3) for update")
+    let current: DealConversionRow = sqlx::query_as("select status,submitted_by,prospect_name,erp_customer_id,product_id,expected_amount::text,currency,expected_close_date,sales_org_code,business_unit_code from crm.partner_deal_registrations where id=$1 and company_code=$2 and ($3::text is null or submitted_by=$3) for update")
         .bind(id).bind(&actor.company_code).bind(owner).fetch_optional(&mut *tx).await?
         .ok_or_else(|| problem(404, "Deal Registration not found"))?;
     if current.0 != "APPROVED" {
@@ -270,6 +328,7 @@ pub async fn convert(
     sqlx::query("insert into crm.opportunities(id,company_code,erp_customer_id,name,expected_amount,currency,expected_close_date,sales_org_code,business_unit_code,owner_id) values($1,$2,$3,$4,coalesce($5::numeric,0),$6,$7,$8,$9,$10)")
         .bind(opportunity_id).bind(&actor.company_code).bind(current.3).bind(&current.2).bind(&current.5).bind(&current.6).bind(current.7).bind(&current.8).bind(&current.9).bind(&current.1)
         .execute(&mut *tx).await?;
+    fx::fix_opportunity(&mut tx, opportunity_id).await?;
     let updated = sqlx::query("update crm.partner_deal_registrations set status='CONVERTED',opportunity_id=$4,version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3 and status='APPROVED'")
         .bind(id).bind(&actor.company_code).bind(expected).bind(opportunity_id).execute(&mut *tx).await?;
     conflict(updated.rows_affected(), "Deal Registration")?;
@@ -332,6 +391,9 @@ pub async fn assign_lead(
     let expected = version(&headers)?;
     let assignment_id = new_id();
     let mut tx = a.pool.begin().await?;
+    // 수락 기한이 지난 미수락 배정은 사용 시점에 EXPIRED로 닫아 재배정을 허용한다.
+    sqlx::query("update crm.partner_lead_assignments set status='EXPIRED' where company_code=$1 and lead_id=$2 and status='ASSIGNED' and accept_by<=now()")
+        .bind(&actor.company_code).bind(id).execute(&mut *tx).await?;
     sqlx::query("insert into crm.partner_lead_assignments(id,company_code,lead_id,assigned_to,assigned_by,accept_by) values($1,$2,$3,$4,$5,$6)")
         .bind(assignment_id).bind(&actor.company_code).bind(id).bind(&input.assignee_id).bind(&actor.actor_id).bind(input.accept_by)
         .execute(&mut *tx).await?;
@@ -440,7 +502,7 @@ impl QuoteDraftInput {
 }
 
 fn quote_row() -> &'static str {
-    "to_jsonb(q) || jsonb_build_object('lines', coalesce((select jsonb_agg(to_jsonb(l) order by l.line_no) from crm.partner_quote_lines l where l.quote_id=q.id), '[]'::jsonb))"
+    "to_jsonb(q) || jsonb_build_object('fx_rate', q.fx_rate::text, 'total_amount_krw', q.total_amount_krw::text) || jsonb_build_object('lines', coalesce((select jsonb_agg(to_jsonb(l) order by l.line_no) from crm.partner_quote_lines l where l.quote_id=q.id), '[]'::jsonb))"
 }
 
 fn quote_access(actor: &Actor, opportunity: &Value) -> ApiResult<()> {
@@ -514,6 +576,7 @@ pub async fn create_quote(
             .bind(new_id()).bind(quote_id).bind(index as i32 + 1).bind(line.item_id).bind(&line.quantity).bind(&line.unit_price)
             .execute(&mut *tx).await?;
     }
+    fx::fix_quote(&mut tx, quote_id).await?;
     audit(
         &mut *tx,
         &actor,
@@ -697,6 +760,7 @@ pub async fn update_quote(
             .bind(new_id()).bind(id).bind(index as i32 + 1).bind(line.item_id).bind(&line.quantity).bind(&line.unit_price)
             .execute(&mut *tx).await?;
     }
+    fx::fix_quote(&mut tx, id).await?;
     audit(
         &mut *tx,
         &actor,
@@ -976,6 +1040,30 @@ mod tests {
             expected_close_date: None,
         };
         assert_eq!(input.validate().unwrap(), "KRW");
+    }
+
+    fn actor(id: &str, roles: &[&str], orgs: &[&str]) -> Actor {
+        Actor {
+            actor_id: id.into(),
+            company_code: "1000".into(),
+            roles: roles.iter().map(|r| r.to_string()).collect(),
+            sales_org_codes: orgs.iter().map(|r| r.to_string()).collect(),
+            business_unit_codes: vec![],
+            trace_id: None,
+        }
+    }
+
+    #[test]
+    fn deal_review_requires_manager_data_scope() {
+        let kr01_manager = actor("m1", &["crm:sales-manager"], &["KR01"]);
+        assert!(can_review_deal(&kr01_manager, Some("KR01"), None));
+        assert!(!can_review_deal(&kr01_manager, Some("KR02"), None));
+        let unscoped_manager = actor("m2", &["crm:sales-manager"], &[]);
+        assert!(!can_review_deal(&unscoped_manager, Some("KR01"), None));
+        let admin = actor("a1", &["crm:admin"], &[]);
+        assert!(can_review_deal(&admin, Some("KR02"), None));
+        let scoped_partner = actor("p2", &["crm:partner-sales"], &["KR02"]);
+        assert!(!can_review_deal(&scoped_partner, Some("KR02"), None));
     }
 
     #[test]

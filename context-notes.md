@@ -129,3 +129,37 @@
 - `crm:sales-manager`·`crm:admin`이 범위 내 Lead를 파트너 사용자에게 배정하는 `POST /api/v1/partner/leads/{id}/assign`을 추가했다.
 - 배정 대상자의 수락 기한과 이력을 `crm.partner_lead_assignments`에 보존하고, 대상자가 `POST /api/v1/partner/leads/{leadId}/assignments/{assignmentId}/accept`으로 수락할 수 있게 했다.
 - Lead 소유자 변경, 배정 이력, 감사 로그와 `lead.assigned.v1`·`lead.assignment.accepted.v1` Outbox를 멱등 API 경계 안에서 처리한다.
+
+## 2026-12-12 PRM Deal Registration 매니저 데이터 범위 보강
+
+- `GET /api/v1/partner/deal-registrations`가 매니저에게 회사 전체 건을 반환하던 누락을 고쳤다. 등록자 본인 건 또는 JWT `sales_org_codes`·`business_unit_codes` 범위 내 건만 반환하고, 전사 조회는 `crm:admin`·`platform:executive`로 제한한다.
+- `POST .../{id}/review`는 범위 밖 건을 404로 거부한다. 규칙은 `can_review_deal` 단위 테스트로 고정했다.
+- 검증: `cargo test` 35/35, 변경 파일 rustfmt check, `git diff --check` 통과. `cargo clippy -D warnings`는 `convert`의 기존 `type_complexity` 1건(변경 전부터 존재)으로 실패한다. 실 DB 관통 검증은 T5 환경 대기다.
+
+## 2026-12-12 PRM 선점 보호·수락 기한 만료 (사용 시점 판정)
+
+- 결정: 만료는 스케줄러·신규 이벤트 없이 사용 시점에 판정하고, 보호 중 건과 겹치면 승인만 차단하며, 동일 딜 기준은 고객(ERP 고객 ID 또는 prospect 이름) + 제품(같거나 한쪽 미지정)이다.
+- Deal Registration 응답에 `protectedConflictCount`를 추가했다. 다른 등록자의 `APPROVED`·`CONVERTED` 건 중 `protection_until >= current_date`인 겹침 건 수다. 겹치면 `review` APPROVE는 409, REJECT·CONFLICT는 허용한다.
+- `assign_lead`는 수락 기한이 지난 `ASSIGNED` 배정을 같은 트랜잭션에서 `EXPIRED`로 닫아, 활성 배정 unique index 때문에 재배정이 409로 막히던 문제를 고쳤다.
+- 남은 한계: 겹치는 두 건의 동시 승인 경합은 막지 않는다. 제품군 기준은 MDM 제품군 계약 이후로 미룬다.
+- 검증: e2e에 PRM 시나리오 14건 추가(범위 토큰 p1·p2·pmgr), 수정 전 5건 실패 → 수정 후 전부 통과. `cargo test` 35/35, rustfmt check 통과. 기존 e2e 36건은 범위 클레임 도입 이전 토큰·시드 문제로 이번 변경 전부터 실패한다. clippy는 `convert`의 기존 `type_complexity` 1건으로 실패한다.
+
+## 2026-12-12 GitHub Actions CI 도입
+
+- `.github/workflows/ax-crm-ci.yml`: PR·main push마다 `cargo clippy --all-targets -- -D warnings` → `cargo test` → Postgres 서비스 컨테이너 + 임시 JWKS로 `tests/e2e/run.sh`를 실행한다.
+- `run.sh`는 실패가 1건이라도 있으면 비정상 종료한다(CI 실패 감지).
+- 로컬 검증: workflow의 E2E 단계 명령을 그대로 실행해 clippy 경고 0, `cargo test` 35/35, e2e 75/75, 서비스 중단 시 exit 1을 확인했다. GitHub 러너 실행은 PR에서 확인한다.
+
+## 2026-12-12 환율표·다통화 환산 (D4)
+
+- 결정: 저장일 환율이 없으면 직전 날짜 환율을 쓰고(과거 환율도 없으면 422), 적용 대상은 Opportunity와 파트너 견적이다. Deal Registration은 Opportunity로 전환될 때 고정된다.
+- `crm.exchange_rates`(회사·통화·일자, `rate_to_krw` > 0, KRW 제외)와 `GET /api/v1/exchange-rates`, `crm:admin` 전용 `PUT /api/v1/exchange-rates/{currency}/{rateDate}`(등록·갱신, 감사 로그)를 추가했다.
+- Opportunity(생성·리드 전환·Deal 전환·금액/통화 수정)와 파트너 견적(작성·수정) 저장 트랜잭션에서 `fx_rate`·`fx_rate_date`·KRW 환산액(`expected_amount_krw`, `total_amount_krw`, 소수 4자리 반올림)을 고정한다. KRW는 환율 1. 이름 등 다른 필드만 수정하면 환율은 유지된다.
+- 기존 행은 환율 미고정(NULL)으로 남고 다음 금액·통화 저장 때 고정된다. Opportunity 생성·수정은 환율 고정과 원자성을 위해 트랜잭션으로 바꿨다.
+- 검증: e2e 환율 시나리오 24건 추가(수정 전 17건 실패 → 전체 99/99 통과), `cargo test` 36/36, clippy `-D warnings` 통과.
+
+## 2026-12-12 환율 관리 포털 화면
+
+- `portal/crm.html`·`crm-app.js`에 [환율] 메뉴(기준정보 > 환율 관리)를 추가했다. 전 역할 조회, `crm:admin`만 등록·수정 버튼이 보이며 `PUT /api/v1/exchange-rates/{currency}/{rateDate}`를 호출한다.
+- Opportunity 목록에 환율·환율일·KRW 환산 열을 추가했다. Opportunity 등록·Lead 전환에서 환율 미등록 422가 나면 관리자 등록을 요청하는 한국어 안내로 바꿔 보여준다.
+- 검증: `node --check`(ES module) 통과, HTML 파싱 통과, 화면이 쓰는 API 필드·422 제목이 e2e 검증값과 일치함을 대조했다. 실 로그인 화면 확인은 로컬 Keycloak(T4·T5) 부재로 미실행.
