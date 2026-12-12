@@ -209,6 +209,28 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PartnerQuote' }
         default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/quotes/{id}/handoff:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [PartnerQuotes]
+      operationId: requestPartnerQuoteHandoff
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PartnerQuoteHandoff' }
+      responses:
+        '202':
+          description: 승인 Quote의 ERP 수주 Handoff 접수
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExternalHandoff' }
+        default: { $ref: '#/components/responses/Problem' }
   /api/v1/leads:
     get:
       tags: [Leads]
@@ -1123,6 +1145,10 @@ components:
       properties:
         decision: { type: string, enum: [APPROVE, REJECT] }
         reason: { type: string, maxLength: 1000 }
+    PartnerQuoteHandoff:
+      type: object
+      properties:
+        note: { type: string, maxLength: 500 }
     PartnerQuotePage:
       type: object
       required: [items, total]

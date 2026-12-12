@@ -96,3 +96,4 @@
 - `com.ax.crm.partner.quote.draft.created.v1` Outbox 이벤트와 감사 이력을 기록한다.
 - Quote 상태 전환을 `DRAFT → SUBMITTED → APPROVED/REJECTED`로 추가했다. 제출은 Opportunity 소유자 또는 관리자, 검토는 영업관리자·관리자만 가능하며 If-Match-Version을 적용한다.
 - 승인·반려는 `com.ax.crm.partner.quote.approved.v1`·`com.ax.crm.partner.quote.rejected.v1` 후보 Event로 기록한다. ERP 수주 Handoff는 승인 Quote 참조 검증을 추가하는 다음 증분으로 남겼다.
+- 승인된 Quote에 한해 `/api/v1/partner/quotes/{id}/handoff`로 `SALES_ORDER` Handoff를 요청하도록 연결했다. Opportunity의 `WON`, ERP 고객, 기존 Handoff 상태, If-Match-Version을 함께 검증하고 기존 `com.ax.crm.erp-handoff.requested.v1` Outbox를 재사용한다.
