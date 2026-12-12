@@ -481,6 +481,43 @@ pub async fn accept_lead_assignment(
     out(StatusCode::OK, assignment)
 }
 
+pub async fn decline_lead_assignment(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path((lead_id, assignment_id)): axum::extract::Path<(Uuid, Uuid)>,
+) -> ApiResult<Response> {
+    actor.require(&[
+        "crm:partner-sales",
+        "crm:sales-representative",
+        "crm:sales-manager",
+        "crm:admin",
+    ])?;
+    let mut tx = a.pool.begin().await?;
+    sqlx::query("update crm.partner_lead_assignments set status='EXPIRED' where company_code=$1 and lead_id=$2 and status='ASSIGNED' and accept_by<=now()")
+        .bind(&actor.company_code).bind(lead_id).execute(&mut *tx).await?;
+    let updated = sqlx::query("update crm.partner_lead_assignments set status='DECLINED' where id=$1 and lead_id=$2 and company_code=$3 and assigned_to=$4 and status='ASSIGNED' and accept_by>now()")
+        .bind(assignment_id).bind(lead_id).bind(&actor.company_code).bind(&actor.actor_id).execute(&mut *tx).await?;
+    if updated.rows_affected() != 1 {
+        return Err(problem(409, "Lead assignment cannot be declined"));
+    }
+    audit(
+        &mut *tx,
+        &actor,
+        "PARTNER_LEAD_DECLINED",
+        "Lead",
+        lead_id,
+        None,
+    )
+    .await?;
+    event(&mut *tx, "com.ax.crm.partner.lead.assignment.declined.v1", json!({
+        "assignmentId": assignment_id, "leadId": lead_id, "companyCode": actor.company_code, "declinedBy": actor.actor_id,
+    })).await?;
+    let assignment: Value = sqlx::query_scalar("select to_jsonb(t) from crm.partner_lead_assignments t where t.id=$1 and t.company_code=$2")
+        .bind(assignment_id).bind(&actor.company_code).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    out(StatusCode::OK, assignment)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QuoteLineInput {
