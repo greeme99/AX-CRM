@@ -94,3 +94,5 @@
 - Quote는 CRM의 초안·버전 경계만 관리한다. 표준가격 계산, 재고·여신 확인, ERP 수주 생성은 ERP 연계 증분으로 분리했다.
 - 파트너 사용자는 Opportunity 소유자만 등록할 수 있고, 관리자·영업관리자는 범위 내 Opportunity를 대신 등록할 수 있다. 모든 조회는 회사·JWT 데이터 범위를 적용한다.
 - `com.ax.crm.partner.quote.draft.created.v1` Outbox 이벤트와 감사 이력을 기록한다.
+- Quote 상태 전환을 `DRAFT → SUBMITTED → APPROVED/REJECTED`로 추가했다. 제출은 Opportunity 소유자 또는 관리자, 검토는 영업관리자·관리자만 가능하며 If-Match-Version을 적용한다.
+- 승인·반려는 `com.ax.crm.partner.quote.approved.v1`·`com.ax.crm.partner.quote.rejected.v1` 후보 Event로 기록한다. ERP 수주 Handoff는 승인 Quote 참조 검증을 추가하는 다음 증분으로 남겼다.

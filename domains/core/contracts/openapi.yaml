@@ -171,6 +171,44 @@ paths:
               schema: { $ref: '#/components/schemas/PartnerQuote' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/partner/quotes/{id}/submit:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [PartnerQuotes]
+      operationId: submitPartnerQuote
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      responses:
+        '200':
+          description: 제출된 Quote
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerQuote' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/quotes/{id}/review:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [PartnerQuotes]
+      operationId: reviewPartnerQuote
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewPartnerQuote' }
+      responses:
+        '200':
+          description: Quote 검토 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerQuote' }
+        default: { $ref: '#/components/responses/Problem' }
   /api/v1/leads:
     get:
       tags: [Leads]
@@ -1055,7 +1093,7 @@ components:
         companyCode: { type: string }
         opportunityId: { type: string, format: uuid }
         createdBy: { type: string }
-        status: { type: string, enum: [DRAFT, SUBMITTED] }
+        status: { type: string, enum: [DRAFT, SUBMITTED, APPROVED, REJECTED] }
         currency: { type: string, pattern: '^[A-Z]{3}$' }
         notes: { type: [string, 'null'], maxLength: 2000 }
         version: { type: integer }
@@ -1079,6 +1117,12 @@ components:
               itemId: { type: string, format: uuid }
               quantity: { type: string }
               unitPrice: { type: string }
+    ReviewPartnerQuote:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        reason: { type: string, maxLength: 1000 }
     PartnerQuotePage:
       type: object
       required: [items, total]
