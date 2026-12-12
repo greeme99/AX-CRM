@@ -120,3 +120,4 @@
 - ERP Handoff 완료 회신의 조건부 필수 필드는 공백 문자열도 거부한다. `ACCEPTED`의 `externalId`와 `REJECTED`의 `reason` 모두 의미 있는 값이어야 한다.
 - ERP Handoff 식별자 응답 계약의 nullable 문자열에도 `minLength: 1`을 적용해 값이 존재할 때 빈 식별자를 허용하지 않는다.
 - PRM 입력 계약의 통화 패턴을 `[A-Za-z]{3}`으로 조정했다. 런타임은 대소문자 영문 3자리를 받고 저장·응답 시 대문자로 정규화한다.
+- OpenAPI의 `expectedAmount` 패턴에서 YAML 이중 escape를 제거하고 Opportunity 응답에도 추가했다. `123.45` 같은 유효 금액이 계약 정규식에서도 매칭되도록 `[0-9]`·`[.]` 형식으로 통일했다.
