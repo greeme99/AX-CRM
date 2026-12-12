@@ -106,3 +106,9 @@
 - Quote 상태·수정·검토·Handoff 감사 이력을 `GET /api/v1/partner/quotes/{id}/history`로 조회할 수 있게 했다. 조회에도 동일한 Opportunity 소유자·회사·데이터 범위 검증을 적용한다.
 - ERP Handoff 거절 회신의 `reasonCode`·`reason`을 Quote의 `orderRejectionCode`·`orderRejectionReason`으로 Projection한다. 파트너 재수정과 운영 조치를 위해 Quote 상세에서 조회할 수 있다.
 - ERP 주문이 거절된 승인 Quote(`status=APPROVED`, `orderStatus=REJECTED`)도 수정 API를 허용하고 `DRAFT`로 되돌린다. 파트너는 ERP 거절 사유를 확인한 뒤 라인을 수정해 재제출할 수 있다.
+- ERP Handoff 완료 회신은 `ACCEPTED`일 때 `externalId`, `REJECTED`일 때 `reason`을 필수로 검증한다. 불완전한 회신은 Projection 전에 400으로 거부한다.
+- PRM Quote 수정 계약의 `PATCH /api/v1/partner/quotes/{id}` 경로를 런타임 라우트와 일치시켰다. Quote history 경로에는 조회만 남긴다.
+- ERP Handoff 완료 회신 문서도 코드 검증과 정합화했다. `ACCEPTED`의 `externalId`와 `REJECTED`의 `reason`을 조건부 필수로 명시한다.
+- 공개 운영 엔드포인트 `GET /api/v1/health`와 `GET /api/v1/health/ready`를 OpenAPI 계약에 추가했다. Readiness의 데이터베이스 장애 응답은 503 Problem으로 명시한다.
+- PRM Quote 검토 계약을 승인·반려 `oneOf`로 분리했다. 반려(`REJECT`) 요청의 `reason` 필수 규칙을 런타임 검증과 OpenAPI에 일치시켰다.
+- PRM Quote 라인의 수량·단가 계약을 런타임 금액 검증과 일치시켰다. 정수부 1~14자리와 소수부 최대 4자리 형식을 요청·응답에 동일하게 적용한다.

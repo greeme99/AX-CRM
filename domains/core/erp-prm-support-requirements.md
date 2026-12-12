@@ -69,11 +69,11 @@ ERP는 처리 완료 후 CloudEvents 1.0 형식으로 `com.ax.erp.crm-handoff.co
 |---|---|---|---|
 | `correlationId` | UUID | 필수 | 필수 |
 | `status` | string | `ACCEPTED` | `REJECTED` |
-| `externalId` | string | 생성된 ERP Sales Order ID | 생략 가능 |
+| `externalId` | string | 생성된 ERP Sales Order ID 필수 | 생략 가능 |
 | `reasonCode` | string | 생략 가능 | 운영 조치용 거절 코드 권장 |
 | `reason` | string | 생략 가능 | 거절 사유 필수 |
 
-`ACCEPTED`이면 `externalId`는 재조회 가능한 안정적인 ERP Sales Order ID여야 한다. `REJECTED`이면 운영자가 조치할 수 있도록 `reasonCode`와 설명 `reason`을 제공해야 한다. CRM은 두 값을 Quote Projection에 보관한다.
+`ACCEPTED`이면 `externalId`는 재조회 가능한 안정적인 ERP Sales Order ID여야 한다. `REJECTED`이면 운영자가 조치할 수 있도록 `reason`은 필수이며 `reasonCode`를 권장한다. CRM은 두 값을 Quote Projection에 보관한다.
 
 ### R4. 멱등성과 재처리
 

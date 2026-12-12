@@ -8,6 +8,7 @@ servers:
 security:
   - oidc: []
 tags:
+  - name: Operations
   - name: Leads
   - name: Opportunities
   - name: Contacts
@@ -21,6 +22,47 @@ tags:
   - name: PartnerQuotes
 
 paths:
+  /api/v1/health:
+    get:
+      tags: [Operations]
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: CRM 프로세스 상태
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service]
+                properties:
+                  status: { type: string, enum: [ok] }
+                  service: { type: string, enum: [crm] }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/health/ready:
+    get:
+      tags: [Operations]
+      operationId: getReadiness
+      security: []
+      responses:
+        '200':
+          description: CRM 데이터베이스 연결 준비 상태
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service]
+                properties:
+                  status: { type: string, enum: [ready] }
+                  service: { type: string, enum: [crm] }
+        '503':
+          description: 데이터베이스를 사용할 수 없음
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/partner/deal-registrations:
     get:
       tags: [PartnerDealRegistrations]
@@ -201,20 +243,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PartnerQuote' }
         default: { $ref: '#/components/responses/Problem' }
-
-  /api/v1/partner/quotes/{id}/history:
-    parameters:
-      - $ref: '#/components/parameters/ResourceId'
-    get:
-      tags: [PartnerQuotes]
-      operationId: listPartnerQuoteHistory
-      responses:
-        '200':
-          description: Quote 상태·수정·검토·Handoff 감사 이력
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/PartnerQuoteHistoryPage' }
-        default: { $ref: '#/components/responses/Problem' }
     patch:
       tags: [PartnerQuotes]
       operationId: updatePartnerQuoteDraft
@@ -232,6 +260,20 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PartnerQuote' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/quotes/{id}/history:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [PartnerQuotes]
+      operationId: listPartnerQuoteHistory
+      responses:
+        '200':
+          description: Quote 상태·수정·검토·Handoff 감사 이력
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerQuoteHistoryPage' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/partner/quotes/{id}/review:
@@ -1150,8 +1192,8 @@ components:
         quoteId: { type: string, format: uuid }
         lineNo: { type: integer, minimum: 1 }
         itemId: { type: string, format: uuid }
-        quantity: { type: string, pattern: '^[0-9]+(\\.[0-9]{1,4})?$' }
-        unitPrice: { type: string, pattern: '^[0-9]+(\\.[0-9]{1,4})?$' }
+        quantity: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,4})?$' }
+        unitPrice: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,4})?$' }
         createdAt: { type: string, format: date-time }
     PartnerQuote:
       type: object
@@ -1188,14 +1230,18 @@ components:
             required: [itemId, quantity, unitPrice]
             properties:
               itemId: { type: string, format: uuid }
-              quantity: { type: string }
-              unitPrice: { type: string }
+              quantity: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,4})?$' }
+              unitPrice: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,4})?$' }
     ReviewPartnerQuote:
       type: object
-      required: [decision]
-      properties:
-        decision: { type: string, enum: [APPROVE, REJECT] }
-        reason: { type: string, maxLength: 1000 }
+      oneOf:
+        - required: [decision]
+          properties:
+            decision: { const: APPROVE }
+        - required: [decision, reason]
+          properties:
+            decision: { const: REJECT }
+            reason: { type: string, minLength: 1, maxLength: 1000 }
     PartnerQuoteHandoff:
       type: object
       properties:
