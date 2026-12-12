@@ -421,6 +421,27 @@ pub async fn assign_lead(
     )
 }
 
+pub async fn list_lead_assignments(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path(lead_id): axum::extract::Path<Uuid>,
+    q: Q,
+) -> ApiResult<Response> {
+    actor.require(DEAL_READERS)?;
+    find_scoped(&a.pool, "to_jsonb(t)", "leads", "Lead", lead_id, &actor).await?;
+    let (page_no, size) = page(&q.0);
+    let offset = (page_no - 1) * size;
+    let manager_scope = manager(&actor);
+    let filter = "company_code=$1 and lead_id=$2 and ($3 or assigned_to=$4)";
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_lead_assignments where {filter}"))
+        .bind(&actor.company_code).bind(lead_id).bind(manager_scope).bind(&actor.actor_id)
+        .fetch_one(&a.pool).await?;
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from crm.partner_lead_assignments t where {filter} order by t.created_at desc limit $5 offset $6"))
+        .bind(&actor.company_code).bind(lead_id).bind(manager_scope).bind(&actor.actor_id).bind(size).bind(offset)
+        .fetch_all(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
+}
+
 pub async fn accept_lead_assignment(
     State(a): State<App>,
     actor: Actor,
