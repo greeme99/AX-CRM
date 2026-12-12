@@ -84,4 +84,22 @@ check "api on web port" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0
 printf '{"prospectName":"한글 고객","source":"전시회"}' > "$D/utf8.json"
 check "utf8 body" "$(curl -s -o "$D/body.json" -w '%{http_code}' -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $(python -c 'import uuid;print(uuid.uuid4())')" -H 'Content-Type: application/json; charset=utf-8' --data-binary @"$D/utf8.json")" 201
 check "utf8 roundtrip" "$(python -c "import json;print(json.load(open('$D/body.json',encoding='utf-8'))['prospectName']=='한글 고객')")" True
+# PRM 선점 보호: 다른 등록자의 보호 중 건과 겹치면 승인 차단, 만료된 보호는 차단하지 않음
+FUT=$(date -u -d '+30 day' +%F); PAST=$(date -u -d '-1 day' +%F)
+check "deal p1 create" "$(call p1 POST /partner/deal-registrations '' '{"prospectName":"Proto Co","salesOrgCode":"KR01"}')" 201; D1=$(j "d['id']"); D1V=$(j "d['version']")
+check "deal p1 approve" "$(call pmgr POST /partner/deal-registrations/$D1/review $D1V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 200
+check "deal p2 create overlap" "$(call p2 POST /partner/deal-registrations '' '{"prospectName":"proto co","salesOrgCode":"KR01"}')" 201; D2=$(j "d['id']"); D2V=$(j "d['version']")
+check "deal p2 protected conflict count" "$(j "d.get('protectedConflictCount')")" 1
+check "deal p2 approve blocked 409" "$(call pmgr POST /partner/deal-registrations/$D2/review $D2V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 409
+check "deal p2 mark conflict" "$(call pmgr POST /partner/deal-registrations/$D2/review $D2V '{"decision":"CONFLICT","reason":"protected by another partner"}')" 200
+check "deal p1 expired create" "$(call p1 POST /partner/deal-registrations '' '{"prospectName":"Old Co","salesOrgCode":"KR01"}')" 201; D3=$(j "d['id']"); D3V=$(j "d['version']")
+check "deal p1 expired approve" "$(call pmgr POST /partner/deal-registrations/$D3/review $D3V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$PAST\"}")" 200
+check "deal p2 after expiry create" "$(call p2 POST /partner/deal-registrations '' '{"prospectName":"Old Co","salesOrgCode":"KR01"}')" 201; D4=$(j "d['id']"); D4V=$(j "d['version']")
+check "deal p2 after expiry count 0" "$(j "d.get('protectedConflictCount')")" 0
+check "deal p2 after expiry approve" "$(call pmgr POST /partner/deal-registrations/$D4/review $D4V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 200
+# PRM Lead 수락 기한: 기한이 지난 미수락 배정은 재배정을 막지 않음
+check "dist lead create" "$(call pmgr POST /leads '' '{"prospectName":"Dist Co","salesOrgCode":"KR01"}')" 201; DL=$(j "d['id']"); DLV=$(j "d['version']")
+check "dist lead assign p1" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p1\",\"acceptBy\":\"$(date -u -d '+2 sec' +%FT%TZ)\"}")" 201; DLV=$(j "d['lead']['version']")
+sleep 3
+check "dist lead reassign after expiry" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p2\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201
 echo "RESULT pass=$PASS fail=$FAIL"

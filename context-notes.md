@@ -135,3 +135,11 @@
 - `GET /api/v1/partner/deal-registrations`가 매니저에게 회사 전체 건을 반환하던 누락을 고쳤다. 등록자 본인 건 또는 JWT `sales_org_codes`·`business_unit_codes` 범위 내 건만 반환하고, 전사 조회는 `crm:admin`·`platform:executive`로 제한한다.
 - `POST .../{id}/review`는 범위 밖 건을 404로 거부한다. 규칙은 `can_review_deal` 단위 테스트로 고정했다.
 - 검증: `cargo test` 35/35, 변경 파일 rustfmt check, `git diff --check` 통과. `cargo clippy -D warnings`는 `convert`의 기존 `type_complexity` 1건(변경 전부터 존재)으로 실패한다. 실 DB 관통 검증은 T5 환경 대기다.
+
+## 2026-12-12 PRM 선점 보호·수락 기한 만료 (사용 시점 판정)
+
+- 결정: 만료는 스케줄러·신규 이벤트 없이 사용 시점에 판정하고, 보호 중 건과 겹치면 승인만 차단하며, 동일 딜 기준은 고객(ERP 고객 ID 또는 prospect 이름) + 제품(같거나 한쪽 미지정)이다.
+- Deal Registration 응답에 `protectedConflictCount`를 추가했다. 다른 등록자의 `APPROVED`·`CONVERTED` 건 중 `protection_until >= current_date`인 겹침 건 수다. 겹치면 `review` APPROVE는 409, REJECT·CONFLICT는 허용한다.
+- `assign_lead`는 수락 기한이 지난 `ASSIGNED` 배정을 같은 트랜잭션에서 `EXPIRED`로 닫아, 활성 배정 unique index 때문에 재배정이 409로 막히던 문제를 고쳤다.
+- 남은 한계: 겹치는 두 건의 동시 승인 경합은 막지 않는다. 제품군 기준은 MDM 제품군 계약 이후로 미룬다.
+- 검증: e2e에 PRM 시나리오 14건 추가(범위 토큰 p1·p2·pmgr), 수정 전 5건 실패 → 수정 후 전부 통과. `cargo test` 35/35, rustfmt check 통과. 기존 e2e 36건은 범위 클레임 도입 이전 토큰·시드 문제로 이번 변경 전부터 실패한다. clippy는 `convert`의 기존 `type_complexity` 1건으로 실패한다.

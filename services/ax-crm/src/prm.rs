@@ -93,8 +93,13 @@ fn scope(actor: &Actor, input: &DealRegistrationInput) -> ApiResult<()> {
     }
 }
 
-fn row() -> &'static str {
-    "to_jsonb(t) || jsonb_build_object('duplicate_candidate_count', (select count(*) from crm.partner_deal_registrations d2 where d2.company_code=t.company_code and d2.id<>t.id and d2.status in ('SUBMITTED','UNDER_REVIEW','APPROVED') and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name))))"
+/// `t`(대상 건)와 겹치는 다른 등록자의 보호 중(`d2`) 건 조건. 보호기간은 사용 시점에 판정하며,
+/// 전환(CONVERTED) 후에도 보호기간은 유지된다. 고객은 ERP 고객 ID 또는 prospect 이름, 제품은 같거나 한쪽이 비면 겹친다.
+/// ponytail: 제품군 기준은 MDM 제품군 계약 이후 product_id 비교를 대체한다.
+const PROTECTED_OVERLAP: &str = "d2.company_code=t.company_code and d2.id<>t.id and d2.submitted_by<>t.submitted_by and d2.status in ('APPROVED','CONVERTED') and d2.protection_until >= current_date and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name)) and (t.product_id is null or d2.product_id is null or d2.product_id=t.product_id)";
+
+fn row() -> String {
+    format!("to_jsonb(t) || jsonb_build_object('duplicate_candidate_count', (select count(*) from crm.partner_deal_registrations d2 where d2.company_code=t.company_code and d2.id<>t.id and d2.status in ('SUBMITTED','UNDER_REVIEW','APPROVED') and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name)))) || jsonb_build_object('protected_conflict_count', (select count(*) from crm.partner_deal_registrations d2 where {PROTECTED_OVERLAP}))")
 }
 
 pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
@@ -241,6 +246,18 @@ pub async fn review(
         _ => "CONFLICT",
     };
     let mut tx = a.pool.begin().await?;
+    // ponytail: 겹치는 두 건을 동시에 승인하는 경합은 막지 않는다. 필요해지면 고객 단위 advisory lock을 추가한다.
+    if status == "APPROVED" {
+        let overlapped: bool = sqlx::query_scalar(&format!("select exists (select 1 from crm.partner_deal_registrations t join crm.partner_deal_registrations d2 on {PROTECTED_OVERLAP} where t.id=$1 and t.company_code=$2)"))
+            .bind(id).bind(&actor.company_code).fetch_one(&mut *tx).await?;
+        if overlapped {
+            return Err(problem(
+                409,
+                "Deal Registration overlaps an active partner protection",
+            )
+            .detail("reject or mark conflict instead of approving"));
+        }
+    }
     let updated = sqlx::query("update crm.partner_deal_registrations set status=$4,conflict_reason=$5,protection_until=$6,version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3 and status in ('SUBMITTED','UNDER_REVIEW')")
         .bind(id).bind(&actor.company_code).bind(expected).bind(status).bind(&input.reason).bind(input.protection_until)
         .execute(&mut *tx).await?;
@@ -358,6 +375,9 @@ pub async fn assign_lead(
     let expected = version(&headers)?;
     let assignment_id = new_id();
     let mut tx = a.pool.begin().await?;
+    // 수락 기한이 지난 미수락 배정은 사용 시점에 EXPIRED로 닫아 재배정을 허용한다.
+    sqlx::query("update crm.partner_lead_assignments set status='EXPIRED' where company_code=$1 and lead_id=$2 and status='ASSIGNED' and accept_by<=now()")
+        .bind(&actor.company_code).bind(id).execute(&mut *tx).await?;
     sqlx::query("insert into crm.partner_lead_assignments(id,company_code,lead_id,assigned_to,assigned_by,accept_by) values($1,$2,$3,$4,$5,$6)")
         .bind(assignment_id).bind(&actor.company_code).bind(id).bind(&input.assignee_id).bind(&actor.actor_id).bind(input.accept_by)
         .execute(&mut *tx).await?;
