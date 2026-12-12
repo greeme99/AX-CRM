@@ -106,3 +106,4 @@
 - Quote 상태·수정·검토·Handoff 감사 이력을 `GET /api/v1/partner/quotes/{id}/history`로 조회할 수 있게 했다. 조회에도 동일한 Opportunity 소유자·회사·데이터 범위 검증을 적용한다.
 - ERP Handoff 거절 회신의 `reasonCode`·`reason`을 Quote의 `orderRejectionCode`·`orderRejectionReason`으로 Projection한다. 파트너 재수정과 운영 조치를 위해 Quote 상세에서 조회할 수 있다.
 - ERP 주문이 거절된 승인 Quote(`status=APPROVED`, `orderStatus=REJECTED`)도 수정 API를 허용하고 `DRAFT`로 되돌린다. 파트너는 ERP 거절 사유를 확인한 뒤 라인을 수정해 재제출할 수 있다.
+- ERP Handoff 완료 회신은 `ACCEPTED`일 때 `externalId`, `REJECTED`일 때 `reason`을 필수로 검증한다. 불완전한 회신은 Projection 전에 400으로 거부한다.
