@@ -40,7 +40,7 @@ pub fn camel(value: Value) -> Value {
 
 /// 테이블별 JSON 행 표현식. 금액·신뢰도는 정밀도 보존을 위해 문자열로 내보낸다.
 pub const ROW: &str = "to_jsonb(t)";
-pub const OPP_ROW: &str = "to_jsonb(t) || jsonb_build_object('expected_amount', t.expected_amount::text)";
+pub const OPP_ROW: &str = "to_jsonb(t) || jsonb_build_object('expected_amount', t.expected_amount::text, 'fx_rate', t.fx_rate::text, 'expected_amount_krw', t.expected_amount_krw::text)";
 pub const INSIGHT_ROW: &str = "to_jsonb(t) || jsonb_build_object('confidence', t.confidence::text)";
 
 pub async fn audit(ex: impl PgExecutor<'_>, actor: &Actor, action: &str, resource: &str, id: Uuid, reason: Option<&str>) -> ApiResult<()> {

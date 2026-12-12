@@ -67,6 +67,7 @@ paths:
     get:
       tags: [PartnerDealRegistrations]
       operationId: listPartnerDealRegistrations
+      description: 등록자 본인 건과, 매니저의 경우 JWT salesOrgCodes·businessUnitCodes 범위 내 건만 반환한다. 전사 조회는 crm:admin·platform:executive만 가능하다.
       parameters:
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
@@ -101,6 +102,7 @@ paths:
     post:
       tags: [PartnerDealRegistrations]
       operationId: reviewPartnerDealRegistration
+      description: 심사자의 영업조직·사업부 범위 밖 건은 존재 여부를 노출하지 않도록 404로 응답한다. 다른 등록자의 보호 중 건과 겹치면(protectedConflictCount > 0) APPROVE는 409이며 REJECT·CONFLICT 판정만 가능하다.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/IfMatchVersion'
@@ -140,6 +142,7 @@ paths:
     post:
       tags: [PartnerLeadDistribution]
       operationId: assignPartnerLead
+      description: 수락 기한이 지난 미수락 배정은 재배정 시 EXPIRED로 닫힌다.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/IfMatchVersion'
@@ -426,6 +429,48 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LeadConversion' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/exchange-rates:
+    get:
+      tags: [ExchangeRates]
+      operationId: listExchangeRates
+      description: 회사의 일자별 KRW 환율 목록(통화·일자 내림차순, 최대 500건).
+      parameters:
+        - { name: currency, in: query, required: false, schema: { type: string, pattern: '^[A-Za-z]{3}$' } }
+      responses:
+        '200':
+          description: 환율 목록
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ExchangeRate' } }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/exchange-rates/{currency}/{rateDate}:
+    parameters:
+      - { name: currency, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z]{3}$' } }
+      - { name: rateDate, in: path, required: true, schema: { type: string, format: date } }
+    put:
+      tags: [ExchangeRates]
+      operationId: putExchangeRate
+      description: crm:admin 전용. 통화·일자 환율을 등록하거나 갱신한다(KRW는 기준 통화라 400). 이미 저장된 Opportunity·견적의 고정 환율은 바뀌지 않는다.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExchangeRateInput' }
+      responses:
+        '200':
+          description: 등록·갱신된 환율
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExchangeRate' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/opportunities:
@@ -1104,7 +1149,7 @@ components:
         traceId: { type: string }
     PartnerDealRegistration:
       type: object
-      required: [id, companyCode, submittedBy, prospectName, currency, status, duplicateCandidateCount, version, createdAt]
+      required: [id, companyCode, submittedBy, prospectName, currency, status, duplicateCandidateCount, protectedConflictCount, version, createdAt]
       properties:
         id: { type: string, format: uuid }
         companyCode: { type: string }
@@ -1122,6 +1167,10 @@ components:
         conflictReason: { type: [string, 'null'], maxLength: 1000 }
         protectionUntil: { type: [string, 'null'], format: date }
         duplicateCandidateCount: { type: integer, minimum: 0 }
+        protectedConflictCount:
+          type: integer
+          minimum: 0
+          description: 다른 등록자의 보호 중(APPROVED·CONVERTED, protectionUntil ≥ 오늘) 건 중 같은 고객이면서 제품이 같거나 한쪽이 비어 있는 건 수
         version: { type: integer, minimum: 1 }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
@@ -1206,6 +1255,9 @@ components:
         status: { type: string, enum: [DRAFT, SUBMITTED, APPROVED, REJECTED] }
         currency: { type: string, pattern: '^[A-Z]{3}$' }
         notes: { type: [string, 'null'], maxLength: 2000 }
+        fxRate: { type: [string, 'null'], description: "저장일 이전 가장 최근 환율(KRW는 1). 저장 시 고정되며 이후 환율 변경에 영향받지 않는다. 환율이 없으면 저장이 422로 거부된다." }
+        fxRateDate: { type: [string, 'null'], format: date }
+        totalAmountKrw: { type: [string, 'null'], description: round(Σ quantity × unitPrice × fxRate, 4) }
         version: { type: integer }
         lines: { type: array, minItems: 1, maxItems: 50, items: { $ref: '#/components/schemas/PartnerQuoteLine' } }
         createdAt: { type: string, format: date-time }
@@ -1436,6 +1488,24 @@ components:
         consentStatus: { type: string, enum: [UNKNOWN, GRANTED, WITHDRAWN] }
         salesOrgCode: { type: [string, 'null'], maxLength: 32 }
         businessUnitCode: { type: [string, 'null'], maxLength: 32 }
+    ExchangeRate:
+      type: object
+      required: [id, companyCode, currency, rateDate, rateToKrw, updatedBy]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        rateDate: { type: string, format: date }
+        rateToKrw: { type: string, description: 1 통화 단위당 KRW }
+        updatedBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ExchangeRateInput:
+      type: object
+      additionalProperties: false
+      required: [rateToKrw]
+      properties:
+        rateToKrw: { type: string, pattern: '^\\d{1,12}(\\.\\d{1,6})?$', description: 0보다 큰 decimal 문자열 }
     Opportunity:
       type: object
       required: [id, companyCode, name, stage, status, currency, ownerId, handoffStatus, version]
@@ -1449,6 +1519,9 @@ components:
         status: { type: string, enum: [OPEN, WON, LOST] }
         expectedAmount: { type: string, pattern: '^[0-9]{1,14}([.][0-9]{1,4})?$' }
         currency: { type: string, pattern: '^[A-Z]{3}$' }
+        fxRate: { type: [string, 'null'], description: "저장일 이전 가장 최근 환율(KRW는 1). 저장 시 고정되며 이후 환율 변경에 영향받지 않는다. 환율이 없으면 저장이 422로 거부된다. 금액·통화를 저장할 때만 다시 고정한다." }
+        fxRateDate: { type: [string, 'null'], format: date }
+        expectedAmountKrw: { type: [string, 'null'], description: round(expectedAmount × fxRate, 4) }
         probability: { type: integer, minimum: 0, maximum: 100 }
         expectedCloseDate: { type: [string, 'null'], format: date }
         ownerId: { type: string }
