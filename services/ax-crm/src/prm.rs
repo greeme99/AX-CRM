@@ -287,6 +287,21 @@ pub async fn review(
     out(StatusCode::OK, result)
 }
 
+/// convert 조회 행: status, submitted_by, prospect_name, erp_customer_id, product_id,
+/// expected_amount(text), currency, expected_close_date, sales_org_code, business_unit_code
+type DealConversionRow = (
+    String,
+    String,
+    String,
+    Option<Uuid>,
+    Option<Uuid>,
+    Option<String>,
+    String,
+    Option<NaiveDate>,
+    Option<String>,
+    Option<String>,
+);
+
 pub async fn convert(
     State(a): State<App>,
     actor: Actor,
@@ -297,7 +312,7 @@ pub async fn convert(
     let expected = version(&headers)?;
     let owner: Option<&str> = (!manager(&actor)).then_some(actor.actor_id.as_str());
     let mut tx = a.pool.begin().await?;
-    let current: (String, String, String, Option<Uuid>, Option<Uuid>, Option<String>, String, Option<NaiveDate>, Option<String>, Option<String>) = sqlx::query_as("select status,submitted_by,prospect_name,erp_customer_id,product_id,expected_amount::text,currency,expected_close_date,sales_org_code,business_unit_code from crm.partner_deal_registrations where id=$1 and company_code=$2 and ($3::text is null or submitted_by=$3) for update")
+    let current: DealConversionRow = sqlx::query_as("select status,submitted_by,prospect_name,erp_customer_id,product_id,expected_amount::text,currency,expected_close_date,sales_org_code,business_unit_code from crm.partner_deal_registrations where id=$1 and company_code=$2 and ($3::text is null or submitted_by=$3) for update")
         .bind(id).bind(&actor.company_code).bind(owner).fetch_optional(&mut *tx).await?
         .ok_or_else(|| problem(404, "Deal Registration not found"))?;
     if current.0 != "APPROVED" {
