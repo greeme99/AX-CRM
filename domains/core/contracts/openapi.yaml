@@ -202,6 +202,38 @@ paths:
               schema: { $ref: '#/components/schemas/PartnerQuote' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/partner/quotes/{id}/history:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [PartnerQuotes]
+      operationId: listPartnerQuoteHistory
+      responses:
+        '200':
+          description: Quote 상태·수정·검토·Handoff 감사 이력
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerQuoteHistoryPage' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [PartnerQuotes]
+      operationId: updatePartnerQuoteDraft
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePartnerQuoteDraft' }
+      responses:
+        '200':
+          description: 수정된 Quote 초안
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerQuote' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/partner/quotes/{id}/review:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -1139,6 +1171,8 @@ components:
         orderStatus: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
         erpOrderId: { type: [string, 'null'] }
         orderUpdatedAt: { type: [string, 'null'], format: date-time }
+        orderRejectionCode: { type: [string, 'null'] }
+        orderRejectionReason: { type: [string, 'null'] }
     CreatePartnerQuoteDraft:
       type: object
       required: [lines]
@@ -1172,6 +1206,26 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/PartnerQuote' } }
         total: { type: integer }
+    PartnerQuoteHistoryPage:
+      type: object
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AuditLog' } }
+        total: { type: integer }
+    AuditLog:
+      type: object
+      required: [id, actorId, roles, action, resource, companyCode, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        actorId: { type: string }
+        roles: { type: array, items: { type: string } }
+        action: { type: string }
+        resource: { type: string }
+        resourceId: { type: [string, 'null'] }
+        companyCode: { type: string }
+        reason: { type: [string, 'null'] }
+        traceId: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
     Lead:
       type: object
       required: [id, companyCode, prospectName, status, ownerId, version, createdAt]
