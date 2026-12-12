@@ -70,6 +70,16 @@ fn manager(actor: &Actor) -> bool {
         || actor.has_role("platform:executive")
 }
 
+/// 매니저는 자기 영업조직·사업부 범위의 Deal Registration만 조회·심사한다(전사는 admin·executive).
+/// `list`의 SQL 조건은 이 규칙에 등록자 본인 건을 더한 것이다.
+fn can_review_deal(
+    actor: &Actor,
+    sales_org_code: Option<&str>,
+    business_unit_code: Option<&str>,
+) -> bool {
+    manager(actor) && actor.has_data_scope(sales_org_code, business_unit_code)
+}
+
 fn scope(actor: &Actor, input: &DealRegistrationInput) -> ApiResult<()> {
     if actor.unrestricted_scope()
         || actor.has_data_scope(
@@ -91,19 +101,27 @@ pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Respons
     actor.require(DEAL_READERS)?;
     let (page_no, size) = page(&q);
     let offset = (page_no - 1) * size;
-    let owner: Option<&str> = (!manager(&actor)).then_some(actor.actor_id.as_str());
-    let filter = "t.company_code=$1 and ($2::text is null or t.submitted_by=$2)";
+    // 본인 등록분 또는 can_review_deal 규칙(범위 내 매니저, 전사는 admin·executive만).
+    let filter = "t.company_code=$1 and (t.submitted_by=$2 or ($3 and ($4 or t.sales_org_code = any($5) or t.business_unit_code = any($6))))";
     let total: i64 = sqlx::query_scalar(&format!(
         "select count(*) from crm.partner_deal_registrations t where {filter}"
     ))
     .bind(&actor.company_code)
-    .bind(owner)
+    .bind(&actor.actor_id)
+    .bind(manager(&actor))
+    .bind(actor.unrestricted_scope())
+    .bind(&actor.sales_org_codes)
+    .bind(&actor.business_unit_codes)
     .fetch_one(&a.pool)
     .await?;
-    let sql = format!("select {} from crm.partner_deal_registrations t where {filter} order by t.created_at desc limit $3 offset $4", row());
+    let sql = format!("select {} from crm.partner_deal_registrations t where {filter} order by t.created_at desc limit $7 offset $8", row());
     let items = sqlx::query_scalar::<_, Value>(&sql)
         .bind(&actor.company_code)
-        .bind(owner)
+        .bind(&actor.actor_id)
+        .bind(manager(&actor))
+        .bind(actor.unrestricted_scope())
+        .bind(&actor.sales_org_codes)
+        .bind(&actor.business_unit_codes)
         .bind(size)
         .bind(offset)
         .fetch_all(&a.pool)
@@ -200,6 +218,14 @@ pub async fn review(
         &actor.company_code,
     )
     .await?;
+    // 범위 밖 건은 존재 여부를 노출하지 않도록 404로 응답한다.
+    if !can_review_deal(
+        &actor,
+        current.get("sales_org_code").and_then(Value::as_str),
+        current.get("business_unit_code").and_then(Value::as_str),
+    ) {
+        return Err(problem(404, "Deal Registration not found"));
+    }
     if !matches!(
         current.get("status").and_then(Value::as_str),
         Some("SUBMITTED" | "UNDER_REVIEW")
@@ -971,6 +997,30 @@ mod tests {
             expected_close_date: None,
         };
         assert_eq!(input.validate().unwrap(), "KRW");
+    }
+
+    fn actor(id: &str, roles: &[&str], orgs: &[&str]) -> Actor {
+        Actor {
+            actor_id: id.into(),
+            company_code: "1000".into(),
+            roles: roles.iter().map(|r| r.to_string()).collect(),
+            sales_org_codes: orgs.iter().map(|r| r.to_string()).collect(),
+            business_unit_codes: vec![],
+            trace_id: None,
+        }
+    }
+
+    #[test]
+    fn deal_review_requires_manager_data_scope() {
+        let kr01_manager = actor("m1", &["crm:sales-manager"], &["KR01"]);
+        assert!(can_review_deal(&kr01_manager, Some("KR01"), None));
+        assert!(!can_review_deal(&kr01_manager, Some("KR02"), None));
+        let unscoped_manager = actor("m2", &["crm:sales-manager"], &[]);
+        assert!(!can_review_deal(&unscoped_manager, Some("KR01"), None));
+        let admin = actor("a1", &["crm:admin"], &[]);
+        assert!(can_review_deal(&admin, Some("KR02"), None));
+        let scoped_partner = actor("p2", &["crm:partner-sales"], &["KR02"]);
+        assert!(!can_review_deal(&scoped_partner, Some("KR02"), None));
     }
 
     #[test]

@@ -67,6 +67,7 @@ paths:
     get:
       tags: [PartnerDealRegistrations]
       operationId: listPartnerDealRegistrations
+      description: 등록자 본인 건과, 매니저의 경우 JWT salesOrgCodes·businessUnitCodes 범위 내 건만 반환한다. 전사 조회는 crm:admin·platform:executive만 가능하다.
       parameters:
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
@@ -101,6 +102,7 @@ paths:
     post:
       tags: [PartnerDealRegistrations]
       operationId: reviewPartnerDealRegistration
+      description: 심사자의 영업조직·사업부 범위 밖 건은 존재 여부를 노출하지 않도록 404로 응답한다.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/IfMatchVersion'
