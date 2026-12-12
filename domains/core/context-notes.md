@@ -131,4 +131,5 @@
 - PRM 파트너가 자신의 유효한 Lead 배정을 `POST /api/v1/partner/leads/{leadId}/assignments/{assignmentId}/decline`으로 거절할 수 있게 했다. 거절도 감사 로그와 CloudEvent를 남기며, 만료·타인 배정·이미 처리된 배정은 409로 차단한다.
 - PRM Lead 배정 목록에 `status` 필터를 추가했다. `ASSIGNED`·`ACCEPTED`·`DECLINED`·`EXPIRED`만 허용하며 기존 회사·권한·페이지네이션 경계를 유지한다.
 - PRM Deal Registration 목록에도 `status` 필터를 추가했다. `SUBMITTED`·`UNDER_REVIEW`·`APPROVED`·`REJECTED`·`CONFLICT`·`CONVERTED`만 허용하며 기존 등록자·매니저 범위를 유지한다.
+- PRM Quote 목록에도 `status` 필터를 추가했다. `DRAFT`·`SUBMITTED`·`APPROVED`·`REJECTED`만 허용하며 기존 Opportunity 접근 범위와 페이지네이션을 유지한다.
 - main의 환율 입력 계약(`ExchangeRateInput.rateToKrw`) 패턴도 YAML 이중 escape를 제거해 `[0-9]`·`[.]` 형식으로 통일했다. `1350.25` 같은 유효 환율이 계약 정규식에서 매칭된다.
