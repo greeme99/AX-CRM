@@ -41,6 +41,18 @@ fn req<'a>(d: &'a Map<String, Value>, key: &str) -> ApiResult<&'a str> {
 fn opt<'a>(d: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     d.get(key).and_then(Value::as_str).filter(|v| !v.is_empty() && v.len() <= 100)
 }
+/// MDM 거래처 payload의 활성 CUSTOMER 역할. `roles`는 `{ role, currency, isActive }` 객체 배열이다.
+fn partner_customer_role(d: &Map<String, Value>) -> Option<&Map<String, Value>> {
+    d.get("roles")?.as_array()?.iter().filter_map(Value::as_object).find(|r| {
+        r.get("role").and_then(Value::as_str) == Some("CUSTOMER") && r.get("isActive").and_then(Value::as_bool) != Some(false)
+    })
+}
+fn partner_role_names(d: &Map<String, Value>) -> Value {
+    let names: Vec<&str> = d.get("roles").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object)
+        .filter(|r| r.get("isActive").and_then(Value::as_bool) != Some(false))
+        .filter_map(|r| r.get("role").and_then(Value::as_str)).collect();
+    json!(names)
+}
 fn uuid(d: &Map<String, Value>, key: &str) -> ApiResult<Uuid> {
     req(d, key)?.parse().map_err(|_| problem(400, "Invalid event payload").detail(format!("{key} must be UUID")))
 }
@@ -86,7 +98,13 @@ fn is_stale(current: Option<i32>, incoming: Option<i32>) -> bool {
 async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, Value>) -> ApiResult<()> {
     match c.ev.kind.as_str() {
         "com.ax.erp.customer.updated.v1" | "com.ax.mdm.partner.created.v1" | "com.ax.mdm.partner.updated.v1" => {
-            let customer = uuid(d, "erpCustomerId")?;
+            // MDM 거래처는 CUSTOMER 역할만 반영하고, 거래처 ID가 곧 ERP 고객 ID다(전사 고객 ID 통일).
+            let partner = c.ev.kind.starts_with("com.ax.mdm.partner.");
+            let customer_role = partner_customer_role(d);
+            if partner && customer_role.is_none() {
+                return Ok(());
+            }
+            let customer = if d.contains_key("erpCustomerId") || !partner { uuid(d, "erpCustomerId")? } else { uuid(d, "id")? };
             // 더 오래된 sourceVersion 이벤트는 Projection을 덮어쓰지 않는다.
             let current: Option<Option<i32>> = sqlx::query_scalar("select source_version from crm.account_projections where company_code=$1 and erp_customer_id=$2 for update")
                 .bind(c.company).bind(customer).fetch_optional(&mut **tx).await?;
@@ -94,9 +112,12 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
                 return Ok(());
             }
             // SQL 조건은 첫 insert 동시 경합(잠글 행 없음)에 대비한 2차 방어다.
-            let roles = d.get("roles").cloned().unwrap_or_else(|| json!([]));
+            let roles = if partner { partner_role_names(d) } else { d.get("roles").cloned().unwrap_or_else(|| json!([])) };
+            let code = opt(d, "customerCode").or_else(|| opt(d, "partnerCode"));
+            let name = opt(d, "customerName").or_else(|| opt(d, "partnerName"));
+            let currency = opt(d, "currency").or_else(|| customer_role.and_then(|r| r.get("currency")).and_then(Value::as_str));
             sqlx::query("insert into crm.account_projections(id,company_code,erp_customer_id,customer_code,customer_name,status,country_code,currency,roles,source_version,last_event_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict (company_code,erp_customer_id) do update set customer_code=excluded.customer_code,customer_name=excluded.customer_name,status=excluded.status,country_code=excluded.country_code,currency=excluded.currency,roles=excluded.roles,source_version=excluded.source_version,last_event_at=excluded.last_event_at where crm.account_projections.source_version is null or excluded.source_version is null or excluded.source_version >= crm.account_projections.source_version")
-                .bind(new_id()).bind(c.company).bind(customer).bind(opt(d, "customerCode")).bind(opt(d, "customerName")).bind(opt(d, "status")).bind(opt(d, "countryCode")).bind(opt(d, "currency")).bind(roles).bind(c.version).bind(c.time)
+                .bind(new_id()).bind(c.company).bind(customer).bind(code).bind(name).bind(opt(d, "status")).bind(opt(d, "countryCode")).bind(currency).bind(roles).bind(c.version).bind(c.time)
                 .execute(&mut **tx).await?;
         }
         "com.ax.erp.sales-order.confirmed.v1" | "com.ax.erp.sales-order.cancelled.v1" => {
@@ -382,6 +403,16 @@ pub fn spawn_archive_relay(a: App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partner_projection_uses_only_active_customer_role() {
+        let d = json!({"roles": [{"role": "VENDOR", "isActive": true}, {"role": "CUSTOMER", "currency": "USD", "isActive": true}]});
+        let d = d.as_object().unwrap();
+        assert_eq!(partner_customer_role(d).and_then(|r| r.get("currency")).and_then(Value::as_str), Some("USD"));
+        assert_eq!(partner_role_names(d), json!(["VENDOR", "CUSTOMER"]));
+        let vendor_only = json!({"roles": [{"role": "VENDOR", "isActive": true}, {"role": "CUSTOMER", "isActive": false}]});
+        assert!(partner_customer_role(vendor_only.as_object().unwrap()).is_none());
+    }
 
     #[test]
     fn older_version_does_not_overwrite_newer() {
