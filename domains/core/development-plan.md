@@ -107,10 +107,10 @@
 
 | Phase | 핵심 | 착수 조건 | 완료 기준 | 추정 |
 |---|---|---|---|---|
-| 1 거래처 계층·데이터 범위 RBAC | `account_hierarchy` overlay, MDM partner Projection, `sales_org_codes`·`business_unit_codes` 행 필터(기본 거부, 전사는 `platform:executive`·`crm:admin`), Account 360, i18n(ko·en) | Phase 0 PR 머지, IMP 요청 R3 반영 | 교차 거점 침투 테스트 누출 0, 계층 순환 거부 | 2주 |
-| 2 멀티 파이프라인·영업활동 | `pipeline_definitions` 4종, `policy.rs` 일반화, 칸반, 영업일보 | Q5 초기값 합의(비차단) | 유형별 전이·필수 필드 테스트 100%, STANDARD 무손실 이관 | 2주 |
-| 3 견적·물량 전망·다통화 | `quotes`·`quote_lines`(버전 불변, CRM 공식 견적번호 채번), 다통화 6필드(KRW 기준, 일자별 환율표, 저장 시 고정), `sales-forecast.submitted.v1` | SCM 이벤트 IMP 등록 | 승인 후 수정 불가, 환산 정확도, SCM 계약 테스트 | 2~3주 |
-| 4 실적 연동·경영 대시보드 | 출하·매출 Projection 확대, 기준 통화 대시보드 | ERP 채권 이벤트 협의(선택) | 대시보드 합계 = 원장 합계 | 1.5주 |
+| 1 거래처·파트너 기준정보·데이터 범위 RBAC | `account_hierarchy` overlay, MDM partner Projection, 파트너 등급·채널 코드, `sales_org_codes`·`business_unit_codes` 행 필터(기본 거부, 전사는 `platform:executive`·`crm:admin`), Account 360 | Phase 0 PR 머지, IMP 요청 R3 및 파트너 권한 승인 | 파트너 간 교차 조회·수정 누출 0, 계층 순환 거부 | 2주 |
+| 2 멀티 파이프라인·PRM MVP·영업활동 | `pipeline_definitions` 4종, Deal Registration·중복/채널 충돌 심사·승인·보호기간, Lead Distribution, 칸반·영업일보 | Q5 초기값과 파트너 보호기간·충돌 기준 합의 | 유형별 전이·필수 필드·Deal 승인·파트너 격리 테스트 100%, STANDARD 무손실 이관 | 3~4주 |
+| 3 견적·주문 요청·물량 전망·다통화 | Quote 버전·표준 단가 조회·승인, 파트너 주문 요청, `SALES_ORDER` ERP Handoff, 다통화·환율표·물량 전망 | ERP/MDM 품목·단가·여신·재고 API/Event 및 SCM 이벤트 승인 | 승인 후 수정 불가, ERP 수주 멱등성, 환산 정확도, SCM 계약 테스트 | 3~4주 |
+| 4 실적·MDF/리베이트·경영 대시보드 | 출하·매출 Projection, 파트너 목표·전환율·MDF·리베이트 결과 대시보드 | ERP 실적·리베이트 Owner 계약 | Projection 멱등성, 대시보드 합계 = 원장 합계, 파트너 KPI 검증 | 2~3주 |
 
 > 추정은 1인 + AI 페어 기준이며 외부 승인 대기 시간은 포함하지 않았다.
 

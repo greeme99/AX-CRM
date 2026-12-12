@@ -98,3 +98,9 @@
 
 - 메인 PC의 AX-EP Portal·AX-Platform·AX-IMP·Keycloak·공유 PostgreSQL·ERP·QMS·Archive 담당 작업과 완료 증적을 `domains/core/main-pc-ep-integration-request.md`에 정리했다.
 - 요구서는 AX-CRM 외부 소유 파일·realm·공유 DB를 직접 수정하지 않고, R1~R4와 T5를 담당 조직이 실행·회신하는 절차로 구성했다.
+
+## 2026-12-12 PRM 통합 계획 보완
+
+- `CRM_PRM 통합.md` 대조 결과, 기존 계획에는 CHANNEL 파이프라인·리드 자동 배정·견적/수주 경계만 부분 반영되어 있었다.
+- Deal Registration, 중복·채널 충돌 심사, 승인·보호기간, Lead Distribution, 파트너 격리, MDF·리베이트와 단계별 API/Event·인수조건을 `domains/core/prm-integration-plan.md`로 추가했다.
+- `development-plan.md` Phase 1~4와 `crm-prd-v2.md` v2.3에 PRM 기능을 연결했다. Salesforce 제품 자체 도입이 아니라 AX-EP 공통 Portal·Keycloak·API·Event 경계를 따른다.
