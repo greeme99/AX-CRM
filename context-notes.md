@@ -143,3 +143,9 @@
 - `assign_lead`는 수락 기한이 지난 `ASSIGNED` 배정을 같은 트랜잭션에서 `EXPIRED`로 닫아, 활성 배정 unique index 때문에 재배정이 409로 막히던 문제를 고쳤다.
 - 남은 한계: 겹치는 두 건의 동시 승인 경합은 막지 않는다. 제품군 기준은 MDM 제품군 계약 이후로 미룬다.
 - 검증: e2e에 PRM 시나리오 14건 추가(범위 토큰 p1·p2·pmgr), 수정 전 5건 실패 → 수정 후 전부 통과. `cargo test` 35/35, rustfmt check 통과. 기존 e2e 36건은 범위 클레임 도입 이전 토큰·시드 문제로 이번 변경 전부터 실패한다. clippy는 `convert`의 기존 `type_complexity` 1건으로 실패한다.
+
+## 2026-12-12 GitHub Actions CI 도입
+
+- `.github/workflows/ax-crm-ci.yml`: PR·main push마다 `cargo clippy --all-targets -- -D warnings` → `cargo test` → Postgres 서비스 컨테이너 + 임시 JWKS로 `tests/e2e/run.sh`를 실행한다.
+- `run.sh`는 실패가 1건이라도 있으면 비정상 종료한다(CI 실패 감지).
+- 로컬 검증: workflow의 E2E 단계 명령을 그대로 실행해 clippy 경고 0, `cargo test` 35/35, e2e 75/75, 서비스 중단 시 exit 1을 확인했다. GitHub 러너 실행은 PR에서 확인한다.

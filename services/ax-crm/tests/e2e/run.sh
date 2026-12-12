@@ -105,3 +105,4 @@ check "dist lead assign p1" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\
 sleep 3
 check "dist lead reassign after expiry" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p2\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201
 echo "RESULT pass=$PASS fail=$FAIL"
+[ "$FAIL" -eq 0 ]
