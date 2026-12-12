@@ -105,6 +105,16 @@ check "deal p2 unprotected create" "$(call p2 POST /partner/deal-registrations '
 check "deal manager list unprotected" "$(call pmgr GET /partner/deal-registrations)" 200
 check "deal p2 unprotected count 0" "$(j "[i['protectedConflictCount'] for i in d['items'] if i['id']=='$D4'][0]")" 0
 check "deal p2 unprotected approve" "$(call pmgr POST /partner/deal-registrations/$D4/review $D4V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 200
+# PRM 동시 승인: 겹치는 두 등록을 병렬로 APPROVE하면 회사 단위 잠금으로 1건만 승인(200), 나머지는 409
+approve_bg() { curl -s -o /dev/null -w "%{http_code}" -X POST "$B/partner/deal-registrations/$1/review" -H "Authorization: Bearer $(tok pmgr)" \
+  -H "Idempotency-Key: $(python -c 'import uuid;print(uuid.uuid4())')" -H "If-Match-Version: $2" -H "Content-Type: application/json" \
+  -d "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}" > "$D/race-$3"; }
+for R in 1 2 3 4 5; do
+  call p1 POST /partner/deal-registrations '' "{\"prospectName\":\"Race $R\",\"salesOrgCode\":\"KR01\"}" >/dev/null; RA=$(j "d['id']"); RAV=$(j "d['version']")
+  call p2 POST /partner/deal-registrations '' "{\"prospectName\":\"race $R\",\"salesOrgCode\":\"KR01\"}" >/dev/null; RB=$(j "d['id']"); RBV=$(j "d['version']")
+  approve_bg "$RA" "$RAV" a & approve_bg "$RB" "$RBV" b & wait
+  check "deal concurrent approve round $R" "$(printf '%s\n' "$(cat "$D/race-a")" "$(cat "$D/race-b")" | sort | tr '\n' ' ')" "200 409 "
+done
 # PRM Lead 수락 기한: 기한이 지난 미수락 배정은 재배정을 막지 않음
 check "dist lead create" "$(call pmgr POST /leads '' '{"prospectName":"Dist Co","salesOrgCode":"KR01"}')" 201; DL=$(j "d['id']"); DLV=$(j "d['version']")
 check "dist lead assign p1" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p1\",\"acceptBy\":\"$(date -u -d '+2 sec' +%FT%TZ)\"}")" 201; DLV=$(j "d['lead']['version']")
