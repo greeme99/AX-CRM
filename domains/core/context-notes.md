@@ -118,3 +118,4 @@
 - PRM Quote 수량 패턴도 0을 허용하지 않도록 보완해 OpenAPI 형식 검증 단계에서 DB·런타임의 양수 제약을 반영한다.
 - ERP Handoff 거절 `reason`은 Quote Projection 컬럼 길이와 동일하게 2,000자까지 수신한다. 일반 이벤트 선택 문자열의 100자 제한은 유지한다.
 - ERP Handoff 완료 회신의 조건부 필수 필드는 공백 문자열도 거부한다. `ACCEPTED`의 `externalId`와 `REJECTED`의 `reason` 모두 의미 있는 값이어야 한다.
+- ERP Handoff 식별자 응답 계약의 nullable 문자열에도 `minLength: 1`을 적용해 값이 존재할 때 빈 식별자를 허용하지 않는다.
