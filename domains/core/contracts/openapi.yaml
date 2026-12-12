@@ -188,6 +188,20 @@ paths:
               schema: { $ref: '#/components/schemas/PartnerQuote' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/partner/quotes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [PartnerQuotes]
+      operationId: getPartnerQuote
+      responses:
+        '200':
+          description: Quote 상세와 라인 항목
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerQuote' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/partner/quotes/{id}/review:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
