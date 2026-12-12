@@ -112,3 +112,4 @@
 - 공개 운영 엔드포인트 `GET /api/v1/health`와 `GET /api/v1/health/ready`를 OpenAPI 계약에 추가했다. Readiness의 데이터베이스 장애 응답은 503 Problem으로 명시한다.
 - PRM Quote 검토 계약을 승인·반려 `oneOf`로 분리했다. 반려(`REJECT`) 요청의 `reason` 필수 규칙을 런타임 검증과 OpenAPI에 일치시켰다.
 - PRM Quote 라인의 수량·단가 계약을 런타임 금액 검증과 일치시켰다. 정수부 1~14자리와 소수부 최대 4자리 형식을 요청·응답에 동일하게 적용한다.
+- PRM Quote 수량은 DB 제약(`quantity > 0`)과 동일하게 0·0.0000을 애플리케이션 검증에서 거부한다. 단가 0은 허용한다.
