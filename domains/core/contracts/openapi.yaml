@@ -1197,7 +1197,7 @@ components:
         createdAt: { type: string, format: date-time }
     PartnerQuote:
       type: object
-      required: [id, companyCode, opportunityId, createdBy, status, currency, version, lines, createdAt, updatedAt]
+      required: [id, companyCode, opportunityId, createdBy, status, currency, version, lines, createdAt, updatedAt, orderStatus, erpOrderId, orderUpdatedAt, orderRejectionCode, orderRejectionReason]
       properties:
         id: { type: string, format: uuid }
         companyCode: { type: string }
