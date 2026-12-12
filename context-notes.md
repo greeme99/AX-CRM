@@ -211,3 +211,10 @@
 - [수정] 버튼은 서버 `update_quote`와 같은 조건(DRAFT·REJECTED, 또는 APPROVED이면서 ERP 주문 REJECTED)에서만 보인다. 서버 변경 없음.
 - 품목은 MDM 프로젝션에 활성 상태로 있어야 저장된다(서버 422). 품목 검색·단가 자동 채움은 ERP 품목·단가 API 연동 후 과제.
 - 검증: `node --check`, 품목 파싱 단위 확인, 로컬 포털에서 p1이 Deal 전환 → 2품목 견적 작성(3501.5) → 수정(6501.5) → 제출, 형식 오류 안내와 제출 후 [수정] 숨김을 확인했다. 두 번째 품목은 MDM 품목 이벤트로 로컬 DB에만 추가했다.
+
+## 2026-12-13 파트너 Lead 배정 거절
+
+- 결정: 거절하면 Lead 담당자(owner)를 배정한 매니저(`assigned_by`)로 되돌려 바로 재배정할 수 있게 한다.
+- `POST /api/v1/partner/leads/{leadId}/assignments/{assignmentId}/decline`(사유 필수, 1~1000자). 호출자 본인에게 배정된 수락 기한 내 ASSIGNED 건만 DECLINED로 바꾸고 그 외는 409. Lead version이 올라가며, 감사 로그 `PARTNER_LEAD_DECLINED`(사유 포함)와 이벤트 `com.ax.crm.partner.lead.assignment.declined.v1`(사유·복귀 담당자 포함)을 남긴다. 배정 테이블에 사유 컬럼은 추가하지 않았다(감사 로그·이벤트에 보관).
+- 포털 [내 Lead 배정]의 ASSIGNED 건에 [거절](사유 입력)을 추가했다.
+- 검증: e2e 134/134(신규 13건: 사유 없음 400, 다른 파트너 409, 거절 200·DECLINED, 재거절·거절 후 수락 409, 담당자 매니저 복귀, 내 배정 목록 DECLINED, 재배정 201), `cargo test` 37/37, clippy `-D warnings`, `node --check`, 로컬 포털에서 p2 거절 확인.

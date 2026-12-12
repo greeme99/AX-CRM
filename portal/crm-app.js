@@ -291,6 +291,7 @@ views.partner = { menu: '파트너', async draw() {
   ], (v) => api('/partner/deal-registrations', { method: 'POST', body: v }))));
   const assignmentList = card('내 Lead 배정', table(assignments, [['prospectName', '잠재 고객'], ['status', '상태'], ['acceptBy', '수락 기한'], ['acceptedAt', '수락 시각'], ['assignedBy', '배정자']], (r) => r.status !== 'ASSIGNED' ? [] : [
     ['수락', async () => { await api(`/partner/leads/${r.leadId}/assignments/${r.id}/accept`, { method: 'POST' }); await render(current); say('Lead 배정 수락 완료'); }],
+    ['거절', () => ask('Lead 배정 거절', [{ name: 'reason', label: '거절 사유', required: true }], (v) => api(`/partner/leads/${r.leadId}/assignments/${r.id}/decline`, { method: 'POST', body: v }))],
   ]));
   const opened = deals.items.find((d) => d.id === quoteDealId && d.opportunityId);
   if (opened) await showQuotes(opened);

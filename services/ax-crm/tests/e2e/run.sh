@@ -128,6 +128,20 @@ check "my assignments p2 assigned" "$(j "[i['status']+' '+i['prospectName'] for 
 check "dist lead accept p2" "$(call p2 POST /partner/leads/$DL/assignments/$DLA/accept)" 200
 check "my assignments p2 accepted" "$(call p2 GET /partner/lead-assignments)" 200
 check "my assignments p2 accepted status" "$(j "[i['status'] for i in d if i['id']=='$DLA'][0]")" ACCEPTED
+# PRM Lead 배정 거절: 본인 미수락 건만, 사유 필수, Lead 담당자는 배정한 매니저로 복귀 후 재배정 가능
+check "decline lead create" "$(call pmgr POST /leads '' '{"prospectName":"Decline Co","salesOrgCode":"KR01"}')" 201; XL=$(j "d['id']"); XLV=$(j "d['version']")
+check "decline lead assign p1" "$(call pmgr POST /partner/leads/$XL/assign $XLV "{\"assigneeId\":\"p1\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201; XA=$(j "d['assignment']['id']")
+check "decline without reason 400" "$(call p1 POST /partner/leads/$XL/assignments/$XA/decline '' '{}')" 400
+check "decline by other partner 409" "$(call p2 POST /partner/leads/$XL/assignments/$XA/decline '' '{"reason":"not mine"}')" 409
+check "decline p1" "$(call p1 POST /partner/leads/$XL/assignments/$XA/decline '' '{"reason":"no capacity"}')" 200
+check "decline status" "$(j "d['status']")" DECLINED
+check "decline twice 409" "$(call p1 POST /partner/leads/$XL/assignments/$XA/decline '' '{"reason":"again"}')" 409
+check "accept after decline 409" "$(call p1 POST /partner/leads/$XL/assignments/$XA/accept)" 409
+check "decline owner restored" "$(call pmgr GET /leads/$XL)" 200; XLV=$(j "d['version']")
+check "decline owner is manager" "$(j "d['ownerId']")" pmgr
+check "my assignments p1 declined" "$(call p1 GET /partner/lead-assignments)" 200
+check "my assignments p1 declined status" "$(j "[i['status'] for i in d if i['id']=='$XA'][0]")" DECLINED
+check "decline reassign p2" "$(call pmgr POST /partner/leads/$XL/assign $XLV "{\"assigneeId\":\"p2\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201
 # 환율표·다통화 환산 (D4): 저장 시 직전 환율·환율일·KRW 환산액 고정, KRW는 1, 환율 없으면 422
 YDAY=$(date -u -d '-1 day' +%F); TDAY=$(date -u +%F)
 check "fx non-admin 403" "$(call rep PUT /exchange-rates/USD/$YDAY '' '{"rateToKrw":"1350.5"}')" 403

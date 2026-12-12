@@ -197,6 +197,40 @@ paths:
               schema: { $ref: '#/components/schemas/PartnerLeadAssignment' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/partner/leads/{leadId}/assignments/{assignmentId}/decline:
+    parameters:
+      - name: leadId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: assignmentId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [PartnerLeadDistribution]
+      operationId: declinePartnerLeadAssignment
+      description: 호출자에게 배정된 수락 기한 내 미수락(ASSIGNED) 건만 거절할 수 있고, 그 외는 409다. 거절하면 Lead 담당자는 배정한 매니저로 돌아가며 바로 재배정할 수 있다.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        '200':
+          description: 파트너 Lead 배정 거절
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerLeadAssignment' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/partner/opportunities/{opportunityId}/quotes:
     parameters:
       - name: opportunityId

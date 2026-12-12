@@ -476,6 +476,40 @@ pub async fn accept_lead_assignment(
     out(StatusCode::OK, assignment)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeadDeclineInput {
+    reason: String,
+}
+
+/// 본인에게 배정된 미수락 건을 거절한다. Lead 담당자는 배정한 매니저로 되돌려 바로 재배정할 수 있게 한다.
+pub async fn decline_lead_assignment(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path((lead_id, assignment_id)): axum::extract::Path<(Uuid, Uuid)>,
+    Body(input): Body<LeadDeclineInput>,
+) -> ApiResult<Response> {
+    actor.require(DEAL_READERS)?;
+    text("reason", &input.reason, 1, 1000)?;
+    let mut tx = a.pool.begin().await?;
+    let assigned_by: Option<String> = sqlx::query_scalar("update crm.partner_lead_assignments set status='DECLINED' where id=$1 and lead_id=$2 and company_code=$3 and assigned_to=$4 and status='ASSIGNED' and accept_by>now() returning assigned_by")
+        .bind(assignment_id).bind(lead_id).bind(&actor.company_code).bind(&actor.actor_id).fetch_optional(&mut *tx).await?;
+    let Some(assigned_by) = assigned_by else {
+        return Err(problem(409, "Lead assignment cannot be declined"));
+    };
+    sqlx::query("update crm.leads set owner_id=$3,version=version+1,updated_at=now() where id=$1 and company_code=$2")
+        .bind(lead_id).bind(&actor.company_code).bind(&assigned_by).execute(&mut *tx).await?;
+    audit(&mut *tx, &actor, "PARTNER_LEAD_DECLINED", "Lead", lead_id, Some(&input.reason)).await?;
+    event(&mut *tx, "com.ax.crm.partner.lead.assignment.declined.v1", json!({
+        "assignmentId": assignment_id, "leadId": lead_id, "companyCode": actor.company_code,
+        "declinedBy": actor.actor_id, "reason": input.reason, "ownerRestoredTo": assigned_by,
+    })).await?;
+    let assignment: Value = sqlx::query_scalar("select to_jsonb(t) from crm.partner_lead_assignments t where t.id=$1 and t.company_code=$2")
+        .bind(assignment_id).bind(&actor.company_code).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    out(StatusCode::OK, assignment)
+}
+
 /// 본인에게 배정된 파트너 Lead 목록. 수락 기한이 지난 미수락 건은 EXPIRED로 보여준다(저장 값은 재배정 시 갱신).
 pub async fn my_lead_assignments(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
