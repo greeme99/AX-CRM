@@ -34,6 +34,8 @@ const QUOTE_WRITERS: &[&str] = &[
     "crm:sales-manager",
     "crm:admin",
 ];
+const QUOTE_REVIEWERS: &[&str] = &["crm:sales-manager", "crm:admin"];
+const QUOTE_DECISIONS: &[&str] = &["APPROVE", "REJECT"];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -518,6 +520,149 @@ pub async fn list_quotes(
     )
 }
 
+pub async fn submit_quote(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<Response> {
+    actor.require(QUOTE_WRITERS)?;
+    let expected = version(&headers)?;
+    let current: (Uuid, String, String, String) = sqlx::query_as(
+        "select q.opportunity_id,q.status,q.created_by,o.owner_id from crm.partner_quotes q join crm.opportunities o on o.id=q.opportunity_id where q.id=$1 and q.company_code=$2",
+    )
+    .bind(id)
+    .bind(&actor.company_code)
+    .fetch_optional(&a.pool)
+    .await?
+    .ok_or_else(|| problem(404, "Quote not found"))?;
+    find_scoped(
+        &a.pool,
+        "to_jsonb(t)",
+        "opportunities",
+        "Opportunity",
+        current.0,
+        &actor,
+    )
+    .await?;
+    if !manager(&actor) && current.3 != actor.actor_id {
+        return Err(
+            problem(403, "Forbidden").detail("only the opportunity owner can submit a quote")
+        );
+    }
+    if current.1 != "DRAFT" {
+        return Err(problem(409, "Only draft quotes can be submitted"));
+    }
+    let mut tx = a.pool.begin().await?;
+    let updated = sqlx::query("update crm.partner_quotes set status='SUBMITTED',version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3 and status='DRAFT'")
+        .bind(id).bind(&actor.company_code).bind(expected).execute(&mut *tx).await?;
+    conflict(updated.rows_affected(), "Quote")?;
+    audit(
+        &mut *tx,
+        &actor,
+        "PARTNER_QUOTE_SUBMITTED",
+        "PartnerQuote",
+        id,
+        None,
+    )
+    .await?;
+    event(&mut *tx, "com.ax.crm.partner.quote.submitted.v1", json!({
+        "quoteId": id, "opportunityId": current.0, "companyCode": actor.company_code, "submittedBy": actor.actor_id,
+    })).await?;
+    let result: Value = sqlx::query_scalar(&format!(
+        "select {} from crm.partner_quotes q where q.id=$1 and q.company_code=$2",
+        quote_row()
+    ))
+    .bind(id)
+    .bind(&actor.company_code)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    out(StatusCode::OK, result)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuoteReview {
+    decision: String,
+    reason: Option<String>,
+}
+
+impl QuoteReview {
+    fn validate(&self) -> ApiResult<()> {
+        one_of("decision", &self.decision, QUOTE_DECISIONS)?;
+        opt_text("reason", &self.reason, 1000)?;
+        if self.decision == "REJECT" && self.reason.as_deref().is_none_or(|v| v.trim().is_empty()) {
+            return Err(problem(400, "Invalid request").detail("reason is required when rejecting"));
+        }
+        Ok(())
+    }
+}
+
+pub async fn review_quote(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    headers: axum::http::HeaderMap,
+    Body(input): Body<QuoteReview>,
+) -> ApiResult<Response> {
+    actor.require(QUOTE_REVIEWERS)?;
+    input.validate()?;
+    let expected = version(&headers)?;
+    let current: (Uuid, String) = sqlx::query_as(
+        "select opportunity_id,status from crm.partner_quotes where id=$1 and company_code=$2",
+    )
+    .bind(id)
+    .bind(&actor.company_code)
+    .fetch_optional(&a.pool)
+    .await?
+    .ok_or_else(|| problem(404, "Quote not found"))?;
+    find_scoped(
+        &a.pool,
+        "to_jsonb(t)",
+        "opportunities",
+        "Opportunity",
+        current.0,
+        &actor,
+    )
+    .await?;
+    if current.1 != "SUBMITTED" {
+        return Err(problem(409, "Only submitted quotes can be reviewed"));
+    }
+    let status = if input.decision == "APPROVE" {
+        "APPROVED"
+    } else {
+        "REJECTED"
+    };
+    let mut tx = a.pool.begin().await?;
+    let updated = sqlx::query("update crm.partner_quotes set status=$4,version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3 and status='SUBMITTED'")
+        .bind(id).bind(&actor.company_code).bind(expected).bind(status).execute(&mut *tx).await?;
+    conflict(updated.rows_affected(), "Quote")?;
+    audit(
+        &mut *tx,
+        &actor,
+        &format!("PARTNER_QUOTE_{status}"),
+        "PartnerQuote",
+        id,
+        input.reason.as_deref(),
+    )
+    .await?;
+    event(&mut *tx, &format!("com.ax.crm.partner.quote.{}.v1", status.to_ascii_lowercase()), json!({
+        "quoteId": id, "opportunityId": current.0, "companyCode": actor.company_code, "reviewedBy": actor.actor_id,
+        "reason": input.reason,
+    })).await?;
+    let result: Value = sqlx::query_scalar(&format!(
+        "select {} from crm.partner_quotes q where q.id=$1 and q.company_code=$2",
+        quote_row()
+    ))
+    .bind(id)
+    .bind(&actor.company_code)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    out(StatusCode::OK, result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -590,6 +735,22 @@ mod tests {
                 quantity: "1".into(),
                 unit_price: "1000".into()
             }],
+        }
+        .validate()
+        .is_ok());
+    }
+
+    #[test]
+    fn quote_review_requires_reason_on_rejection() {
+        assert!(QuoteReview {
+            decision: "REJECT".into(),
+            reason: None
+        }
+        .validate()
+        .is_err());
+        assert!(QuoteReview {
+            decision: "APPROVE".into(),
+            reason: None
         }
         .validate()
         .is_ok());
