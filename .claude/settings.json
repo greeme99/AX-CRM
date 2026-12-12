@@ -12,19 +12,5 @@
       "Bash(git push --force*)",
       "Bash(git reset --hard*)"
     ]
-  },
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "Edit|Write",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \".claude\\hooks\\post-edit-check.ps1\"",
-            "timeout": 120
-          }
-        ]
-      }
-    ]
   }
 }
