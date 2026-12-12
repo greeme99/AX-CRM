@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     auth::Actor,
-    db::{amount, audit, currency, event, new_id, one_of, opt_text, text, version},
+    db::{amount, audit, camel, currency, event, new_id, one_of, opt_text, text, version},
     fx, policy,
     problem::{problem, ApiResult, Body},
     sales::{conflict, find, find_scoped, out, page, require_customer_scope, Q},
@@ -98,6 +98,16 @@ fn scope(actor: &Actor, input: &DealRegistrationInput) -> ApiResult<()> {
 /// ponytail: 제품군 기준은 MDM 제품군 계약 이후 product_id 비교를 대체한다.
 const PROTECTED_OVERLAP: &str = "d2.company_code=t.company_code and d2.id<>t.id and d2.submitted_by<>t.submitted_by and d2.status in ('APPROVED','CONVERTED') and d2.protection_until >= current_date and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name)) and (t.product_id is null or d2.product_id is null or d2.product_id=t.product_id)";
 
+/// 중복 후보 수는 다른 파트너의 등록 여부를 드러내므로 매니저·관리자에게만 보인다.
+fn redact(actor: &Actor, mut row: Value) -> Value {
+    if !manager(actor) {
+        if let Some(map) = row.as_object_mut() {
+            map.insert("duplicate_candidate_count".into(), Value::Null);
+        }
+    }
+    row
+}
+
 fn row() -> String {
     format!("to_jsonb(t) || jsonb_build_object('duplicate_candidate_count', (select count(*) from crm.partner_deal_registrations d2 where d2.company_code=t.company_code and d2.id<>t.id and d2.status in ('SUBMITTED','UNDER_REVIEW','APPROVED') and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name)))) || jsonb_build_object('protected_conflict_count', (select count(*) from crm.partner_deal_registrations d2 where {PROTECTED_OVERLAP}))")
 }
@@ -133,7 +143,7 @@ pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Respons
         .await?;
     out(
         StatusCode::OK,
-        json!({"items": items, "page": page_no, "size": size, "total": total}),
+        json!({"items": camel(Value::Array(items.into_iter().map(|row| redact(&actor, row)).collect())), "page": page_no, "size": size, "total": total}),
     )
 }
 
@@ -177,7 +187,7 @@ pub async fn create(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    out(StatusCode::CREATED, result)
+    out(StatusCode::CREATED, redact(&actor, result))
 }
 
 #[derive(Deserialize)]
@@ -195,6 +205,11 @@ impl DealReview {
         match self.decision.as_str() {
             "APPROVE" if self.protection_until.is_none() => Err(problem(400, "Invalid request")
                 .detail("protectionUntil is required when approving")),
+            // 보호기간 만료 판정(current_date)과 같은 UTC 날짜 기준으로 과거 날짜를 거부한다.
+            "APPROVE" if self.protection_until < Some(Utc::now().date_naive()) => {
+                Err(problem(400, "Invalid request")
+                    .detail("protectionUntil must not be in the past"))
+            }
             "REJECT" | "CONFLICT" if self.reason.as_deref().is_none_or(|v| v.trim().is_empty()) => {
                 Err(problem(400, "Invalid request")
                     .detail("reason is required when rejecting or marking conflict"))
@@ -246,8 +261,12 @@ pub async fn review(
         _ => "CONFLICT",
     };
     let mut tx = a.pool.begin().await?;
-    // ponytail: 겹치는 두 건을 동시에 승인하는 경합은 막지 않는다. 필요해지면 고객 단위 advisory lock을 추가한다.
     if status == "APPROVED" {
+        // 겹침 판정이 고객 ID 또는 이름이라 고객 단위 키로는 빠짐없이 묶을 수 없어, 회사 단위로 승인을 직렬화한다.
+        sqlx::query("select pg_advisory_xact_lock(hashtext('crm.partner-deal-approve:' || $1))")
+            .bind(&actor.company_code)
+            .execute(&mut *tx)
+            .await?;
         let overlapped: bool = sqlx::query_scalar(&format!("select exists (select 1 from crm.partner_deal_registrations t join crm.partner_deal_registrations d2 on {PROTECTED_OVERLAP} where t.id=$1 and t.company_code=$2)"))
             .bind(id).bind(&actor.company_code).fetch_one(&mut *tx).await?;
         if overlapped {
@@ -357,7 +376,7 @@ pub async fn convert(
     tx.commit().await?;
     out(
         StatusCode::OK,
-        json!({"dealRegistration": deal, "opportunity": opportunity}),
+        json!({"dealRegistration": redact(&actor, deal), "opportunity": opportunity}),
     )
 }
 
@@ -1059,6 +1078,18 @@ mod tests {
         assert!(can_review_deal(&admin, Some("KR02"), None));
         let scoped_partner = actor("p2", &["crm:partner-sales"], &["KR02"]);
         assert!(!can_review_deal(&scoped_partner, Some("KR02"), None));
+    }
+
+    #[test]
+    fn review_rejects_past_protection() {
+        let review = |protection_until| DealReview {
+            decision: "APPROVE".into(),
+            reason: None,
+            protection_until,
+        };
+        let today = Utc::now().date_naive();
+        assert!(review(Some(today)).validate().is_ok());
+        assert!(review(today.pred_opt()).validate().is_err());
     }
 
     #[test]

@@ -163,3 +163,11 @@
 - `portal/crm.html`·`crm-app.js`에 [환율] 메뉴(기준정보 > 환율 관리)를 추가했다. 전 역할 조회, `crm:admin`만 등록·수정 버튼이 보이며 `PUT /api/v1/exchange-rates/{currency}/{rateDate}`를 호출한다.
 - Opportunity 목록에 환율·환율일·KRW 환산 열을 추가했다. Opportunity 등록·Lead 전환에서 환율 미등록 422가 나면 관리자 등록을 요청하는 한국어 안내로 바꿔 보여준다.
 - 검증: `node --check`(ES module) 통과, HTML 파싱 통과, 화면이 쓰는 API 필드·422 제목이 e2e 검증값과 일치함을 대조했다. 실 로그인 화면 확인은 로컬 Keycloak(T4·T5) 부재로 미실행.
+
+## 2026-12-12 PRM 정확성 보정
+
+- Deal Registration `review` APPROVE는 `protectionUntil`이 오늘(UTC)보다 과거면 400으로 거부한다. 이에 따라 e2e의 "만료된 보호" 시나리오는 "과거 보호기간 승인 400"으로 바꿨다(만료 판정 SQL은 변경 없음).
+- `duplicateCandidateCount`는 다른 파트너 등록 여부를 드러내므로 매니저·관리자에게만 값을 주고 그 외 역할은 null로 응답한다(목록·등록·전환).
+- 겹침 판정이 고객 ID 또는 이름이라 고객 단위 키로 묶을 수 없어, APPROVE를 회사 단위 `pg_advisory_xact_lock`으로 직렬화해 동시 승인 경합을 막았다.
+- Deal 목록 항목이 snake_case로 나가던 문제를 고쳤다(`camel`이 중첩 배열을 변환하지 않음). 견적 목록·이력·라인과 전환 응답의 중첩 객체에도 같은 문제가 남아 있다(후속).
+- 검증: e2e 102/102(수정 전 3건 실패), `cargo test` 37/37, clippy `-D warnings`, `prm.rs` rustfmt check 통과. 동시 승인 경합은 e2e로 재현하지 않았다.
