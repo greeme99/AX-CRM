@@ -548,6 +548,7 @@ pub async fn list_quotes(
     State(a): State<App>,
     actor: Actor,
     axum::extract::Path(opportunity_id): axum::extract::Path<Uuid>,
+    q: Q,
 ) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
     let opportunity = find_scoped(
@@ -560,11 +561,15 @@ pub async fn list_quotes(
     )
     .await?;
     quote_access(&actor, &opportunity)?;
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select {} from crm.partner_quotes q where q.company_code=$1 and q.opportunity_id=$2 order by q.created_at desc", quote_row()))
-        .bind(&actor.company_code).bind(opportunity_id).fetch_all(&a.pool).await?;
+    let (page_no, size) = page(&q.0);
+    let offset = (page_no - 1) * size;
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select {} from crm.partner_quotes q where q.company_code=$1 and q.opportunity_id=$2 order by q.created_at desc limit $3 offset $4", quote_row()))
+        .bind(&actor.company_code).bind(opportunity_id).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar("select count(*) from crm.partner_quotes where company_code=$1 and opportunity_id=$2")
+        .bind(&actor.company_code).bind(opportunity_id).fetch_one(&a.pool).await?;
     out(
         StatusCode::OK,
-        json!({"items": items, "total": items.len()}),
+        json!({"items": items, "page": page_no, "size": size, "total": total}),
     )
 }
 
