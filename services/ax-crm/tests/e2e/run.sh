@@ -105,6 +105,7 @@ check "deal p2 unprotected approve" "$(call pmgr POST /partner/deal-registration
 # PRM Lead 수락 기한: 기한이 지난 미수락 배정은 재배정을 막지 않음
 check "dist lead create" "$(call pmgr POST /leads '' '{"prospectName":"Dist Co","salesOrgCode":"KR01"}')" 201; DL=$(j "d['id']"); DLV=$(j "d['version']")
 check "dist lead assign p1" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p1\",\"acceptBy\":\"$(date -u -d '+2 sec' +%FT%TZ)\"}")" 201; DLV=$(j "d['lead']['version']")
+check "nested camel assignment" "$(j "d['assignment'].get('assignedTo')+' '+d['lead'].get('ownerId')")" "p1 p1"
 sleep 3
 check "dist lead reassign after expiry" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p2\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201
 # 환율표·다통화 환산 (D4): 저장 시 직전 환율·환율일·KRW 환산액 고정, KRW는 1, 환율 없으면 422
@@ -133,6 +134,9 @@ FXI=0193a000-0000-7000-8000-0000000000f1
 check "fx item event" "$(call admin POST /internal/events '' "{\"specversion\":\"1.0\",\"id\":\"$(python -c 'import uuid;print(uuid.uuid4())')\",\"source\":\"/domains/mdm\",\"type\":\"com.ax.mdm.item.created.v1\",\"time\":\"2026-12-10T10:00:00Z\",\"datacontenttype\":\"application/json\",\"data\":{\"companyCode\":\"C100\",\"id\":\"$FXI\",\"itemCode\":\"FX-ITEM\",\"status\":\"ACTIVE\"}}")" 200
 check "quote usd create" "$(call rep POST /partner/opportunities/$FO/quotes '' "{\"currency\":\"USD\",\"lines\":[{\"itemId\":\"$FXI\",\"quantity\":\"2\",\"unitPrice\":\"10.5\"}]}")" 201
 check "quote usd fixed" "$(j "d['fxRate']+' '+d['fxRateDate']+' '+d['totalAmountKrw']")" "1400.000000 $TDAY 29400.0000"
+check "nested camel quote lines" "$(j "d['lines'][0].get('itemId')")" "$FXI"
+check "quote list" "$(call rep GET /partner/opportunities/$FO/quotes)" 200
+check "nested camel quote list" "$(j "d['items'][0].get('totalAmountKrw')")" 29400.0000
 check "quote no rate 422" "$(call rep POST /partner/opportunities/$FO/quotes '' "{\"currency\":\"EUR\",\"lines\":[{\"itemId\":\"$FXI\",\"quantity\":\"1\",\"unitPrice\":\"1\"}]}")" 422
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]
