@@ -21,7 +21,7 @@ for entry in [("rep", "C100", ["crm:sales-representative"]), ("mgr", "C100", ["c
     ("p1", "C100", ["crm:partner-sales"], ["KR01"]), ("p2", "C100", ["crm:partner-sales"], ["KR01"]),
     ("pmgr", "C100", ["crm:sales-manager"], ["KR01"])]:
     name, company, roles, *orgs = entry
-    open(f"{out}/{name}.tok", "w").write(token(name, company, roles, orgs[0] if orgs else ()))
+    open(f"{out}/{name}.tok", "w").write(token(name, company, roles, orgs[0] if orgs else ["KR01"]))
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
         body = json.dumps(JWKS).encode()

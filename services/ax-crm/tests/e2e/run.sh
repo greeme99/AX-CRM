@@ -10,13 +10,15 @@ call() { # who method path [version] [body]
 check() { if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "PASS $1 ($2)"; else FAIL=$((FAIL+1)); echo "FAIL $1 expected $3 got $2 :: $(head -c 300 "$D/body.json")"; fi; }
 j() { python -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));print(eval(sys.argv[2]))" "$D/body.json" "$1"; }
 CUST=0193a000-0000-7000-8000-000000000001
+# 데이터 범위 시드: 테스트 거래처를 KR01 영업조직 계층에 등록 (토큰 기본 범위 KR01)
+check "seed hierarchy" "$(call admin POST /accounts/hierarchy '' "{\"erpCustomerId\":\"$CUST\",\"level\":\"HQ\",\"salesOrgCode\":\"KR01\"}")" 201
 
 check health "$(curl -s -o /dev/null -w '%{http_code}' $B/health)" 200
 check ready "$(curl -s -o /dev/null -w '%{http_code}' $B/health/ready)" 200
 check "no token 401" "$(curl -s -o "$D/body.json" -w '%{http_code}' $B/leads)" 401
 check "problem+json type" "$(curl -s -D - -o /dev/null $B/leads | grep -i '^content-type' | tr -d '\r' | awk '{print $2}')" application/problem+json
 check "non-crm role read 403" "$(call none GET /leads)" 403
-check "lead create 201" "$(call rep POST /leads '' '{"prospectName":"Acme","contactName":"Kim","email":"kim@acme.test","source":"web"}')" 201
+check "lead create 201" "$(call rep POST /leads '' '{"prospectName":"Acme","salesOrgCode":"KR01","contactName":"Kim","email":"kim@acme.test","source":"web"}')" 201
 LEAD=$(j "d['id']"); V=$(j "d['version']")
 check "lead camelCase" "$(j "'prospectName' in d")" True
 check "viewer write 403" "$(call viewer POST /leads '' '{"prospectName":"X"}')" 403
@@ -34,7 +36,7 @@ check "rep stage change 403" "$(call rep POST /opportunities/$OPP/stage "$OV" '{
 for s in DISCOVERY PROPOSAL NEGOTIATION WON; do check "stage $s" "$(call mgr POST /opportunities/$OPP/stage "$OV" "{\"stage\":\"$s\"}")" 200; OV=$(j "d['version']"); done
 check "quotation handoff rejected 400 (D2)" "$(call mgr POST /opportunities/$OPP/handoff "$OV" '{"handoffType":"QUOTATION"}')" 400
 check "handoff 202" "$(call mgr POST /opportunities/$OPP/handoff "$OV" '{"handoffType":"SALES_ORDER"}')" 202
-check "contact create" "$(call agent POST /contacts '' "{\"erpCustomerId\":\"$CUST\",\"fullName\":\"Lee\",\"email\":\"lee@acme.test\"}")" 201
+check "contact create" "$(call agent POST /contacts '' "{\"erpCustomerId\":\"$CUST\",\"fullName\":\"Lee\",\"salesOrgCode\":\"KR01\",\"email\":\"lee@acme.test\"}")" 201
 CON=$(j "d['id']")
 check "interaction" "$(call agent POST /interactions '' "{\"contactId\":\"$CON\",\"erpCustomerId\":\"$CUST\",\"channel\":\"PHONE\",\"subject\":\"Inquiry\",\"content\":\"Late delivery\",\"occurredAt\":\"2026-12-10T09:00:00Z\"}")" 201
 check "timeline" "$(call viewer GET /accounts/$CUST/timeline)" 200
@@ -74,14 +76,14 @@ check "outbox relay" "$(call admin POST /internal/outbox/relay)" 200
 check "relay delivered >0" "$(j "d['delivered']>0")" True
 # 멱등 재전송: 같은 키·같은 본문은 같은 응답 재생
 K=$(python -c 'import uuid;print(uuid.uuid4())')
-A=$(curl -s -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $K" -H 'Content-Type: application/json' -d '{"prospectName":"Replay"}')
-Bv=$(curl -s -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $K" -H 'Content-Type: application/json' -d '{"prospectName":"Replay"}')
+A=$(curl -s -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $K" -H 'Content-Type: application/json' -d '{"prospectName":"Replay","salesOrgCode":"KR01"}')
+Bv=$(curl -s -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $K" -H 'Content-Type: application/json' -d '{"prospectName":"Replay","salesOrgCode":"KR01"}')
 check "idempotent replay same body" "$([ "$A" = "$Bv" ] && echo same || echo diff)" same
-check "idempotency conflict 409" "$(curl -s -o "$D/body.json" -w '%{http_code}' -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $K" -H 'Content-Type: application/json' -d '{"prospectName":"Other"}')" 409
+check "idempotency conflict 409" "$(curl -s -o "$D/body.json" -w '%{http_code}' -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $K" -H 'Content-Type: application/json' -d '{"prospectName":"Other","salesOrgCode":"KR01"}')" 409
 check "portal served" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13003/crm.html)" 200
 check "root redirect" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13003/)" 307
 check "api on web port" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13003/api/v1/health)" 200
-printf '{"prospectName":"한글 고객","source":"전시회"}' > "$D/utf8.json"
+printf '{"prospectName":"한글 고객","salesOrgCode":"KR01","source":"전시회"}' > "$D/utf8.json"
 check "utf8 body" "$(curl -s -o "$D/body.json" -w '%{http_code}' -X POST $B/leads -H "Authorization: Bearer $(tok rep)" -H "Idempotency-Key: $(python -c 'import uuid;print(uuid.uuid4())')" -H 'Content-Type: application/json; charset=utf-8' --data-binary @"$D/utf8.json")" 201
 check "utf8 roundtrip" "$(python -c "import json;print(json.load(open('$D/body.json',encoding='utf-8'))['prospectName']=='한글 고객')")" True
 # PRM 선점 보호: 다른 등록자의 보호 중 건과 겹치면 승인 차단, 만료된 보호는 차단하지 않음
