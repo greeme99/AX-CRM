@@ -114,3 +114,4 @@
 - PRM Quote 라인의 수량·단가 계약을 런타임 금액 검증과 일치시켰다. 정수부 1~14자리와 소수부 최대 4자리 형식을 요청·응답에 동일하게 적용한다.
 - PRM Quote 수량은 DB 제약(`quantity > 0`)과 동일하게 0·0.0000을 애플리케이션 검증에서 거부한다. 단가 0은 허용한다.
 - PRM Quote 응답의 ERP Projection 필드(`orderStatus`, `erpOrderId`, `orderUpdatedAt`, `orderRejectionCode`, `orderRejectionReason`)를 OpenAPI 필수 응답 필드로 명시했다. 값이 없을 수 있는 필드는 nullable로 유지한다.
+- PRM Quote 응답의 `lines` 배열에 `minItems: 1`, `maxItems: 50`을 명시해 생성·수정 검증과 동일하게 했다.
