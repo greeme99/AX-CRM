@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::{
     auth::Actor,
     db::{amount, audit, currency, event, new_id, one_of, opt_text, text, version},
+    policy,
     problem::{problem, ApiResult, Body},
     sales::{conflict, find, find_scoped, out, page, require_customer_scope, Q},
     App,
@@ -661,6 +662,83 @@ pub async fn review_quote(
     .await?;
     tx.commit().await?;
     out(StatusCode::OK, result)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuoteHandoffInput {
+    note: Option<String>,
+}
+
+pub async fn request_quote_handoff(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    headers: axum::http::HeaderMap,
+    Body(input): Body<QuoteHandoffInput>,
+) -> ApiResult<Response> {
+    actor.require(QUOTE_REVIEWERS)?;
+    opt_text("note", &input.note, 500)?;
+    let expected = version(&headers)?;
+    let current: (Uuid, String, String, Option<Uuid>, String) = sqlx::query_as(
+        "select q.opportunity_id,q.status,o.stage::text,o.erp_customer_id,o.handoff_status::text from crm.partner_quotes q join crm.opportunities o on o.id=q.opportunity_id where q.id=$1 and q.company_code=$2",
+    )
+    .bind(id)
+    .bind(&actor.company_code)
+    .fetch_optional(&a.pool)
+    .await?
+    .ok_or_else(|| problem(404, "Quote not found"))?;
+    find_scoped(
+        &a.pool,
+        "to_jsonb(t)",
+        "opportunities",
+        "Opportunity",
+        current.0,
+        &actor,
+    )
+    .await?;
+    if current.1 != "APPROVED" {
+        return Err(problem(409, "Only approved quotes can request ERP handoff"));
+    }
+    let customer = current.3.map(|value| value.to_string());
+    if let Some(reason) =
+        policy::assert_handoff(current.2.as_str(), customer.as_deref(), current.4.as_str())
+    {
+        return Err(problem(409, "ERP Handoff blocked").detail(reason));
+    }
+    let handoff_id = new_id();
+    let correlation = new_id();
+    let mut tx = a.pool.begin().await?;
+    let updated = sqlx::query("update crm.opportunities set handoff_status='PENDING',version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(current.0).bind(&actor.company_code).bind(expected).execute(&mut *tx).await?;
+    conflict(updated.rows_affected(), "Opportunity")?;
+    sqlx::query("insert into crm.external_handoffs(id,company_code,opportunity_id,handoff_type,correlation_id) values($1,$2,$3,'SALES_ORDER'::crm.\"HandoffType\",$4)")
+        .bind(handoff_id).bind(&actor.company_code).bind(current.0).bind(correlation).execute(&mut *tx).await?;
+    audit(
+        &mut *tx,
+        &actor,
+        "ERP_HANDOFF_REQUESTED_FROM_QUOTE",
+        "PartnerQuote",
+        id,
+        input.note.as_deref(),
+    )
+    .await?;
+    let handoff = find(
+        &mut *tx,
+        "to_jsonb(t)",
+        "external_handoffs",
+        "Handoff",
+        handoff_id,
+        &actor.company_code,
+    )
+    .await?;
+    event(&mut *tx, "com.ax.crm.erp-handoff.requested.v1", json!({
+        "handoffId": handoff_id, "correlationId": correlation, "quoteId": id, "opportunityId": current.0,
+        "erpCustomerId": current.3, "handoffType": "SALES_ORDER", "requestedAt": handoff.get("requested_at"),
+        "companyCode": actor.company_code,
+    })).await?;
+    tx.commit().await?;
+    out(StatusCode::ACCEPTED, handoff)
 }
 
 #[cfg(test)]
