@@ -93,3 +93,8 @@
 - 공용 `ax-common.js` 로그아웃 `id_token_hint`와 공통 CSS는 AX-Platform 작업 트리에 미커밋 상태로 남아 있어, 외부 저장소 소유 변경을 보존하기 위해 pull·merge하지 않았다.
 - AX-Platform 공용 Event Schema는 R4 필드를 포함하지만 `handoffType` 선택값 범위가 CRM 정본의 `SALES_ORDER` 전용 계약과 달라 담당자 정합화가 필요하다.
 - 검증: 원격 fetch 성공, `cargo test` 26/26, `cargo build`, 양 portal JavaScript `node --check`, `git diff --check` 통과. 실 Keycloak·공유 DB·ERP/QMS/Archive T5는 외부 선행 조건 대기다.
+
+## 2026-12-12 메인 PC 통합 실행 요구서
+
+- 메인 PC의 AX-EP Portal·AX-Platform·AX-IMP·Keycloak·공유 PostgreSQL·ERP·QMS·Archive 담당 작업과 완료 증적을 `domains/core/main-pc-ep-integration-request.md`에 정리했다.
+- 요구서는 AX-CRM 외부 소유 파일·realm·공유 DB를 직접 수정하지 않고, R1~R4와 T5를 담당 조직이 실행·회신하는 절차로 구성했다.
