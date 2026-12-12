@@ -87,3 +87,10 @@
 - CRM Web에 2단 네이비 헤더, CRM 좌측 업무 메뉴, 밝은 캔버스와 상태 KPI 카드 스타일을 적용했다. Lead·Opportunity API와 브라우저 세션 토큰 보관 방식은 변경하지 않았다.
 - `pnpm --filter @ax/crm-web typecheck`, 프로덕션 빌드, Learning Loop, 포트 3003 렌더링을 확인했다. Ponytail 검토 결과 신규 의존성·공용 추상화 없이 기존 앱 범위만 바꾼 최소 변경이므로 `Lean already. Ship.`으로 판정했다.
 - 이번 CRM 변경은 Web 레이아웃·CSS에 한정한다. API 프록시, Lead·Opportunity 업무, OIDC 토큰 세션 보관, Event·DB·도메인 계약은 변경하지 않는다.
+
+## 2026-12-12 PRM Quote 초안 증분
+
+- 승인된 Opportunity에 파트너가 Quote 초안과 라인 항목을 등록·조회할 수 있도록 `partner_quotes`와 `partner_quote_lines`를 추가했다.
+- Quote는 CRM의 초안·버전 경계만 관리한다. 표준가격 계산, 재고·여신 확인, ERP 수주 생성은 ERP 연계 증분으로 분리했다.
+- 파트너 사용자는 Opportunity 소유자만 등록할 수 있고, 관리자·영업관리자는 범위 내 Opportunity를 대신 등록할 수 있다. 모든 조회는 회사·JWT 데이터 범위를 적용한다.
+- `com.ax.crm.partner.quote.draft.created.v1` Outbox 이벤트와 감사 이력을 기록한다.

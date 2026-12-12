@@ -18,6 +18,7 @@ tags:
   - name: Insights
   - name: PartnerDealRegistrations
   - name: PartnerLeadDistribution
+  - name: PartnerQuotes
 
 paths:
   /api/v1/partner/deal-registrations:
@@ -134,6 +135,40 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PartnerLeadAssignment' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/opportunities/{opportunityId}/quotes:
+    parameters:
+      - name: opportunityId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [PartnerQuotes]
+      operationId: listPartnerQuotes
+      responses:
+        '200':
+          description: Opportunity의 Quote 초안 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerQuotePage' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [PartnerQuotes]
+      operationId: createPartnerQuoteDraft
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePartnerQuoteDraft' }
+      responses:
+        '201':
+          description: Quote 초안 등록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerQuote' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/leads:
@@ -1001,6 +1036,55 @@ components:
       properties:
         assignment: { $ref: '#/components/schemas/PartnerLeadAssignment' }
         lead: { $ref: '#/components/schemas/Lead' }
+    PartnerQuoteLine:
+      type: object
+      required: [id, quoteId, lineNo, itemId, quantity, unitPrice, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        quoteId: { type: string, format: uuid }
+        lineNo: { type: integer, minimum: 1 }
+        itemId: { type: string, format: uuid }
+        quantity: { type: string, pattern: '^[0-9]+(\\.[0-9]{1,4})?$' }
+        unitPrice: { type: string, pattern: '^[0-9]+(\\.[0-9]{1,4})?$' }
+        createdAt: { type: string, format: date-time }
+    PartnerQuote:
+      type: object
+      required: [id, companyCode, opportunityId, createdBy, status, currency, version, lines, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        opportunityId: { type: string, format: uuid }
+        createdBy: { type: string }
+        status: { type: string, enum: [DRAFT, SUBMITTED] }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+        version: { type: integer }
+        lines: { type: array, items: { $ref: '#/components/schemas/PartnerQuoteLine' } }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CreatePartnerQuoteDraft:
+      type: object
+      required: [lines]
+      properties:
+        currency: { type: string, pattern: '^[A-Z]{3}$', default: KRW }
+        notes: { type: string, maxLength: 2000 }
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            required: [itemId, quantity, unitPrice]
+            properties:
+              itemId: { type: string, format: uuid }
+              quantity: { type: string }
+              unitPrice: { type: string }
+    PartnerQuotePage:
+      type: object
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/PartnerQuote' } }
+        total: { type: integer }
     Lead:
       type: object
       required: [id, companyCode, prospectName, status, ownerId, version, createdAt]
