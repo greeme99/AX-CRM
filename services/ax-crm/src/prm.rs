@@ -98,11 +98,12 @@ fn scope(actor: &Actor, input: &DealRegistrationInput) -> ApiResult<()> {
 /// ponytail: 제품군 기준은 MDM 제품군 계약 이후 product_id 비교를 대체한다.
 const PROTECTED_OVERLAP: &str = "d2.company_code=t.company_code and d2.id<>t.id and d2.submitted_by<>t.submitted_by and d2.status in ('APPROVED','CONVERTED') and d2.protection_until >= current_date and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name)) and (t.product_id is null or d2.product_id is null or d2.product_id=t.product_id)";
 
-/// 중복 후보 수는 다른 파트너의 등록 여부를 드러내므로 매니저·관리자에게만 보인다.
+/// 중복 후보 수·선점 충돌 수는 다른 파트너의 등록 여부를 드러내므로 매니저·관리자에게만 보인다.
 fn redact(actor: &Actor, mut row: Value) -> Value {
     if !manager(actor) {
         if let Some(map) = row.as_object_mut() {
             map.insert("duplicate_candidate_count".into(), Value::Null);
+            map.insert("protected_conflict_count".into(), Value::Null);
         }
     }
     row
@@ -473,6 +474,14 @@ pub async fn accept_lead_assignment(
         .bind(assignment_id).bind(&actor.company_code).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     out(StatusCode::OK, assignment)
+}
+
+/// 본인에게 배정된 파트너 Lead 목록. 수락 기한이 지난 미수락 건은 EXPIRED로 보여준다(저장 값은 재배정 시 갱신).
+pub async fn my_lead_assignments(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+    actor.require(DEAL_READERS)?;
+    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) || jsonb_build_object('status', case when t.status='ASSIGNED' and t.accept_by<=now() then 'EXPIRED' else t.status end, 'prospect_name', l.prospect_name, 'lead_status', l.status) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where t.company_code=$1 and t.assigned_to=$2 order by t.created_at desc limit 200")
+        .bind(&actor.company_code).bind(&actor.actor_id).fetch_all(&a.pool).await?;
+    out(StatusCode::OK, camel(Value::Array(items)))
 }
 
 #[derive(Deserialize)]
