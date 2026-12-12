@@ -149,3 +149,11 @@
 - `.github/workflows/ax-crm-ci.yml`: PR·main push마다 `cargo clippy --all-targets -- -D warnings` → `cargo test` → Postgres 서비스 컨테이너 + 임시 JWKS로 `tests/e2e/run.sh`를 실행한다.
 - `run.sh`는 실패가 1건이라도 있으면 비정상 종료한다(CI 실패 감지).
 - 로컬 검증: workflow의 E2E 단계 명령을 그대로 실행해 clippy 경고 0, `cargo test` 35/35, e2e 75/75, 서비스 중단 시 exit 1을 확인했다. GitHub 러너 실행은 PR에서 확인한다.
+
+## 2026-12-12 환율표·다통화 환산 (D4)
+
+- 결정: 저장일 환율이 없으면 직전 날짜 환율을 쓰고(과거 환율도 없으면 422), 적용 대상은 Opportunity와 파트너 견적이다. Deal Registration은 Opportunity로 전환될 때 고정된다.
+- `crm.exchange_rates`(회사·통화·일자, `rate_to_krw` > 0, KRW 제외)와 `GET /api/v1/exchange-rates`, `crm:admin` 전용 `PUT /api/v1/exchange-rates/{currency}/{rateDate}`(등록·갱신, 감사 로그)를 추가했다.
+- Opportunity(생성·리드 전환·Deal 전환·금액/통화 수정)와 파트너 견적(작성·수정) 저장 트랜잭션에서 `fx_rate`·`fx_rate_date`·KRW 환산액(`expected_amount_krw`, `total_amount_krw`, 소수 4자리 반올림)을 고정한다. KRW는 환율 1. 이름 등 다른 필드만 수정하면 환율은 유지된다.
+- 기존 행은 환율 미고정(NULL)으로 남고 다음 금액·통화 저장 때 고정된다. Opportunity 생성·수정은 환율 고정과 원자성을 위해 트랜잭션으로 바꿨다.
+- 검증: e2e 환율 시나리오 24건 추가(수정 전 17건 실패 → 전체 99/99 통과), `cargo test` 36/36, clippy `-D warnings` 통과.
