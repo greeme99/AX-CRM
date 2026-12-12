@@ -1207,7 +1207,7 @@ components:
         currency: { type: string, pattern: '^[A-Z]{3}$' }
         notes: { type: [string, 'null'], maxLength: 2000 }
         version: { type: integer }
-        lines: { type: array, items: { $ref: '#/components/schemas/PartnerQuoteLine' } }
+        lines: { type: array, minItems: 1, maxItems: 50, items: { $ref: '#/components/schemas/PartnerQuoteLine' } }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         orderStatus: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
