@@ -56,4 +56,5 @@ AX-Platform 원격 `@ax/event-schema` 0.9.0의 `mdm-events.ts`에 `partner.creat
 | CRM 매핑 | `id→erpCustomerId`, `partnerCode→customerCode`, `partnerName→customerName`, CUSTOMER 역할의 `currency`, 활성 CUSTOMER 역할이 없으면 무시 |
 | ERP 고유 속성 | 여신·ERP 상태는 기존 `com.ax.erp.customer.updated.v1`로 계속 수신 |
 
-미결: ERP `POST /customers` 직접 생성 경로 정리, 기존 dev 고객 1건(ERP ID ≠ MDM ID) 재정렬.
+- ERP `POST /customers` 직접 생성: 기본 경로는 MDM이며, 직접 생성 경로는 예외용으로 유지한다(사용자 결정). 직접 생성 고객은 MDM ID와 연결되지 않으므로 CRM은 ERP `customer.updated.v1`로만 받는다.
+- 기존 dev 고객 `CUST-E2E-001`은 ERP·CRM 참조(ERP 수주 10, CRM 8개 테이블 35행)를 MDM 거래처 ID로 재정렬했다(2026-12-12). `scripts/verify-master-sync.sh`에 MDM=ERP=CRM ID 일치 검사를 추가했다.
