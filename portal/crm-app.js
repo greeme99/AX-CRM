@@ -234,6 +234,22 @@ const overlapHint = (request) => request.catch((err) => {
   throw /overlaps an active partner protection/.test(err.message) ? new Error('다른 파트너의 보호 중 건과 겹쳐 승인할 수 없습니다. 반려 또는 충돌로 처리하세요') : err;
 });
 
+// 견적 품목은 한 줄에 '품목ID, 수량, 단가' 하나씩 입력한다(쉼표·공백 구분, 1~50줄은 서버가 검증).
+// ponytail: 품목 ID 직접 입력. 품목 검색·단가 자동 채움은 ERP 품목·단가 API 연동 시 확장.
+const parseLines = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean).map((l, i) => {
+  const [itemId, quantity, unitPrice, extra] = l.split(/[\s,]+/);
+  if (!unitPrice || extra) throw new Error(`품목 ${i + 1}번째 줄: '품목ID, 수량, 단가' 형식으로 입력하세요 (단가에 천 단위 쉼표 제외)`);
+  return { itemId, quantity, unitPrice };
+});
+const quoteFields = (q = {}) => [
+  { name: 'currency', label: '통화', value: q.currency || 'KRW', required: true },
+  { name: 'lines', label: "품목 (한 줄에 '품목ID, 수량, 단가')", multiline: true, required: true, value: (q.lines || []).map((l) => `${l.itemId}, ${l.quantity}, ${l.unitPrice}`).join('\n') },
+  { name: 'notes', label: '메모', multiline: true, value: q.notes || '' },
+];
+const quoteBody = ({ lines, ...v }) => ({ ...v, lines: parseLines(lines) });
+// 서버 update_quote와 같은 수정 가능 조건: 초안·반려, 또는 승인 후 ERP 주문 반려.
+const quoteEditable = (q) => ['DRAFT', 'REJECTED'].includes(q.status) || (q.status === 'APPROVED' && q.orderStatus === 'REJECTED');
+
 let quoteDealId = null; // 대화상자 처리 후 화면을 다시 그려도 열려 있던 견적 패널을 유지한다.
 views.partner = { menu: '파트너', async draw() {
   const [deals, assignments] = await Promise.all([api('/partner/deal-registrations?size=100'), api('/partner/lead-assignments')]);
@@ -249,6 +265,7 @@ views.partner = { menu: '파트너', async draw() {
     };
     quotes.replaceChildren(card(`견적 · ${deal.prospectName}`, el('div', {}, table(rows, [['status', '상태'], ['currency', '통화'], ['lineCount', '품목 수'], ['fxRate', '환율'], ['totalAmountKrw', 'KRW 환산'], ['orderStatus', 'ERP 주문'], ['updatedAt', '수정']], (q) => [
       ['이력', () => showHistory(q)],
+      ...(quoteEditable(q) ? [['수정', () => ask('견적 수정', quoteFields(q), (v) => fxHint(api(`/partner/quotes/${q.id}`, { method: 'PATCH', version: q.version, body: quoteBody(v) })))]] : []),
       ...(q.status === 'DRAFT' ? [['제출', async () => { await api(`/partner/quotes/${q.id}/submit`, { method: 'POST', version: q.version }); await render(current); say('견적 제출 완료'); }]] : []),
       ...(q.status === 'SUBMITTED' && isManager() ? [
         ['승인', () => ask('견적 승인', [{ name: 'reason', label: '메모' }], (v) => api(`/partner/quotes/${q.id}/review`, { method: 'POST', version: q.version, body: { decision: 'APPROVE', ...v } }))],
@@ -256,11 +273,7 @@ views.partner = { menu: '파트너', async draw() {
       ] : []),
       ...(q.status === 'APPROVED' && q.orderStatus === 'NOT_REQUESTED' ? [['ERP 주문 인계', () => ask('ERP 주문 인계 요청', [{ name: 'note', label: '메모' }], (v) => api(`/partner/quotes/${q.id}/handoff`, { method: 'POST', version: q.version, body: v }).catch((err) => { throw /must be WON/.test(err.message) ? new Error('Opportunity가 수주(WON) 단계여야 ERP 주문 인계를 요청할 수 있습니다') : err; }))]] : []),
     ]), history),
-    // ponytail: 품목 1줄 견적만 입력한다(품목 ID 직접 입력). 다품목·품목 검색은 ERP 품목 API 연동 시 확장.
-    button('+ 견적 작성', () => ask('견적 작성', [
-      { name: 'currency', label: '통화', value: 'KRW', required: true }, { name: 'itemId', label: '품목 ID (UUID)', required: true },
-      { name: 'quantity', label: '수량', required: true }, { name: 'unitPrice', label: '단가', required: true }, { name: 'notes', label: '메모', multiline: true },
-    ], ({ itemId, quantity, unitPrice, ...v }) => fxHint(api(`/partner/opportunities/${deal.opportunityId}/quotes`, { method: 'POST', body: { ...v, lines: [{ itemId, quantity, unitPrice }] } }))))));
+    button('+ 견적 작성', () => ask('견적 작성', quoteFields(), (v) => fxHint(api(`/partner/opportunities/${deal.opportunityId}/quotes`, { method: 'POST', body: quoteBody(v) }))))));
   };
   const dealColumns = [['prospectName', '잠재 고객'], ['salesOrgCode', '영업 조직'], ['expectedAmount', '예상 금액'], ['currency', '통화'], ['status', '상태'], ['protectionUntil', '보호 기한'], ['submittedBy', '등록자'],
     ...(isManager() ? [['duplicateCandidateCount', '중복 후보'], ['protectedConflictCount', '선점 충돌']] : [])];
