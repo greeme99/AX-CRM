@@ -1192,12 +1192,12 @@ components:
         quoteId: { type: string, format: uuid }
         lineNo: { type: integer, minimum: 1 }
         itemId: { type: string, format: uuid }
-        quantity: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,4})?$' }
+        quantity: { type: string, pattern: '^(?=.*[1-9])[0-9]{1,14}(\.[0-9]{1,4})?$' }
         unitPrice: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,4})?$' }
         createdAt: { type: string, format: date-time }
     PartnerQuote:
       type: object
-      required: [id, companyCode, opportunityId, createdBy, status, currency, version, lines, createdAt, updatedAt]
+      required: [id, companyCode, opportunityId, createdBy, status, currency, version, lines, createdAt, updatedAt, orderStatus, erpOrderId, orderUpdatedAt, orderRejectionCode, orderRejectionReason]
       properties:
         id: { type: string, format: uuid }
         companyCode: { type: string }
@@ -1207,11 +1207,11 @@ components:
         currency: { type: string, pattern: '^[A-Z]{3}$' }
         notes: { type: [string, 'null'], maxLength: 2000 }
         version: { type: integer }
-        lines: { type: array, items: { $ref: '#/components/schemas/PartnerQuoteLine' } }
+        lines: { type: array, minItems: 1, maxItems: 50, items: { $ref: '#/components/schemas/PartnerQuoteLine' } }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         orderStatus: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
-        erpOrderId: { type: [string, 'null'] }
+        erpOrderId: { type: [string, 'null'], minLength: 1 }
         orderUpdatedAt: { type: [string, 'null'], format: date-time }
         orderRejectionCode: { type: [string, 'null'] }
         orderRejectionReason: { type: [string, 'null'] }
@@ -1230,7 +1230,7 @@ components:
             required: [itemId, quantity, unitPrice]
             properties:
               itemId: { type: string, format: uuid }
-              quantity: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,4})?$' }
+              quantity: { type: string, pattern: '^(?=.*[1-9])[0-9]{1,14}(\.[0-9]{1,4})?$' }
               unitPrice: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,4})?$' }
     ReviewPartnerQuote:
       type: object
@@ -1512,7 +1512,7 @@ components:
         handoffType: { type: string, enum: [QUOTATION, SALES_ORDER] }
         status: { type: string, enum: [PENDING, ACCEPTED, REJECTED] }
         correlationId: { type: string, format: uuid }
-        externalId: { type: [string, 'null'] }
+        externalId: { type: [string, 'null'], minLength: 1 }
         requestedAt: { type: string, format: date-time }
     Interaction:
       type: object

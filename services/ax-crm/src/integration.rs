@@ -41,10 +41,13 @@ fn req<'a>(d: &'a Map<String, Value>, key: &str) -> ApiResult<&'a str> {
 fn opt<'a>(d: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     d.get(key).and_then(Value::as_str).filter(|v| !v.is_empty() && v.len() <= 100)
 }
+fn opt_max<'a>(d: &'a Map<String, Value>, key: &str, max: usize) -> Option<&'a str> {
+    d.get(key).and_then(Value::as_str).filter(|v| !v.is_empty() && v.len() <= max)
+}
 fn validate_handoff_completion(status: &str, external_id: Option<&str>, reason: Option<&str>) -> ApiResult<()> {
     match status {
-        "ACCEPTED" if external_id.is_none() => Err(bad("externalId")),
-        "REJECTED" if reason.is_none() => Err(bad("reason")),
+        "ACCEPTED" if external_id.is_none_or(|v| v.trim().is_empty()) => Err(bad("externalId")),
+        "REJECTED" if reason.is_none_or(|v| v.trim().is_empty()) => Err(bad("reason")),
         _ => Ok(()),
     }
 }
@@ -161,19 +164,21 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
             let correlation = uuid(d, "correlationId")?;
             let status = req(d, "status")?;
             if !["ACCEPTED", "REJECTED"].contains(&status) { return Err(problem(400, "Invalid Handoff status")); }
-            validate_handoff_completion(status, opt(d, "externalId"), opt(d, "reason"))?;
+            let external_id = opt(d, "externalId");
+            let reason = opt_max(d, "reason", 2000);
+            validate_handoff_completion(status, external_id, reason)?;
             let row = sqlx::query("select id, opportunity_id, quote_id from crm.external_handoffs where correlation_id=$1 and company_code=$2")
                 .bind(correlation).bind(c.company).fetch_optional(&mut **tx).await?.ok_or_else(|| problem(404, "Handoff correlation not found"))?;
             let (id, opportunity): (Uuid, Uuid) = (row.get(0), row.get(1));
             let quote: Option<Uuid> = row.get(2);
             let done = sqlx::query("update crm.external_handoffs set status=$2::crm.\"HandoffStatus\",external_id=$3,last_error=$4,completed_at=now(),attempt_count=attempt_count+1 where id=$1 and status='PENDING'")
-                .bind(id).bind(status).bind(opt(d, "externalId")).bind(opt(d, "reason")).execute(&mut **tx).await?;
+                .bind(id).bind(status).bind(external_id).bind(reason).execute(&mut **tx).await?;
             if done.rows_affected() != 1 { return Err(problem(409, "Handoff already completed")); }
             sqlx::query("update crm.opportunities set handoff_status=$2::crm.\"HandoffStatus\",erp_reference_id=$3,version=version+1,updated_at=now() where id=$1")
                 .bind(opportunity).bind(status).bind(opt(d, "externalId")).execute(&mut **tx).await?;
             if let Some(quote) = quote {
                 sqlx::query("update crm.partner_quotes set order_status=$2,erp_order_id=$3,order_rejection_code=$4,order_rejection_reason=$5,order_updated_at=now(),version=version+1,updated_at=now() where id=$1 and order_status='PENDING'")
-                    .bind(quote).bind(status).bind(opt(d, "externalId")).bind(opt(d, "reasonCode")).bind(opt(d, "reason")).execute(&mut **tx).await?;
+                    .bind(quote).bind(status).bind(external_id).bind(opt(d, "reasonCode")).bind(reason).execute(&mut **tx).await?;
             }
         }
         "com.ax.qms.customer-claim.status-changed.v1" => {
@@ -468,8 +473,13 @@ mod tests {
     fn handoff_completion_requires_result_details() {
         assert!(validate_handoff_completion("ACCEPTED", Some("SO-1"), None).is_ok());
         assert!(validate_handoff_completion("ACCEPTED", None, None).is_err());
+        assert!(validate_handoff_completion("ACCEPTED", Some("  "), None).is_err());
         assert!(validate_handoff_completion("REJECTED", None, Some("credit blocked")).is_ok());
         assert!(validate_handoff_completion("REJECTED", None, None).is_err());
+        assert!(validate_handoff_completion("REJECTED", None, Some("  ")).is_err());
+        let mut payload = Map::new();
+        payload.insert("reason".into(), Value::String("x".repeat(200)));
+        assert_eq!(opt_max(&payload, "reason", 2000).map(str::len), Some(200));
     }
 
     /// 모의 수신자: 경로 끝 숫자를 상태 코드로 돌려주고, 시크릿 헤더가 다르면 401을 준다.

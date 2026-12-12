@@ -112,3 +112,10 @@
 - 공개 운영 엔드포인트 `GET /api/v1/health`와 `GET /api/v1/health/ready`를 OpenAPI 계약에 추가했다. Readiness의 데이터베이스 장애 응답은 503 Problem으로 명시한다.
 - PRM Quote 검토 계약을 승인·반려 `oneOf`로 분리했다. 반려(`REJECT`) 요청의 `reason` 필수 규칙을 런타임 검증과 OpenAPI에 일치시켰다.
 - PRM Quote 라인의 수량·단가 계약을 런타임 금액 검증과 일치시켰다. 정수부 1~14자리와 소수부 최대 4자리 형식을 요청·응답에 동일하게 적용한다.
+- PRM Quote 수량은 DB 제약(`quantity > 0`)과 동일하게 0·0.0000을 애플리케이션 검증에서 거부한다. 단가 0은 허용한다.
+- PRM Quote 응답의 ERP Projection 필드(`orderStatus`, `erpOrderId`, `orderUpdatedAt`, `orderRejectionCode`, `orderRejectionReason`)를 OpenAPI 필수 응답 필드로 명시했다. 값이 없을 수 있는 필드는 nullable로 유지한다.
+- PRM Quote 응답의 `lines` 배열에 `minItems: 1`, `maxItems: 50`을 명시해 생성·수정 검증과 동일하게 했다.
+- PRM Quote 수량 패턴도 0을 허용하지 않도록 보완해 OpenAPI 형식 검증 단계에서 DB·런타임의 양수 제약을 반영한다.
+- ERP Handoff 거절 `reason`은 Quote Projection 컬럼 길이와 동일하게 2,000자까지 수신한다. 일반 이벤트 선택 문자열의 100자 제한은 유지한다.
+- ERP Handoff 완료 회신의 조건부 필수 필드는 공백 문자열도 거부한다. `ACCEPTED`의 `externalId`와 `REJECTED`의 `reason` 모두 의미 있는 값이어야 한다.
+- ERP Handoff 식별자 응답 계약의 nullable 문자열에도 `minLength: 1`을 적용해 값이 존재할 때 빈 식별자를 허용하지 않는다.

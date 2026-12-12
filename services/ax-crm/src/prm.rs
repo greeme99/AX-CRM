@@ -410,6 +410,14 @@ pub struct QuoteDraftInput {
     lines: Vec<QuoteLineInput>,
 }
 
+fn positive_amount(value: &str) -> ApiResult<()> {
+    amount(&Some(value.to_owned()))?;
+    if value.chars().all(|c| c == '0' || c == '.') {
+        return Err(problem(400, "Invalid request").detail("quantity must be greater than zero"));
+    }
+    Ok(())
+}
+
 impl QuoteDraftInput {
     fn validate(&self) -> ApiResult<String> {
         let currency = currency(self.currency.as_deref().unwrap_or("KRW"))?;
@@ -424,7 +432,7 @@ impl QuoteDraftInput {
                     problem(400, "Invalid request").detail("duplicate itemId is not allowed")
                 );
             }
-            amount(&Some(line.quantity.clone()))?;
+            positive_amount(&line.quantity)?;
             amount(&Some(line.unit_price.clone()))?;
         }
         Ok(currency)
@@ -1020,6 +1028,17 @@ mod tests {
         }
         .validate()
         .is_ok());
+        assert!(QuoteDraftInput {
+            currency: None,
+            notes: None,
+            lines: vec![QuoteLineInput {
+                item_id: new_id(),
+                quantity: "0.0000".into(),
+                unit_price: "0".into()
+            }],
+        }
+        .validate()
+        .is_err());
     }
 
     #[test]
