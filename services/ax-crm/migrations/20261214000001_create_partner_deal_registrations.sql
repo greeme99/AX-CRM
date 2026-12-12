@@ -30,3 +30,19 @@ ALTER TABLE crm.partner_deal_registrations ADD COLUMN IF NOT EXISTS opportunity_
 ALTER TABLE crm.partner_deal_registrations DROP CONSTRAINT IF EXISTS partner_deal_registrations_status_check;
 ALTER TABLE crm.partner_deal_registrations ADD CONSTRAINT partner_deal_registrations_status_check CHECK (status IN ('SUBMITTED','UNDER_REVIEW','APPROVED','REJECTED','CONFLICT','CONVERTED'));
 CREATE UNIQUE INDEX IF NOT EXISTS partner_deal_registrations_opportunity_key ON crm.partner_deal_registrations (opportunity_id) WHERE opportunity_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS crm.partner_lead_assignments (
+  id UUID NOT NULL,
+  company_code VARCHAR(32) NOT NULL,
+  lead_id UUID NOT NULL REFERENCES crm.leads(id),
+  assigned_to VARCHAR(100) NOT NULL,
+  assigned_by VARCHAR(100) NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'ASSIGNED',
+  accept_by TIMESTAMPTZ(3) NOT NULL,
+  accepted_at TIMESTAMPTZ(3),
+  created_at TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT partner_lead_assignments_pkey PRIMARY KEY (id),
+  CONSTRAINT partner_lead_assignments_status_check CHECK (status IN ('ASSIGNED','ACCEPTED','DECLINED','EXPIRED'))
+);
+CREATE INDEX IF NOT EXISTS partner_lead_assignments_company_assignee_idx ON crm.partner_lead_assignments (company_code, assigned_to, status, accept_by);
+CREATE UNIQUE INDEX IF NOT EXISTS partner_lead_assignments_active_lead_key ON crm.partner_lead_assignments (company_code, lead_id) WHERE status IN ('ASSIGNED','ACCEPTED');

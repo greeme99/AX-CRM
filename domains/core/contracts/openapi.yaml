@@ -17,6 +17,7 @@ tags:
   - name: CustomerClaims
   - name: Insights
   - name: PartnerDealRegistrations
+  - name: PartnerLeadDistribution
 
 paths:
   /api/v1/partner/deal-registrations:
@@ -88,6 +89,51 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PartnerDealConversion' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/leads/{id}/assign:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [PartnerLeadDistribution]
+      operationId: assignPartnerLead
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssignPartnerLead' }
+      responses:
+        '201':
+          description: 파트너 Lead 배정
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerLeadAssignmentResult' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/leads/{leadId}/assignments/{assignmentId}/accept:
+    parameters:
+      - name: leadId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: assignmentId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [PartnerLeadDistribution]
+      operationId: acceptPartnerLeadAssignment
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 파트너 Lead 배정 수락
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerLeadAssignment' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/leads:
@@ -930,6 +976,31 @@ components:
       properties:
         dealRegistration: { $ref: '#/components/schemas/PartnerDealRegistration' }
         opportunity: { $ref: '#/components/schemas/Opportunity' }
+    PartnerLeadAssignment:
+      type: object
+      required: [id, companyCode, leadId, assignedTo, assignedBy, status, acceptBy, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        leadId: { type: string, format: uuid }
+        assignedTo: { type: string }
+        assignedBy: { type: string }
+        status: { type: string, enum: [ASSIGNED, ACCEPTED, DECLINED, EXPIRED] }
+        acceptBy: { type: string, format: date-time }
+        acceptedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+    AssignPartnerLead:
+      type: object
+      required: [assigneeId, acceptBy]
+      properties:
+        assigneeId: { type: string, minLength: 1, maxLength: 100 }
+        acceptBy: { type: string, format: date-time }
+    PartnerLeadAssignmentResult:
+      type: object
+      required: [assignment, lead]
+      properties:
+        assignment: { $ref: '#/components/schemas/PartnerLeadAssignment' }
+        lead: { $ref: '#/components/schemas/Lead' }
     Lead:
       type: object
       required: [id, companyCode, prospectName, status, ownerId, version, createdAt]

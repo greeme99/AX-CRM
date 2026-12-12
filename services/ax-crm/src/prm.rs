@@ -1,6 +1,6 @@
 // PRM MVP Deal Registration 등록·조회 API를 제공한다.
 use axum::{extract::State, http::StatusCode, response::Response};
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -9,7 +9,7 @@ use crate::{
     auth::Actor,
     db::{amount, audit, currency, event, new_id, one_of, opt_text, text, version},
     problem::{problem, ApiResult, Body},
-    sales::{conflict, find, out, page, require_customer_scope, Q},
+    sales::{conflict, find, find_scoped, out, page, require_customer_scope, Q},
     App,
 };
 
@@ -27,6 +27,7 @@ const DEAL_READERS: &[&str] = &[
 ];
 const REVIEWERS: &[&str] = &["crm:sales-manager", "crm:admin"];
 const DECISIONS: &[&str] = &["APPROVE", "REJECT", "CONFLICT"];
+const DISTRIBUTION_MANAGERS: &[&str] = &["crm:sales-manager", "crm:admin"];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -291,6 +292,98 @@ pub async fn convert(
     )
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeadAssignmentInput {
+    assignee_id: String,
+    accept_by: DateTime<Utc>,
+}
+
+impl LeadAssignmentInput {
+    fn validate(&self) -> ApiResult<()> {
+        text("assigneeId", &self.assignee_id, 1, 100)?;
+        if self.accept_by <= Utc::now() {
+            return Err(problem(400, "Invalid request").detail("acceptBy must be in the future"));
+        }
+        Ok(())
+    }
+}
+
+pub async fn assign_lead(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    headers: axum::http::HeaderMap,
+    Body(input): Body<LeadAssignmentInput>,
+) -> ApiResult<Response> {
+    actor.require(DISTRIBUTION_MANAGERS)?;
+    input.validate()?;
+    find_scoped(&a.pool, "to_jsonb(t)", "leads", "Lead", id, &actor).await?;
+    let expected = version(&headers)?;
+    let assignment_id = new_id();
+    let mut tx = a.pool.begin().await?;
+    sqlx::query("insert into crm.partner_lead_assignments(id,company_code,lead_id,assigned_to,assigned_by,accept_by) values($1,$2,$3,$4,$5,$6)")
+        .bind(assignment_id).bind(&actor.company_code).bind(id).bind(&input.assignee_id).bind(&actor.actor_id).bind(input.accept_by)
+        .execute(&mut *tx).await?;
+    let updated = sqlx::query("update crm.leads set owner_id=$4,version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(expected).bind(&input.assignee_id).execute(&mut *tx).await?;
+    conflict(updated.rows_affected(), "Lead")?;
+    audit(&mut *tx, &actor, "PARTNER_LEAD_ASSIGNED", "Lead", id, None).await?;
+    event(&mut *tx, "com.ax.crm.partner.lead.assigned.v1", json!({
+        "assignmentId": assignment_id, "leadId": id, "companyCode": actor.company_code,
+        "assignedTo": input.assignee_id, "assignedBy": actor.actor_id, "acceptBy": input.accept_by,
+    })).await?;
+    let assignment: Value = sqlx::query_scalar("select to_jsonb(t) from crm.partner_lead_assignments t where t.id=$1 and t.company_code=$2")
+        .bind(assignment_id).bind(&actor.company_code).fetch_one(&mut *tx).await?;
+    let lead: Value = sqlx::query_scalar(
+        "select to_jsonb(t) from crm.leads t where t.id=$1 and t.company_code=$2",
+    )
+    .bind(id)
+    .bind(&actor.company_code)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    out(
+        StatusCode::CREATED,
+        json!({"assignment": assignment, "lead": lead}),
+    )
+}
+
+pub async fn accept_lead_assignment(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path((lead_id, assignment_id)): axum::extract::Path<(Uuid, Uuid)>,
+) -> ApiResult<Response> {
+    actor.require(&[
+        "crm:partner-sales",
+        "crm:sales-representative",
+        "crm:sales-manager",
+        "crm:admin",
+    ])?;
+    let mut tx = a.pool.begin().await?;
+    let updated = sqlx::query("update crm.partner_lead_assignments set status='ACCEPTED',accepted_at=now() where id=$1 and lead_id=$2 and company_code=$3 and assigned_to=$4 and status='ASSIGNED' and accept_by>now()")
+        .bind(assignment_id).bind(lead_id).bind(&actor.company_code).bind(&actor.actor_id).execute(&mut *tx).await?;
+    if updated.rows_affected() != 1 {
+        return Err(problem(409, "Lead assignment cannot be accepted"));
+    }
+    audit(
+        &mut *tx,
+        &actor,
+        "PARTNER_LEAD_ACCEPTED",
+        "Lead",
+        lead_id,
+        None,
+    )
+    .await?;
+    event(&mut *tx, "com.ax.crm.partner.lead.assignment.accepted.v1", json!({
+        "assignmentId": assignment_id, "leadId": lead_id, "companyCode": actor.company_code, "acceptedBy": actor.actor_id,
+    })).await?;
+    let assignment: Value = sqlx::query_scalar("select to_jsonb(t) from crm.partner_lead_assignments t where t.id=$1 and t.company_code=$2")
+        .bind(assignment_id).bind(&actor.company_code).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    out(StatusCode::OK, assignment)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,5 +427,15 @@ mod tests {
         }
         .validate()
         .is_ok());
+    }
+
+    #[test]
+    fn lead_assignment_requires_future_acceptance() {
+        assert!(LeadAssignmentInput {
+            assignee_id: "partner-1".into(),
+            accept_by: Utc::now()
+        }
+        .validate()
+        .is_err());
     }
 }

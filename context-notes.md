@@ -123,3 +123,9 @@
 - 승인 상태의 Deal Registration을 `POST /api/v1/partner/deal-registrations/{id}/convert`로 CRM Opportunity로 전환한다.
 - 등록자 또는 관리자만 전환할 수 있고, 등록 당시의 회사·영업조직·사업부 범위를 재검증하며 `If-Match-Version`으로 중복 전환을 차단한다.
 - Deal 상태와 Opportunity 생성, 감사 로그, `com.ax.crm.partner.deal-registration.converted.v1` Outbox를 하나의 트랜잭션으로 처리한다.
+
+## 2026-12-12 PRM Lead Distribution 증분
+
+- `crm:sales-manager`·`crm:admin`이 범위 내 Lead를 파트너 사용자에게 배정하는 `POST /api/v1/partner/leads/{id}/assign`을 추가했다.
+- 배정 대상자의 수락 기한과 이력을 `crm.partner_lead_assignments`에 보존하고, 대상자가 `POST /api/v1/partner/leads/{leadId}/assignments/{assignmentId}/accept`으로 수락할 수 있게 했다.
+- Lead 소유자 변경, 배정 이력, 감사 로그와 `lead.assigned.v1`·`lead.assignment.accepted.v1` Outbox를 멱등 API 경계 안에서 처리한다.
