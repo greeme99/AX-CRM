@@ -11,7 +11,7 @@ use crate::{
     db::{amount, audit, currency, event, new_id, one_of, opt_text, text, version},
     fx, policy,
     problem::{problem, ApiResult, Body},
-    sales::{conflict, find, find_scoped, out, page, require_customer_scope, Q},
+    sales::{conflict, find, find_scoped, out, page, require_customer_scope, status_filter, Q},
     App,
 };
 
@@ -38,6 +38,7 @@ const QUOTE_WRITERS: &[&str] = &[
 ];
 const QUOTE_REVIEWERS: &[&str] = &["crm:sales-manager", "crm:admin"];
 const QUOTE_DECISIONS: &[&str] = &["APPROVE", "REJECT"];
+const ASSIGNMENT_STATUSES: &[&str] = &["ASSIGNED", "ACCEPTED", "DECLINED", "EXPIRED"];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -431,15 +432,16 @@ pub async fn list_lead_assignments(
     find_scoped(&a.pool, "to_jsonb(t)", "leads", "Lead", lead_id, &actor).await?;
     sqlx::query("update crm.partner_lead_assignments set status='EXPIRED' where company_code=$1 and lead_id=$2 and status='ASSIGNED' and accept_by<=now()")
         .bind(&actor.company_code).bind(lead_id).execute(&a.pool).await?;
+    let status = status_filter(&q.0, ASSIGNMENT_STATUSES)?;
     let (page_no, size) = page(&q.0);
     let offset = (page_no - 1) * size;
     let manager_scope = manager(&actor);
-    let filter = "company_code=$1 and lead_id=$2 and ($3 or assigned_to=$4)";
+    let filter = "company_code=$1 and lead_id=$2 and ($3 or assigned_to=$4) and ($5 is null or status=$5)";
     let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_lead_assignments where {filter}"))
-        .bind(&actor.company_code).bind(lead_id).bind(manager_scope).bind(&actor.actor_id)
+        .bind(&actor.company_code).bind(lead_id).bind(manager_scope).bind(&actor.actor_id).bind(&status)
         .fetch_one(&a.pool).await?;
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from crm.partner_lead_assignments t where {filter} order by t.created_at desc limit $5 offset $6"))
-        .bind(&actor.company_code).bind(lead_id).bind(manager_scope).bind(&actor.actor_id).bind(size).bind(offset)
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from crm.partner_lead_assignments t where {filter} order by t.created_at desc limit $6 offset $7"))
+        .bind(&actor.company_code).bind(lead_id).bind(manager_scope).bind(&actor.actor_id).bind(&status).bind(size).bind(offset)
         .fetch_all(&a.pool).await?;
     out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
 }
