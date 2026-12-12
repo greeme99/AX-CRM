@@ -128,4 +128,5 @@
 - PRM Quote 감사 이력에도 동일한 페이지네이션을 적용했다. 고정 100건 조회를 제거하고 `page`·`size`·`total`을 응답한다.
 - PRM Lead 배정 조회 `GET /api/v1/partner/leads/{leadId}/assignments`를 추가했다. 관리자·영업관리자는 범위 내 전체 배정을 보고, 파트너는 자신의 배정만 페이지 단위로 조회한다.
 - PRM Lead 배정은 목록 조회·수락 시점에도 수락 기한이 지난 `ASSIGNED` 행을 `EXPIRED`로 닫는다. 재배정 시 정리하던 기존 규칙과 상태 관찰 시점을 일치시켰다.
+- PRM 파트너가 자신의 유효한 Lead 배정을 `POST /api/v1/partner/leads/{leadId}/assignments/{assignmentId}/decline`으로 거절할 수 있게 했다. 거절도 감사 로그와 CloudEvent를 남기며, 만료·타인 배정·이미 처리된 배정은 409로 차단한다.
 - main의 환율 입력 계약(`ExchangeRateInput.rateToKrw`) 패턴도 YAML 이중 escape를 제거해 `[0-9]`·`[.]` 형식으로 통일했다. `1350.25` 같은 유효 환율이 계약 정규식에서 매칭된다.
