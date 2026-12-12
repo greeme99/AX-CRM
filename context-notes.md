@@ -232,3 +232,9 @@
 - 포털 [파트너] 메뉴에 매니저용 "배정 현황" 카드를 추가했다. Lead별 최신 배정이 EXPIRED·DECLINED이면 [재배정]을 보여준다.
 - e2e 범위 검증을 위해 KR02 범위 매니저 토큰 `pmgr2`를 `jwks.py`에 추가했다(로컬 포털 사용자 목록에도 보인다).
 - 검증: e2e 143/143(신규 9건: 파트너 403, 거절 사유·재배정 후 담당자, 수락 건, 범위 밖 매니저 미노출, 관리자 전사), `cargo test` 37/37, clippy `-D warnings`, `node --check`, 로컬 포털에서 pmgr 카드·거절 사유(배정별)·재배정 확인.
+
+## 2026-12-13 상태별 견적 목록·견적 알림
+
+- `GET /api/v1/partner/quotes?status=`(DRAFT·SUBMITTED·APPROVED·REJECTED, 생략 시 전체, 최근 수정순 200건)를 추가했다. 접근 규칙은 기존 `quote_access`와 같다: Opportunity가 호출자 데이터 범위 안이어야 하고, 매니저·관리자가 아니면 본인 소유 Opportunity의 견적만. 항목에 `opportunityName`을 더한다. 기간 필터는 두지 않았다(호출자가 `updatedAt`으로 거름).
+- 포털 알림: 매니저·관리자는 승인 대기(SUBMITTED) 견적, 매니저가 아닌 PRM 사용자는 최근 7일 안에 승인·반려된 본인 견적(결정: 7일, 읽음 처리 없음). 승인 후 ERP 인계 등으로 `updatedAt`이 바뀌면 7일이 다시 계산된다.
+- 검증: e2e 159/159(신규 16건: 잘못된 status 400, 매니저·소유자 조회, 다른 파트너·범위 밖 매니저 미노출, 승인 후 APPROVED 목록, 전체 조회), `cargo test` 37/37, clippy `-D warnings`, `node --check`, 로컬 포털에서 pmgr 승인 대기 알림과 rep 승인 결과 알림 확인. e2e 첫 실행의 1건 실패는 앞 시나리오가 Opportunity 이름을 바꾼 데 따른 기대값 오류여서 기대값을 고쳤다.

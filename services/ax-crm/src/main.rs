@@ -142,6 +142,7 @@ fn api(app: App) -> Router {
         .route("/partner/leads/:leadId/assignments/:assignmentId/accept", post(prm::accept_lead_assignment))
         .route("/partner/leads/:leadId/assignments/:assignmentId/decline", post(prm::decline_lead_assignment))
         .route("/partner/opportunities/:opportunityId/quotes", get(prm::list_quotes).post(prm::create_quote))
+        .route("/partner/quotes", get(prm::list_quotes_by_status))
         .route("/partner/quotes/:id", get(prm::get_quote).patch(prm::update_quote))
         .route("/partner/quotes/:id/history", get(prm::quote_history))
         .route("/partner/quotes/:id/submit", post(prm::submit_quote))
