@@ -252,7 +252,8 @@ const quoteEditable = (q) => ['DRAFT', 'REJECTED'].includes(q.status) || (q.stat
 
 let quoteDealId = null; // 대화상자 처리 후 화면을 다시 그려도 열려 있던 견적 패널을 유지한다.
 views.partner = { menu: '파트너', async draw() {
-  const [deals, assignments, managed] = await Promise.all([api('/partner/deal-registrations?size=100'), api('/partner/lead-assignments'), isManager() ? api('/partner/lead-assignments/managed') : null]);
+  const [deals, assignments, managed, pending] = await Promise.all([api('/partner/deal-registrations?size=100'), api('/partner/lead-assignments'),
+    isManager() ? api('/partner/lead-assignments/managed') : null, isManager() ? api('/partner/quotes?status=SUBMITTED') : null]);
   const quotes = el('div', {});
   const showQuotes = async (deal) => {
     quoteDealId = deal.id;
@@ -305,7 +306,13 @@ views.partner = { menu: '파트너', async draw() {
       { name: 'acceptBy', label: '수락 기한', type: 'datetime-local', required: true },
     ], (v) => api(`/partner/leads/${r.leadId}/assign`, { method: 'POST', version: r.leadVersion, body: { ...v, acceptBy: new Date(v.acceptBy).toISOString() } }))]] : [];
   }));
-  return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, dealList, assignmentList, ...(managedList ? [managedList] : []), quotes);
+  // 매니저 견적 승인 대기: Deal별 견적 패널을 열지 않고 바로 승인·반려한다.
+  const pendingList = pending && card('견적 승인 대기 (매니저)', table(pending.items.map((q) => ({ ...q, lineCount: q.lines.length })),
+    [['opportunityName', 'Opportunity'], ['createdBy', '작성자'], ['currency', '통화'], ['lineCount', '품목 수'], ['totalAmountKrw', 'KRW 환산'], ['updatedAt', '제출']], (q) => [
+      ['승인', () => ask('견적 승인', [{ name: 'reason', label: '메모' }], (v) => api(`/partner/quotes/${q.id}/review`, { method: 'POST', version: q.version, body: { decision: 'APPROVE', ...v } }))],
+      ['반려', () => ask('견적 반려', [{ name: 'reason', label: '사유', required: true }], (v) => api(`/partner/quotes/${q.id}/review`, { method: 'POST', version: q.version, body: { decision: 'REJECT', ...v } }))],
+    ]));
+  return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, dealList, ...(pendingList ? [pendingList] : []), assignmentList, ...(managedList ? [managedList] : []), quotes);
 } };
 
 // ---------- 알림 (STD-UI-09 훅) ----------

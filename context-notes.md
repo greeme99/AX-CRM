@@ -244,3 +244,8 @@
 - 파트너는 Opportunity를 조회할 수 없어 ERP 주문 인계(WON 필요)가 막힌 이유를 알 수 없었다. Deal Registration 목록 항목에 전환된 Opportunity의 현재 단계 `opportunityStage`(전환 전 null)를 추가했다. 금액·확률 등 다른 Opportunity 정보는 넣지 않았다.
 - 포털 Deal 목록에 "Opportunity 단계" 열을 추가했다.
 - 검증: e2e 167/167(신규 8건: 전환 전 null, 전환 후 OPEN, 매니저 단계 변경 후 DISCOVERY 반영), `cargo test` 37/37, clippy `-D warnings`, `node --check`, 로컬 포털 p1 Deal 목록에서 열·값 확인. 첫 e2e 실행의 2건 실패는 테스트가 OPEN→PROPOSAL로 바로 바꾸려 한 것(전이 규칙상 OPEN→DISCOVERY 먼저)이어서 테스트를 고쳤다.
+
+## 2026-12-13 매니저 견적 승인 대기 카드
+
+- 매니저가 Deal마다 견적 패널을 열지 않고 승인할 수 있게 [파트너] 메뉴에 "견적 승인 대기" 카드를 추가했다(`GET /partner/quotes?status=SUBMITTED`). 카드에서 바로 승인(메모)·반려(사유 필수)한다. 매니저·관리자에게만 보인다. 서버 변경 없음.
+- 검증: `node --check`, 로컬 포털에서 rep가 제출한 견적 2건을 pmgr가 카드에서 승인·반려하고 처리 후 목록이 비는 것을 확인했다(제출 견적은 로컬 테스트 DB에만 API로 생성).
