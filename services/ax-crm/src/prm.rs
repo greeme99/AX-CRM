@@ -39,6 +39,14 @@ const QUOTE_WRITERS: &[&str] = &[
 const QUOTE_REVIEWERS: &[&str] = &["crm:sales-manager", "crm:admin"];
 const QUOTE_DECISIONS: &[&str] = &["APPROVE", "REJECT"];
 const QUOTE_STATUSES: &[&str] = &["DRAFT", "SUBMITTED", "APPROVED", "REJECTED"];
+const QUOTE_HISTORY_ACTIONS: &[&str] = &[
+    "PARTNER_QUOTE_DRAFT_CREATED",
+    "PARTNER_QUOTE_DRAFT_UPDATED",
+    "PARTNER_QUOTE_SUBMITTED",
+    "PARTNER_QUOTE_APPROVED",
+    "PARTNER_QUOTE_REJECTED",
+    "ERP_HANDOFF_REQUESTED_FROM_QUOTE",
+];
 const ASSIGNMENT_STATUSES: &[&str] = &["ASSIGNED", "ACCEPTED", "DECLINED", "EXPIRED"];
 const DEAL_STATUSES: &[&str] = &["SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED", "CONFLICT", "CONVERTED"];
 
@@ -768,22 +776,29 @@ pub async fn quote_history(
     )
     .await?;
     quote_access(&actor, &opportunity)?;
+    let action = q
+        .0
+        .get("action")
+        .map(|value| one_of("action", value, QUOTE_HISTORY_ACTIONS).map(|_| value.clone()))
+        .transpose()?;
     let (page_no, size) = page(&q.0);
     let offset = (page_no - 1) * size;
     let items: Vec<Value> = sqlx::query_scalar(
-        "select to_jsonb(t) from crm.audit_logs t where t.company_code=$1 and t.resource='PartnerQuote' and t.resource_id=$2 order by t.created_at desc limit $3 offset $4",
+        "select to_jsonb(t) from crm.audit_logs t where t.company_code=$1 and t.resource='PartnerQuote' and t.resource_id=$2 and ($3 is null or t.action=$3) order by t.created_at desc limit $4 offset $5",
     )
     .bind(&actor.company_code)
     .bind(id.to_string())
+    .bind(&action)
     .bind(size)
     .bind(offset)
     .fetch_all(&a.pool)
     .await?;
     let total: i64 = sqlx::query_scalar(
-        "select count(*) from crm.audit_logs where company_code=$1 and resource='PartnerQuote' and resource_id=$2",
+        "select count(*) from crm.audit_logs where company_code=$1 and resource='PartnerQuote' and resource_id=$2 and ($3 is null or action=$3)",
     )
     .bind(&actor.company_code)
     .bind(id.to_string())
+    .bind(&action)
     .fetch_one(&a.pool)
     .await?;
     out(
