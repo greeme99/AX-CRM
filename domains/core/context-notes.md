@@ -132,5 +132,6 @@
 - PRM Lead 배정 목록에 `status` 필터를 추가했다. `ASSIGNED`·`ACCEPTED`·`DECLINED`·`EXPIRED`만 허용하며 기존 회사·권한·페이지네이션 경계를 유지한다.
 - PRM Deal Registration 목록에도 `status` 필터를 추가했다. `SUBMITTED`·`UNDER_REVIEW`·`APPROVED`·`REJECTED`·`CONFLICT`·`CONVERTED`만 허용하며 기존 등록자·매니저 범위를 유지한다.
 - PRM Quote 목록에도 `status` 필터를 추가했다. `DRAFT`·`SUBMITTED`·`APPROVED`·`REJECTED`만 허용하며 기존 Opportunity 접근 범위와 페이지네이션을 유지한다.
+- PRM Quote 목록에 ERP 주문 상태 `orderStatus` 필터도 추가했다. `NOT_REQUESTED`·`PENDING`·`ACCEPTED`·`REJECTED`만 허용하며 Quote 상태 필터와 함께 조합할 수 있다.
 - PRM Quote 감사 이력에 `action` 필터를 추가했다. Quote 생성·수정·제출·승인·거절과 ERP Handoff 요청 동작만 허용하며 기존 Quote 접근 범위와 페이지네이션을 유지한다.
 - main의 환율 입력 계약(`ExchangeRateInput.rateToKrw`) 패턴도 YAML 이중 escape를 제거해 `[0-9]`·`[.]` 형식으로 통일했다. `1350.25` 같은 유효 환율이 계약 정규식에서 매칭된다.
