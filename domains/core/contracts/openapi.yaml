@@ -182,6 +182,26 @@ paths:
               schema: { $ref: '#/components/schemas/PartnerLeadAssignment' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/partner/leads/{leadId}/assignments:
+    parameters:
+      - name: leadId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [PartnerLeadDistribution]
+      operationId: listPartnerLeadAssignments
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: Lead 배정 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerLeadAssignmentPage' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/partner/opportunities/{opportunityId}/quotes:
     parameters:
       - name: opportunityId
@@ -1239,6 +1259,14 @@ components:
       properties:
         assignment: { $ref: '#/components/schemas/PartnerLeadAssignment' }
         lead: { $ref: '#/components/schemas/Lead' }
+    PartnerLeadAssignmentPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/PartnerLeadAssignment' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     PartnerQuoteLine:
       type: object
       required: [id, quoteId, lineNo, itemId, quantity, unitPrice, createdAt]
