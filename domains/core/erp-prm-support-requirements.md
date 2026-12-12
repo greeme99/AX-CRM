@@ -22,6 +22,7 @@ CRM에는 다음 기능이 구현되어 있다.
 - Outbox Event: `com.ax.crm.erp-handoff.requested.v1`.
 - ERP 회신 수신: `com.ax.erp.crm-handoff.completed.v1`.
 - 회신 Projection: Handoff와 Quote의 `orderStatus`, `erpOrderId`, `orderUpdatedAt`.
+- Quote 초안 품목 선행검증: 회사 범위 MDM Projection의 `ACTIVE` 품목만 허용.
 
 ## 3. ERP 제공 요구사항
 
