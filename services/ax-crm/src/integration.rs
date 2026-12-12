@@ -136,8 +136,8 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
             sqlx::query("update crm.opportunities set handoff_status=$2::crm.\"HandoffStatus\",erp_reference_id=$3,version=version+1,updated_at=now() where id=$1")
                 .bind(opportunity).bind(status).bind(opt(d, "externalId")).execute(&mut **tx).await?;
             if let Some(quote) = quote {
-                sqlx::query("update crm.partner_quotes set order_status=$2,erp_order_id=$3,order_updated_at=now(),version=version+1,updated_at=now() where id=$1 and order_status='PENDING'")
-                    .bind(quote).bind(status).bind(opt(d, "externalId")).execute(&mut **tx).await?;
+                sqlx::query("update crm.partner_quotes set order_status=$2,erp_order_id=$3,order_rejection_code=$4,order_rejection_reason=$5,order_updated_at=now(),version=version+1,updated_at=now() where id=$1 and order_status='PENDING'")
+                    .bind(quote).bind(status).bind(opt(d, "externalId")).bind(opt(d, "reasonCode")).bind(opt(d, "reason")).execute(&mut **tx).await?;
             }
         }
         "com.ax.qms.customer-claim.status-changed.v1" => {
