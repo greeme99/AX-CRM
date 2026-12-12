@@ -70,6 +70,11 @@ function card(title, body, ...buttons) {
   return el('div', { class: 'ep-card' }, el('div', { class: 'ep-card-title' }, el('h2', {}, title), el('div', { class: 'toolbar' }, ...buttons)), body);
 }
 const button = (label, fn) => el('button', { type: 'button', class: 'btn btn-primary', onclick: fn }, label);
+const isAdmin = () => window.AX_USER?.roles?.includes('crm:admin');
+// 외화 저장 시 환율 미등록(422)이면 관리자 등록이 필요함을 안내한다.
+const fxHint = (request) => request.catch((err) => {
+  throw /Exchange rate not found/.test(err.message) ? new Error('환율 미등록: 관리자가 [환율] 메뉴에서 해당 통화의 KRW 환율을 먼저 등록해야 합니다') : err;
+});
 
 const views = {
   leads: { menu: 'Lead', async draw() {
@@ -81,7 +86,7 @@ const views = {
       ['전환', () => ask('Opportunity 전환', [
         { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)' }, { name: 'opportunityName', label: '기회명', required: true },
         { name: 'expectedAmount', label: '예상 금액' }, { name: 'currency', label: '통화', value: 'KRW', required: true }, { name: 'expectedCloseDate', label: '예상 종결일', type: 'date' },
-      ], (v) => api(`/leads/${r.id}/convert`, { method: 'POST', version: r.version, body: v }))],
+      ], (v) => fxHint(api(`/leads/${r.id}/convert`, { method: 'POST', version: r.version, body: v })))],
     ]), button('+ Lead 등록', () => ask('Lead 등록', [
       { name: 'prospectName', label: '잠재 고객명', required: true }, { name: 'contactName', label: '담당자명' },
       { name: 'email', label: '이메일', type: 'email' }, { name: 'phone', label: '전화' }, { name: 'source', label: '유입 경로' },
@@ -90,7 +95,7 @@ const views = {
 
   opportunities: { menu: 'Opportunity', async draw() {
     const page = await api('/opportunities?size=100');
-    return card('Opportunity 파이프라인', table(page.items, [['name', '기회명'], ['stage', '단계'], ['expectedAmount', '예상 금액'], ['currency', '통화'], ['probability', '확률(%)'], ['handoffStatus', 'ERP 인계']], (r) => [
+    return card('Opportunity 파이프라인', table(page.items, [['name', '기회명'], ['stage', '단계'], ['expectedAmount', '예상 금액'], ['currency', '통화'], ['fxRate', '환율'], ['fxRateDate', '환율일'], ['expectedAmountKrw', 'KRW 환산'], ['probability', '확률(%)'], ['handoffStatus', 'ERP 인계']], (r) => [
       ['단계 변경', () => ask('단계 변경', [{ name: 'stage', label: '단계', options: ['DISCOVERY', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'] }, { name: 'reason', label: '사유' }],
         (v) => api(`/opportunities/${r.id}/stage`, { method: 'POST', version: r.version, body: v }))],
       ['ERP 인계', () => ask('ERP 인계 요청', [{ name: 'handoffType', label: '인계 유형', options: ['SALES_ORDER'] }, { name: 'note', label: '메모' }],
@@ -99,7 +104,7 @@ const views = {
       { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)', required: true }, { name: 'name', label: '기회명', required: true },
       { name: 'expectedAmount', label: '예상 금액' }, { name: 'currency', label: '통화', value: 'KRW', required: true },
       { name: 'probability', label: '확률(%)', type: 'number' }, { name: 'expectedCloseDate', label: '예상 종결일', type: 'date' },
-    ], (v) => api('/opportunities', { method: 'POST', body: v }))));
+    ], (v) => fxHint(api('/opportunities', { method: 'POST', body: v })))));
   } },
 
   contacts: { menu: '고객 정보', async draw() {
@@ -200,6 +205,18 @@ const views = {
     return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, kpis, proposals);
   } },
 };
+
+views.rates = { menu: '환율', async draw() {
+  const page = await api('/exchange-rates');
+  // 등록·수정은 crm:admin만 가능하며, 이미 저장된 Opportunity·견적의 고정 환율은 바뀌지 않는다.
+  const register = (r = {}) => ask('환율 등록·수정', [
+    { name: 'currency', label: '통화 (예: USD)', value: r.currency, required: true },
+    { name: 'rateDate', label: '환율일', type: 'date', value: r.rateDate || new Date().toISOString().slice(0, 10), required: true },
+    { name: 'rateToKrw', label: '1 통화당 KRW', value: r.rateToKrw, required: true },
+  ], ({ currency, rateDate, rateToKrw }) => api(`/exchange-rates/${encodeURIComponent(currency.toUpperCase())}/${encodeURIComponent(rateDate)}`, { method: 'PUT', body: { rateToKrw } }));
+  return card('환율 (KRW 기준·일자별)', table(page.items, [['currency', '통화'], ['rateDate', '환율일'], ['rateToKrw', '1 통화당 KRW'], ['updatedBy', '수정자'], ['updatedAt', '수정']],
+    (r) => (isAdmin() ? [['수정', () => register(r)]] : [])), ...(isAdmin() ? [button('+ 환율 등록', () => register())] : []));
+} };
 
 // ---------- 알림 (STD-UI-09 훅) ----------
 async function refreshNotifications() {

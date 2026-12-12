@@ -157,3 +157,9 @@
 - Opportunity(생성·리드 전환·Deal 전환·금액/통화 수정)와 파트너 견적(작성·수정) 저장 트랜잭션에서 `fx_rate`·`fx_rate_date`·KRW 환산액(`expected_amount_krw`, `total_amount_krw`, 소수 4자리 반올림)을 고정한다. KRW는 환율 1. 이름 등 다른 필드만 수정하면 환율은 유지된다.
 - 기존 행은 환율 미고정(NULL)으로 남고 다음 금액·통화 저장 때 고정된다. Opportunity 생성·수정은 환율 고정과 원자성을 위해 트랜잭션으로 바꿨다.
 - 검증: e2e 환율 시나리오 24건 추가(수정 전 17건 실패 → 전체 99/99 통과), `cargo test` 36/36, clippy `-D warnings` 통과.
+
+## 2026-12-12 환율 관리 포털 화면
+
+- `portal/crm.html`·`crm-app.js`에 [환율] 메뉴(기준정보 > 환율 관리)를 추가했다. 전 역할 조회, `crm:admin`만 등록·수정 버튼이 보이며 `PUT /api/v1/exchange-rates/{currency}/{rateDate}`를 호출한다.
+- Opportunity 목록에 환율·환율일·KRW 환산 열을 추가했다. Opportunity 등록·Lead 전환에서 환율 미등록 422가 나면 관리자 등록을 요청하는 한국어 안내로 바꿔 보여준다.
+- 검증: `node --check`(ES module) 통과, HTML 파싱 통과, 화면이 쓰는 API 필드·422 제목이 e2e 검증값과 일치함을 대조했다. 실 로그인 화면 확인은 로컬 Keycloak(T4·T5) 부재로 미실행.
