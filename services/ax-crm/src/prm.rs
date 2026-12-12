@@ -7,9 +7,9 @@ use uuid::Uuid;
 
 use crate::{
     auth::Actor,
-    db::{amount, audit, currency, event, new_id, opt_text, text},
+    db::{amount, audit, currency, event, new_id, one_of, opt_text, text, version},
     problem::{problem, ApiResult, Body},
-    sales::{out, page, require_customer_scope, Q},
+    sales::{conflict, find, out, page, require_customer_scope, Q},
     App,
 };
 
@@ -25,6 +25,8 @@ const DEAL_READERS: &[&str] = &[
     "crm:sales-manager",
     "crm:admin",
 ];
+const REVIEWERS: &[&str] = &["crm:sales-manager", "crm:admin"];
+const DECISIONS: &[&str] = &["APPROVE", "REJECT", "CONFLICT"];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -144,6 +146,93 @@ pub async fn create(
     out(StatusCode::CREATED, result)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DealReview {
+    decision: String,
+    reason: Option<String>,
+    protection_until: Option<NaiveDate>,
+}
+
+impl DealReview {
+    fn validate(&self) -> ApiResult<()> {
+        one_of("decision", &self.decision, DECISIONS)?;
+        opt_text("reason", &self.reason, 1000)?;
+        match self.decision.as_str() {
+            "APPROVE" if self.protection_until.is_none() => Err(problem(400, "Invalid request")
+                .detail("protectionUntil is required when approving")),
+            "REJECT" | "CONFLICT" if self.reason.as_deref().is_none_or(|v| v.trim().is_empty()) => {
+                Err(problem(400, "Invalid request")
+                    .detail("reason is required when rejecting or marking conflict"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+pub async fn review(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    headers: axum::http::HeaderMap,
+    Body(input): Body<DealReview>,
+) -> ApiResult<Response> {
+    actor.require(REVIEWERS)?;
+    input.validate()?;
+    let expected = version(&headers)?;
+    let current = find(
+        &a.pool,
+        "to_jsonb(t)",
+        "partner_deal_registrations",
+        "Deal Registration",
+        id,
+        &actor.company_code,
+    )
+    .await?;
+    if !matches!(
+        current.get("status").and_then(Value::as_str),
+        Some("SUBMITTED" | "UNDER_REVIEW")
+    ) {
+        return Err(problem(
+            409,
+            "Deal Registration cannot be reviewed from current status",
+        ));
+    }
+    let status = match input.decision.as_str() {
+        "APPROVE" => "APPROVED",
+        "REJECT" => "REJECTED",
+        _ => "CONFLICT",
+    };
+    let mut tx = a.pool.begin().await?;
+    let updated = sqlx::query("update crm.partner_deal_registrations set status=$4,conflict_reason=$5,protection_until=$6,version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3 and status in ('SUBMITTED','UNDER_REVIEW')")
+        .bind(id).bind(&actor.company_code).bind(expected).bind(status).bind(&input.reason).bind(input.protection_until)
+        .execute(&mut *tx).await?;
+    conflict(updated.rows_affected(), "Deal Registration")?;
+    audit(
+        &mut *tx,
+        &actor,
+        &format!("PARTNER_DEAL_{status}"),
+        "PartnerDealRegistration",
+        id,
+        input.reason.as_deref(),
+    )
+    .await?;
+    event(&mut *tx, &format!("com.ax.crm.partner.deal-registration.{}.v1", status.to_ascii_lowercase()), json!({
+        "dealRegistrationId": id, "companyCode": actor.company_code, "reviewedBy": actor.actor_id,
+        "reason": input.reason, "protectionUntil": input.protection_until,
+    })).await?;
+    let result: Value = sqlx::query_scalar(&format!(
+        "select {} from crm.partner_deal_registrations t where t.id=$1 and t.company_code=$2",
+        row()
+    ))
+    .bind(id)
+    .bind(&actor.company_code)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    out(StatusCode::OK, result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,5 +251,30 @@ mod tests {
             expected_close_date: None,
         };
         assert_eq!(input.validate().unwrap(), "KRW");
+    }
+
+    #[test]
+    fn review_requires_protection_or_reason() {
+        assert!(DealReview {
+            decision: "APPROVE".into(),
+            reason: None,
+            protection_until: None
+        }
+        .validate()
+        .is_err());
+        assert!(DealReview {
+            decision: "REJECT".into(),
+            reason: None,
+            protection_until: None
+        }
+        .validate()
+        .is_err());
+        assert!(DealReview {
+            decision: "REJECT".into(),
+            reason: Some("duplicate".into()),
+            protection_until: None
+        }
+        .validate()
+        .is_ok());
     }
 }

@@ -51,6 +51,28 @@ paths:
               schema: { $ref: '#/components/schemas/PartnerDealRegistration' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/partner/deal-registrations/{id}/review:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [PartnerDealRegistrations]
+      operationId: reviewPartnerDealRegistration
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewPartnerDealRegistration' }
+      responses:
+        '200':
+          description: Deal Registration 심사 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerDealRegistration' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/leads:
     get:
       tags: [Leads]
@@ -878,6 +900,13 @@ components:
         page: { type: integer }
         size: { type: integer }
         total: { type: integer }
+    ReviewPartnerDealRegistration:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [APPROVE, REJECT, CONFLICT] }
+        reason: { type: string, maxLength: 1000 }
+        protectionUntil: { type: string, format: date }
     Lead:
       type: object
       required: [id, companyCode, prospectName, status, ownerId, version, createdAt]

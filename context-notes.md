@@ -111,3 +111,9 @@
 - 등록 시 `crm:partner-sales`·영업·관리자 역할, sales org/business unit 범위, ERP 고객 범위를 검증하고, 중복 후보 수를 응답하며 감사 로그와 `com.ax.crm.partner.deal-registration.requested.v1` Outbox를 같은 트랜잭션에 기록한다.
 - 이번 증분은 등록·조회까지만 포함한다. 승인·반려·보호기간·Opportunity 전환은 다음 증분으로 분리했다.
 - 검증: 신규 PRM 단위 테스트 포함 `cargo test` 27/27, `cargo build`, 신규 `prm.rs` rustfmt check, `git diff --check` 통과. 실제 DB migration·Keycloak 파트너 역할·T5는 외부 환경 대기다.
+
+## 2026-12-12 PRM Deal Registration 심사 증분
+
+- `crm:sales-manager`·`crm:admin` 전용 `POST /api/v1/partner/deal-registrations/{id}/review`를 추가했다.
+- `APPROVE`는 보호기간을 필수로 하고, `REJECT`·`CONFLICT`는 사유를 필수로 하며, `If-Match-Version`으로 중복 심사와 경합을 막는다.
+- 심사 결과는 감사 로그와 `approved.v1`·`rejected.v1`·`conflict.v1` CloudEvent Outbox를 같은 트랜잭션에 기록한다.
