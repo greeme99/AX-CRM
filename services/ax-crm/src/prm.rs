@@ -429,6 +429,8 @@ pub async fn list_lead_assignments(
 ) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
     find_scoped(&a.pool, "to_jsonb(t)", "leads", "Lead", lead_id, &actor).await?;
+    sqlx::query("update crm.partner_lead_assignments set status='EXPIRED' where company_code=$1 and lead_id=$2 and status='ASSIGNED' and accept_by<=now()")
+        .bind(&actor.company_code).bind(lead_id).execute(&a.pool).await?;
     let (page_no, size) = page(&q.0);
     let offset = (page_no - 1) * size;
     let manager_scope = manager(&actor);
@@ -454,6 +456,8 @@ pub async fn accept_lead_assignment(
         "crm:admin",
     ])?;
     let mut tx = a.pool.begin().await?;
+    sqlx::query("update crm.partner_lead_assignments set status='EXPIRED' where company_code=$1 and lead_id=$2 and status='ASSIGNED' and accept_by<=now()")
+        .bind(&actor.company_code).bind(lead_id).execute(&mut *tx).await?;
     let updated = sqlx::query("update crm.partner_lead_assignments set status='ACCEPTED',accepted_at=now() where id=$1 and lead_id=$2 and company_code=$3 and assigned_to=$4 and status='ASSIGNED' and accept_by>now()")
         .bind(assignment_id).bind(lead_id).bind(&actor.company_code).bind(&actor.actor_id).execute(&mut *tx).await?;
     if updated.rows_affected() != 1 {
