@@ -1122,6 +1122,9 @@ components:
         lines: { type: array, items: { $ref: '#/components/schemas/PartnerQuoteLine' } }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        orderStatus: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
+        erpOrderId: { type: [string, 'null'] }
+        orderUpdatedAt: { type: [string, 'null'], format: date-time }
     CreatePartnerQuoteDraft:
       type: object
       required: [lines]
