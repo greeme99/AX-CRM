@@ -94,3 +94,11 @@
 - Quote는 CRM의 초안·버전 경계만 관리한다. 표준가격 계산, 재고·여신 확인, ERP 수주 생성은 ERP 연계 증분으로 분리했다.
 - 파트너 사용자는 Opportunity 소유자만 등록할 수 있고, 관리자·영업관리자는 범위 내 Opportunity를 대신 등록할 수 있다. 모든 조회는 회사·JWT 데이터 범위를 적용한다.
 - `com.ax.crm.partner.quote.draft.created.v1` Outbox 이벤트와 감사 이력을 기록한다.
+- Quote 상태 전환을 `DRAFT → SUBMITTED → APPROVED/REJECTED`로 추가했다. 제출은 Opportunity 소유자 또는 관리자, 검토는 영업관리자·관리자만 가능하며 If-Match-Version을 적용한다.
+- 승인·반려는 `com.ax.crm.partner.quote.approved.v1`·`com.ax.crm.partner.quote.rejected.v1` 후보 Event로 기록한다. ERP 수주 Handoff는 승인 Quote 참조 검증을 추가하는 다음 증분으로 남겼다.
+- 승인된 Quote에 한해 `/api/v1/partner/quotes/{id}/handoff`로 `SALES_ORDER` Handoff를 요청하도록 연결했다. Opportunity의 `WON`, ERP 고객, 기존 Handoff 상태, If-Match-Version을 함께 검증하고 기존 `com.ax.crm.erp-handoff.requested.v1` Outbox를 재사용한다.
+- ERP `com.ax.erp.crm-handoff.completed.v1` 회신 시 Handoff의 `quote_id`를 기준으로 Quote의 `orderStatus`, `erpOrderId`, `orderUpdatedAt`을 Projection한다. 기존 Handoff의 `PENDING` 멱등 조건과 Quote의 `PENDING` 상태 조건을 유지한다.
+- ERP 연계 구현 기준과 ERP Owner 확정 요청사항을 `domains/core/erp-prm-support-requirements.md`로 정리했다. 요청 범위는 Sales Order Handoff, Quote 원장 검증, 완료 Event 회신, 멱등성·재처리, 품목·단가·거래처 조회 계약이다.
+- ERP Handoff Event에 승인 시점 `quoteSnapshot`(통화·라인의 품목 ID·수량·단가)을 포함했다. ERP는 CRM 재조회 없이 스냅샷을 검증 입력으로 사용하고, 확정 계산은 ERP 원장 기준으로 수행한다.
+- Quote 초안 등록 시 회사 범위의 MDM 품목 Projection에서 `ACTIVE` 품목만 허용하고 동일 품목 중복 라인을 거부한다. 표준단가·재고·여신 검증은 ERP 책임으로 남긴다.
+- PRM Quote 목록·단건 조회에 Opportunity 소유자 검증을 적용했다. 관리자·영업관리자 외 파트너는 자신의 Opportunity Quote만 조회하며, 범위 내 다른 파트너 데이터는 404로 숨긴다.

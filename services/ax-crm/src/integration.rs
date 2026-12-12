@@ -126,14 +126,19 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
             let correlation = uuid(d, "correlationId")?;
             let status = req(d, "status")?;
             if !["ACCEPTED", "REJECTED"].contains(&status) { return Err(problem(400, "Invalid Handoff status")); }
-            let row = sqlx::query("select id, opportunity_id from crm.external_handoffs where correlation_id=$1 and company_code=$2")
+            let row = sqlx::query("select id, opportunity_id, quote_id from crm.external_handoffs where correlation_id=$1 and company_code=$2")
                 .bind(correlation).bind(c.company).fetch_optional(&mut **tx).await?.ok_or_else(|| problem(404, "Handoff correlation not found"))?;
             let (id, opportunity): (Uuid, Uuid) = (row.get(0), row.get(1));
+            let quote: Option<Uuid> = row.get(2);
             let done = sqlx::query("update crm.external_handoffs set status=$2::crm.\"HandoffStatus\",external_id=$3,last_error=$4,completed_at=now(),attempt_count=attempt_count+1 where id=$1 and status='PENDING'")
                 .bind(id).bind(status).bind(opt(d, "externalId")).bind(opt(d, "reason")).execute(&mut **tx).await?;
             if done.rows_affected() != 1 { return Err(problem(409, "Handoff already completed")); }
             sqlx::query("update crm.opportunities set handoff_status=$2::crm.\"HandoffStatus\",erp_reference_id=$3,version=version+1,updated_at=now() where id=$1")
                 .bind(opportunity).bind(status).bind(opt(d, "externalId")).execute(&mut **tx).await?;
+            if let Some(quote) = quote {
+                sqlx::query("update crm.partner_quotes set order_status=$2,erp_order_id=$3,order_updated_at=now(),version=version+1,updated_at=now() where id=$1 and order_status='PENDING'")
+                    .bind(quote).bind(status).bind(opt(d, "externalId")).execute(&mut **tx).await?;
+            }
         }
         "com.ax.qms.customer-claim.status-changed.v1" => {
             let correlation = uuid(d, "qmsCorrelationId")?;

@@ -73,10 +73,27 @@ proposedEvents:
         handoffId: { type: string, format: uuid }
         correlationId: { type: string, format: uuid, description: "crm.external_handoffs.correlation_id. ERP 회신(crm-handoff.completed.v1)의 상관키" }
         opportunityId: { type: string, format: uuid }
+        quoteId: { type: string, format: uuid, optional: true, description: "PRM Quote Handoff일 때 필수" }
         erpCustomerId: { type: string, format: uuid }
         handoffType: { type: string, enum: [SALES_ORDER] }
         requestedAt: { type: string, format: date-time }
         companyCode: { type: string }
+        quoteSnapshot:
+          type: object
+          description: "PRM Quote Handoff일 때 필수. 일반 Opportunity Handoff에서는 생략 가능"
+          required: [currency, lines]
+          properties:
+            currency: { type: string }
+            lines:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: [itemId, quantity, unitPrice]
+                properties:
+                  itemId: { type: string, format: uuid }
+                  quantity: { type: string }
+                  unitPrice: { type: string }
 
   - type: com.ax.crm.interaction.recorded.v1
     trigger: 고객 Interaction이 기록될 때.

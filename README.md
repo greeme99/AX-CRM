@@ -26,6 +26,7 @@ domains/core/           PRD·개발 계획·계약·요청서
   development-plan.md   통합 개발 계획
   rust-migration-plan.md  Rust 전환 계획과 진행 상태(T1~T6)
   prm-integration-plan.md PRM 통합 개발 계획(Deal Registration·파트너 연계)
+  erp-prm-support-requirements.md ERP 지원 요구서(PRM Quote·Sales Order 연계)
   contracts/            OpenAPI, 이벤트 제안
   imp-request-keycloak-crm.md  IMP 요청서 (R1~R4)
 ```

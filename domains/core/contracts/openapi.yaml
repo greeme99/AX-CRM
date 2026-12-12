@@ -171,6 +171,80 @@ paths:
               schema: { $ref: '#/components/schemas/PartnerQuote' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/partner/quotes/{id}/submit:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [PartnerQuotes]
+      operationId: submitPartnerQuote
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      responses:
+        '200':
+          description: 제출된 Quote
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerQuote' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/quotes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [PartnerQuotes]
+      operationId: getPartnerQuote
+      responses:
+        '200':
+          description: Quote 상세와 라인 항목
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerQuote' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/quotes/{id}/review:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [PartnerQuotes]
+      operationId: reviewPartnerQuote
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewPartnerQuote' }
+      responses:
+        '200':
+          description: Quote 검토 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerQuote' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/quotes/{id}/handoff:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [PartnerQuotes]
+      operationId: requestPartnerQuoteHandoff
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PartnerQuoteHandoff' }
+      responses:
+        '202':
+          description: 승인 Quote의 ERP 수주 Handoff 접수
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExternalHandoff' }
+        default: { $ref: '#/components/responses/Problem' }
   /api/v1/leads:
     get:
       tags: [Leads]
@@ -1055,13 +1129,16 @@ components:
         companyCode: { type: string }
         opportunityId: { type: string, format: uuid }
         createdBy: { type: string }
-        status: { type: string, enum: [DRAFT, SUBMITTED] }
+        status: { type: string, enum: [DRAFT, SUBMITTED, APPROVED, REJECTED] }
         currency: { type: string, pattern: '^[A-Z]{3}$' }
         notes: { type: [string, 'null'], maxLength: 2000 }
         version: { type: integer }
         lines: { type: array, items: { $ref: '#/components/schemas/PartnerQuoteLine' } }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        orderStatus: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
+        erpOrderId: { type: [string, 'null'] }
+        orderUpdatedAt: { type: [string, 'null'], format: date-time }
     CreatePartnerQuoteDraft:
       type: object
       required: [lines]
@@ -1079,6 +1156,16 @@ components:
               itemId: { type: string, format: uuid }
               quantity: { type: string }
               unitPrice: { type: string }
+    ReviewPartnerQuote:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        reason: { type: string, maxLength: 1000 }
+    PartnerQuoteHandoff:
+      type: object
+      properties:
+        note: { type: string, maxLength: 500 }
     PartnerQuotePage:
       type: object
       required: [items, total]
