@@ -38,6 +38,7 @@ const QUOTE_WRITERS: &[&str] = &[
 ];
 const QUOTE_REVIEWERS: &[&str] = &["crm:sales-manager", "crm:admin"];
 const QUOTE_DECISIONS: &[&str] = &["APPROVE", "REJECT"];
+const QUOTE_STATUSES: &[&str] = &["DRAFT", "SUBMITTED", "APPROVED", "REJECTED"];
 const ASSIGNMENT_STATUSES: &[&str] = &["ASSIGNED", "ACCEPTED", "DECLINED", "EXPIRED"];
 const DEAL_STATUSES: &[&str] = &["SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED", "CONFLICT", "CONVERTED"];
 
@@ -692,12 +693,14 @@ pub async fn list_quotes(
     )
     .await?;
     quote_access(&actor, &opportunity)?;
+    let status = status_filter(&q.0, QUOTE_STATUSES)?;
     let (page_no, size) = page(&q.0);
     let offset = (page_no - 1) * size;
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select {} from crm.partner_quotes q where q.company_code=$1 and q.opportunity_id=$2 order by q.created_at desc limit $3 offset $4", quote_row()))
-        .bind(&actor.company_code).bind(opportunity_id).bind(size).bind(offset).fetch_all(&a.pool).await?;
-    let total: i64 = sqlx::query_scalar("select count(*) from crm.partner_quotes where company_code=$1 and opportunity_id=$2")
-        .bind(&actor.company_code).bind(opportunity_id).fetch_one(&a.pool).await?;
+    let filter = "q.company_code=$1 and q.opportunity_id=$2 and ($3 is null or q.status=$3)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select {} from crm.partner_quotes q where {filter} order by q.created_at desc limit $4 offset $5", quote_row()))
+        .bind(&actor.company_code).bind(opportunity_id).bind(&status).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_quotes q where {filter}"))
+        .bind(&actor.company_code).bind(opportunity_id).bind(&status).fetch_one(&a.pool).await?;
     out(
         StatusCode::OK,
         json!({"items": items, "page": page_no, "size": size, "total": total}),
