@@ -643,8 +643,8 @@ pub async fn update_quote(
     actor.require(QUOTE_WRITERS)?;
     let cur = input.validate()?;
     let expected = version(&headers)?;
-    let (opportunity_id, status): (Uuid, String) = sqlx::query_as(
-        "select opportunity_id,status from crm.partner_quotes where id=$1 and company_code=$2",
+    let (opportunity_id, status, order_status): (Uuid, String, String) = sqlx::query_as(
+        "select opportunity_id,status,order_status from crm.partner_quotes where id=$1 and company_code=$2",
     )
     .bind(id)
     .bind(&actor.company_code)
@@ -661,12 +661,17 @@ pub async fn update_quote(
     )
     .await?;
     quote_access(&actor, &opportunity)?;
-    if !matches!(status.as_str(), "DRAFT" | "REJECTED") {
-        return Err(problem(409, "Only draft or rejected quotes can be updated"));
+    let editable = matches!(status.as_str(), "DRAFT" | "REJECTED")
+        || (status == "APPROVED" && order_status == "REJECTED");
+    if !editable {
+        return Err(problem(
+            409,
+            "Only draft, rejected, or ERP-rejected quotes can be updated",
+        ));
     }
     require_active_quote_items(&a, &actor, &input).await?;
     let mut tx = a.pool.begin().await?;
-    let updated = sqlx::query("update crm.partner_quotes set currency=$4,notes=$5,status='DRAFT',order_status='NOT_REQUESTED',version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3 and status in ('DRAFT','REJECTED')")
+    let updated = sqlx::query("update crm.partner_quotes set currency=$4,notes=$5,status='DRAFT',order_status='NOT_REQUESTED',version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3 and (status in ('DRAFT','REJECTED') or (status='APPROVED' and order_status='REJECTED'))")
         .bind(id).bind(&actor.company_code).bind(expected).bind(&cur).bind(&input.notes)
         .execute(&mut *tx).await?;
     conflict(updated.rows_affected(), "Quote")?;
