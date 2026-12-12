@@ -129,3 +129,9 @@
 - `crm:sales-manager`·`crm:admin`이 범위 내 Lead를 파트너 사용자에게 배정하는 `POST /api/v1/partner/leads/{id}/assign`을 추가했다.
 - 배정 대상자의 수락 기한과 이력을 `crm.partner_lead_assignments`에 보존하고, 대상자가 `POST /api/v1/partner/leads/{leadId}/assignments/{assignmentId}/accept`으로 수락할 수 있게 했다.
 - Lead 소유자 변경, 배정 이력, 감사 로그와 `lead.assigned.v1`·`lead.assignment.accepted.v1` Outbox를 멱등 API 경계 안에서 처리한다.
+
+## 2026-12-12 PRM Deal Registration 매니저 데이터 범위 보강
+
+- `GET /api/v1/partner/deal-registrations`가 매니저에게 회사 전체 건을 반환하던 누락을 고쳤다. 등록자 본인 건 또는 JWT `sales_org_codes`·`business_unit_codes` 범위 내 건만 반환하고, 전사 조회는 `crm:admin`·`platform:executive`로 제한한다.
+- `POST .../{id}/review`는 범위 밖 건을 404로 거부한다. 규칙은 `can_review_deal` 단위 테스트로 고정했다.
+- 검증: `cargo test` 35/35, 변경 파일 rustfmt check, `git diff --check` 통과. `cargo clippy -D warnings`는 `convert`의 기존 `type_complexity` 1건(변경 전부터 존재)으로 실패한다. 실 DB 관통 검증은 T5 환경 대기다.
