@@ -676,6 +676,7 @@ pub async fn quote_history(
     State(a): State<App>,
     actor: Actor,
     axum::extract::Path(id): axum::extract::Path<Uuid>,
+    q: Q,
 ) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
     let opportunity_id: Uuid = sqlx::query_scalar(
@@ -696,16 +697,27 @@ pub async fn quote_history(
     )
     .await?;
     quote_access(&actor, &opportunity)?;
+    let (page_no, size) = page(&q.0);
+    let offset = (page_no - 1) * size;
     let items: Vec<Value> = sqlx::query_scalar(
-        "select to_jsonb(t) from crm.audit_logs t where t.company_code=$1 and t.resource='PartnerQuote' and t.resource_id=$2 order by t.created_at desc limit 100",
+        "select to_jsonb(t) from crm.audit_logs t where t.company_code=$1 and t.resource='PartnerQuote' and t.resource_id=$2 order by t.created_at desc limit $3 offset $4",
     )
     .bind(&actor.company_code)
     .bind(id.to_string())
+    .bind(size)
+    .bind(offset)
     .fetch_all(&a.pool)
+    .await?;
+    let total: i64 = sqlx::query_scalar(
+        "select count(*) from crm.audit_logs where company_code=$1 and resource='PartnerQuote' and resource_id=$2",
+    )
+    .bind(&actor.company_code)
+    .bind(id.to_string())
+    .fetch_one(&a.pool)
     .await?;
     out(
         StatusCode::OK,
-        json!({"items": items, "total": items.len()}),
+        json!({"items": items, "page": page_no, "size": size, "total": total}),
     )
 }
 
