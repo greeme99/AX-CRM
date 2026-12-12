@@ -435,6 +435,16 @@ fn quote_row() -> &'static str {
     "to_jsonb(q) || jsonb_build_object('lines', coalesce((select jsonb_agg(to_jsonb(l) order by l.line_no) from crm.partner_quote_lines l where l.quote_id=q.id), '[]'::jsonb))"
 }
 
+fn quote_access(actor: &Actor, opportunity: &Value) -> ApiResult<()> {
+    if manager(actor)
+        || opportunity.get("owner_id").and_then(Value::as_str) == Some(actor.actor_id.as_str())
+    {
+        Ok(())
+    } else {
+        Err(problem(404, "Opportunity not found"))
+    }
+}
+
 pub async fn create_quote(
     State(a): State<App>,
     actor: Actor,
@@ -523,7 +533,7 @@ pub async fn list_quotes(
     axum::extract::Path(opportunity_id): axum::extract::Path<Uuid>,
 ) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
-    find_scoped(
+    let opportunity = find_scoped(
         &a.pool,
         "to_jsonb(t)",
         "opportunities",
@@ -532,12 +542,49 @@ pub async fn list_quotes(
         &actor,
     )
     .await?;
+    quote_access(&actor, &opportunity)?;
     let items: Vec<Value> = sqlx::query_scalar(&format!("select {} from crm.partner_quotes q where q.company_code=$1 and q.opportunity_id=$2 order by q.created_at desc", quote_row()))
         .bind(&actor.company_code).bind(opportunity_id).fetch_all(&a.pool).await?;
     out(
         StatusCode::OK,
         json!({"items": items, "total": items.len()}),
     )
+}
+
+pub async fn get_quote(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+) -> ApiResult<Response> {
+    actor.require(DEAL_READERS)?;
+    let opportunity_id: Uuid = sqlx::query_scalar(
+        "select opportunity_id from crm.partner_quotes where id=$1 and company_code=$2",
+    )
+    .bind(id)
+    .bind(&actor.company_code)
+    .fetch_optional(&a.pool)
+    .await?
+    .ok_or_else(|| problem(404, "Quote not found"))?;
+    let opportunity = find_scoped(
+        &a.pool,
+        "to_jsonb(t)",
+        "opportunities",
+        "Opportunity",
+        opportunity_id,
+        &actor,
+    )
+    .await?;
+    quote_access(&actor, &opportunity)?;
+    let quote: Value = sqlx::query_scalar(&format!(
+        "select {} from crm.partner_quotes q where q.id=$1 and q.company_code=$2 and q.opportunity_id=$3",
+        quote_row()
+    ))
+    .bind(id)
+    .bind(&actor.company_code)
+    .bind(opportunity_id)
+    .fetch_one(&a.pool)
+    .await?;
+    out(StatusCode::OK, quote)
 }
 
 pub async fn submit_quote(
