@@ -191,6 +191,7 @@ paths:
     get:
       tags: [PartnerLeadDistribution]
       operationId: listPartnerLeadAssignments
+      description: 조회 시 수락 기한이 지난 미수락 배정은 EXPIRED로 닫힌다.
       parameters:
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
