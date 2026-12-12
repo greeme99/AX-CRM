@@ -1234,10 +1234,14 @@ components:
               unitPrice: { type: string }
     ReviewPartnerQuote:
       type: object
-      required: [decision]
-      properties:
-        decision: { type: string, enum: [APPROVE, REJECT] }
-        reason: { type: string, maxLength: 1000 }
+      oneOf:
+        - required: [decision]
+          properties:
+            decision: { const: APPROVE }
+        - required: [decision, reason]
+          properties:
+            decision: { const: REJECT }
+            reason: { type: string, minLength: 1, maxLength: 1000 }
     PartnerQuoteHandoff:
       type: object
       properties:
