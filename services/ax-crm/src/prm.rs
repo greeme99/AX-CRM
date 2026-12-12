@@ -735,10 +735,18 @@ pub async fn request_quote_handoff(
         &actor.company_code,
     )
     .await?;
+    let quote_snapshot: Value = sqlx::query_scalar(&format!(
+        "select {} from crm.partner_quotes q where q.id=$1 and q.company_code=$2",
+        quote_row()
+    ))
+    .bind(id)
+    .bind(&actor.company_code)
+    .fetch_one(&mut *tx)
+    .await?;
     event(&mut *tx, "com.ax.crm.erp-handoff.requested.v1", json!({
         "handoffId": handoff_id, "correlationId": correlation, "quoteId": id, "opportunityId": current.0,
         "erpCustomerId": current.3, "handoffType": "SALES_ORDER", "requestedAt": handoff.get("requested_at"),
-        "companyCode": actor.company_code,
+        "companyCode": actor.company_code, "quoteSnapshot": quote_snapshot,
     })).await?;
     tx.commit().await?;
     out(StatusCode::ACCEPTED, handoff)
