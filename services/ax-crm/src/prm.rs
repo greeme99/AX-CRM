@@ -39,6 +39,7 @@ const QUOTE_WRITERS: &[&str] = &[
 const QUOTE_REVIEWERS: &[&str] = &["crm:sales-manager", "crm:admin"];
 const QUOTE_DECISIONS: &[&str] = &["APPROVE", "REJECT"];
 const QUOTE_STATUSES: &[&str] = &["DRAFT", "SUBMITTED", "APPROVED", "REJECTED"];
+const QUOTE_ORDER_STATUSES: &[&str] = &["NOT_REQUESTED", "PENDING", "ACCEPTED", "REJECTED"];
 const QUOTE_HISTORY_ACTIONS: &[&str] = &[
     "PARTNER_QUOTE_DRAFT_CREATED",
     "PARTNER_QUOTE_DRAFT_UPDATED",
@@ -702,13 +703,18 @@ pub async fn list_quotes(
     .await?;
     quote_access(&actor, &opportunity)?;
     let status = status_filter(&q.0, QUOTE_STATUSES)?;
+    let order_status = q
+        .0
+        .get("orderStatus")
+        .map(|value| one_of("orderStatus", value, QUOTE_ORDER_STATUSES).map(|_| value.clone()))
+        .transpose()?;
     let (page_no, size) = page(&q.0);
     let offset = (page_no - 1) * size;
-    let filter = "q.company_code=$1 and q.opportunity_id=$2 and ($3 is null or q.status=$3)";
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select {} from crm.partner_quotes q where {filter} order by q.created_at desc limit $4 offset $5", quote_row()))
-        .bind(&actor.company_code).bind(opportunity_id).bind(&status).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    let filter = "q.company_code=$1 and q.opportunity_id=$2 and ($3 is null or q.status=$3) and ($4 is null or q.order_status=$4)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select {} from crm.partner_quotes q where {filter} order by q.created_at desc limit $5 offset $6", quote_row()))
+        .bind(&actor.company_code).bind(opportunity_id).bind(&status).bind(&order_status).bind(size).bind(offset).fetch_all(&a.pool).await?;
     let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_quotes q where {filter}"))
-        .bind(&actor.company_code).bind(opportunity_id).bind(&status).fetch_one(&a.pool).await?;
+        .bind(&actor.company_code).bind(opportunity_id).bind(&status).bind(&order_status).fetch_one(&a.pool).await?;
     out(
         StatusCode::OK,
         json!({"items": items, "page": page_no, "size": size, "total": total}),
