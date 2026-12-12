@@ -275,7 +275,7 @@ views.partner = { menu: '파트너', async draw() {
     ]), history),
     button('+ 견적 작성', () => ask('견적 작성', quoteFields(), (v) => fxHint(api(`/partner/opportunities/${deal.opportunityId}/quotes`, { method: 'POST', body: quoteBody(v) }))))));
   };
-  const dealColumns = [['prospectName', '잠재 고객'], ['salesOrgCode', '영업 조직'], ['expectedAmount', '예상 금액'], ['currency', '통화'], ['status', '상태'], ['protectionUntil', '보호 기한'], ['submittedBy', '등록자'],
+  const dealColumns = [['prospectName', '잠재 고객'], ['salesOrgCode', '영업 조직'], ['expectedAmount', '예상 금액'], ['currency', '통화'], ['status', '상태'], ['protectionUntil', '보호 기한'], ['opportunityStage', 'Opportunity 단계'], ['submittedBy', '등록자'],
     ...(isManager() ? [['duplicateCandidateCount', '중복 후보'], ['protectedConflictCount', '선점 충돌']] : [])];
   const dealList = card('Deal Registration', table(deals.items, dealColumns, (r) => [
     ...(isManager() && ['SUBMITTED', 'UNDER_REVIEW'].includes(r.status) ? [['심사', () => ask('Deal 심사', [

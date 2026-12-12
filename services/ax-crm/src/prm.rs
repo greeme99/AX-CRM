@@ -109,8 +109,9 @@ fn redact(actor: &Actor, mut row: Value) -> Value {
     row
 }
 
+/// 전환된 Opportunity는 단계만 덧붙인다(파트너가 ERP 주문 인계 가능 여부를 알 수 있게, 금액 등은 노출하지 않음).
 fn row() -> String {
-    format!("to_jsonb(t) || jsonb_build_object('duplicate_candidate_count', (select count(*) from crm.partner_deal_registrations d2 where d2.company_code=t.company_code and d2.id<>t.id and d2.status in ('SUBMITTED','UNDER_REVIEW','APPROVED') and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name)))) || jsonb_build_object('protected_conflict_count', (select count(*) from crm.partner_deal_registrations d2 where {PROTECTED_OVERLAP}))")
+    format!("to_jsonb(t) || jsonb_build_object('duplicate_candidate_count', (select count(*) from crm.partner_deal_registrations d2 where d2.company_code=t.company_code and d2.id<>t.id and d2.status in ('SUBMITTED','UNDER_REVIEW','APPROVED') and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name)))) || jsonb_build_object('protected_conflict_count', (select count(*) from crm.partner_deal_registrations d2 where {PROTECTED_OVERLAP})) || jsonb_build_object('opportunity_stage', (select o.stage from crm.opportunities o where o.id=t.opportunity_id and o.company_code=t.company_code))")
 }
 
 pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {

@@ -238,3 +238,9 @@
 - `GET /api/v1/partner/quotes?status=`(DRAFT·SUBMITTED·APPROVED·REJECTED, 생략 시 전체, 최근 수정순 200건)를 추가했다. 접근 규칙은 기존 `quote_access`와 같다: Opportunity가 호출자 데이터 범위 안이어야 하고, 매니저·관리자가 아니면 본인 소유 Opportunity의 견적만. 항목에 `opportunityName`을 더한다. 기간 필터는 두지 않았다(호출자가 `updatedAt`으로 거름).
 - 포털 알림: 매니저·관리자는 승인 대기(SUBMITTED) 견적, 매니저가 아닌 PRM 사용자는 최근 7일 안에 승인·반려된 본인 견적(결정: 7일, 읽음 처리 없음). 승인 후 ERP 인계 등으로 `updatedAt`이 바뀌면 7일이 다시 계산된다.
 - 검증: e2e 159/159(신규 16건: 잘못된 status 400, 매니저·소유자 조회, 다른 파트너·범위 밖 매니저 미노출, 승인 후 APPROVED 목록, 전체 조회), `cargo test` 37/37, clippy `-D warnings`, `node --check`, 로컬 포털에서 pmgr 승인 대기 알림과 rep 승인 결과 알림 확인. e2e 첫 실행의 1건 실패는 앞 시나리오가 Opportunity 이름을 바꾼 데 따른 기대값 오류여서 기대값을 고쳤다.
+
+## 2026-12-13 Deal 목록 Opportunity 단계
+
+- 파트너는 Opportunity를 조회할 수 없어 ERP 주문 인계(WON 필요)가 막힌 이유를 알 수 없었다. Deal Registration 목록 항목에 전환된 Opportunity의 현재 단계 `opportunityStage`(전환 전 null)를 추가했다. 금액·확률 등 다른 Opportunity 정보는 넣지 않았다.
+- 포털 Deal 목록에 "Opportunity 단계" 열을 추가했다.
+- 검증: e2e 167/167(신규 8건: 전환 전 null, 전환 후 OPEN, 매니저 단계 변경 후 DISCOVERY 반영), `cargo test` 37/37, clippy `-D warnings`, `node --check`, 로컬 포털 p1 Deal 목록에서 열·값 확인. 첫 e2e 실행의 2건 실패는 테스트가 OPEN→PROPOSAL로 바로 바꾸려 한 것(전이 규칙상 OPEN→DISCOVERY 먼저)이어서 테스트를 고쳤다.

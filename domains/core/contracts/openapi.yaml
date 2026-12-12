@@ -1266,6 +1266,7 @@ components:
           type: [integer, 'null']
           minimum: 0
           description: 다른 등록자의 보호 중(APPROVED·CONVERTED, protectionUntil ≥ 오늘) 건 중 같은 고객이면서 제품이 같거나 한쪽이 비어 있는 건 수. 매니저·관리자에게만 값이 있고 그 외 역할은 null
+        opportunityStage: { type: [string, 'null'], description: 전환된 Opportunity의 현재 단계(전환 전 null). 금액 등 다른 Opportunity 정보는 포함하지 않는다 }
         version: { type: integer, minimum: 1 }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
