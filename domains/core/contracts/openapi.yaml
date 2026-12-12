@@ -1136,7 +1136,7 @@ components:
         salesOrgCode: { type: string, maxLength: 32 }
         businessUnitCode: { type: string, maxLength: 32 }
         expectedAmount: { type: string, pattern: '^\\d{1,14}(\\.\\d{1,4})?$' }
-        currency: { type: string, pattern: '^[A-Z]{3}$', default: KRW }
+        currency: { type: string, pattern: '^[A-Za-z]{3}$', default: KRW }
         expectedCloseDate: { type: string, format: date }
     PartnerDealRegistrationPage:
       type: object
@@ -1219,7 +1219,7 @@ components:
       type: object
       required: [lines]
       properties:
-        currency: { type: string, pattern: '^[A-Z]{3}$', default: KRW }
+        currency: { type: string, pattern: '^[A-Za-z]{3}$', default: KRW }
         notes: { type: string, maxLength: 2000 }
         lines:
           type: array
