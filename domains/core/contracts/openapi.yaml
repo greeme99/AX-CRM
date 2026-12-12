@@ -1192,8 +1192,8 @@ components:
         quoteId: { type: string, format: uuid }
         lineNo: { type: integer, minimum: 1 }
         itemId: { type: string, format: uuid }
-        quantity: { type: string, pattern: '^[0-9]+(\\.[0-9]{1,4})?$' }
-        unitPrice: { type: string, pattern: '^[0-9]+(\\.[0-9]{1,4})?$' }
+        quantity: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,4})?$' }
+        unitPrice: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,4})?$' }
         createdAt: { type: string, format: date-time }
     PartnerQuote:
       type: object
@@ -1230,8 +1230,8 @@ components:
             required: [itemId, quantity, unitPrice]
             properties:
               itemId: { type: string, format: uuid }
-              quantity: { type: string }
-              unitPrice: { type: string }
+              quantity: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,4})?$' }
+              unitPrice: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,4})?$' }
     ReviewPartnerQuote:
       type: object
       oneOf:
