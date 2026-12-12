@@ -136,6 +136,21 @@ paths:
               schema: { $ref: '#/components/schemas/PartnerDealConversion' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/partner/lead-assignments:
+    get:
+      tags: [PartnerLeadDistribution]
+      operationId: listMyPartnerLeadAssignments
+      description: 호출자에게 배정된 Lead 배정 목록(최근 200건). 수락 기한이 지난 미수락 건은 status EXPIRED로 보여준다.
+      responses:
+        '200':
+          description: 내 Lead 배정 목록
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MyPartnerLeadAssignment' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/partner/leads/{id}/assign:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -1168,9 +1183,9 @@ components:
         protectionUntil: { type: [string, 'null'], format: date }
         duplicateCandidateCount: { type: [integer, 'null'], minimum: 0, description: 회사 전체 기준 중복 후보 수. 매니저·관리자에게만 값이 있고 그 외 역할은 null }
         protectedConflictCount:
-          type: integer
+          type: [integer, 'null']
           minimum: 0
-          description: 다른 등록자의 보호 중(APPROVED·CONVERTED, protectionUntil ≥ 오늘) 건 중 같은 고객이면서 제품이 같거나 한쪽이 비어 있는 건 수
+          description: 다른 등록자의 보호 중(APPROVED·CONVERTED, protectionUntil ≥ 오늘) 건 중 같은 고객이면서 제품이 같거나 한쪽이 비어 있는 건 수. 매니저·관리자에게만 값이 있고 그 외 역할은 null
         version: { type: integer, minimum: 1 }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
@@ -1221,6 +1236,14 @@ components:
         acceptBy: { type: string, format: date-time }
         acceptedAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
+    MyPartnerLeadAssignment:
+      allOf:
+        - $ref: '#/components/schemas/PartnerLeadAssignment'
+        - type: object
+          required: [prospectName, leadStatus]
+          properties:
+            prospectName: { type: string }
+            leadStatus: { type: string }
     AssignPartnerLead:
       type: object
       required: [assigneeId, acceptBy]

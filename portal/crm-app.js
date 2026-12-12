@@ -71,6 +71,10 @@ function card(title, body, ...buttons) {
 }
 const button = (label, fn) => el('button', { type: 'button', class: 'btn btn-primary', onclick: fn }, label);
 const isAdmin = () => window.AX_USER?.roles?.includes('crm:admin');
+const hasRole = (...roles) => roles.some((r) => window.AX_USER?.roles?.includes(r));
+const isManager = () => hasRole('crm:sales-manager', 'crm:admin', 'platform:executive');
+// 파트너 전용 사용자는 Lead·Opportunity 등 내부 메뉴 권한이 없어 [파트너] 메뉴로 시작한다.
+const isPartnerOnly = () => hasRole('crm:partner-sales') && !hasRole('crm:sales-representative', 'crm:sales-manager', 'crm:admin', 'platform:executive');
 // 외화 저장 시 환율 미등록(422)이면 관리자 등록이 필요함을 안내한다.
 const fxHint = (request) => request.catch((err) => {
   throw /Exchange rate not found/.test(err.message) ? new Error('환율 미등록: 관리자가 [환율] 메뉴에서 해당 통화의 KRW 환율을 먼저 등록해야 합니다') : err;
@@ -87,6 +91,10 @@ const views = {
         { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)' }, { name: 'opportunityName', label: '기회명', required: true },
         { name: 'expectedAmount', label: '예상 금액' }, { name: 'currency', label: '통화', value: 'KRW', required: true }, { name: 'expectedCloseDate', label: '예상 종결일', type: 'date' },
       ], (v) => fxHint(api(`/leads/${r.id}/convert`, { method: 'POST', version: r.version, body: v })))],
+      ...(isManager() ? [['파트너 배정', () => ask('파트너 Lead 배정', [
+        { name: 'assigneeId', label: '파트너 사용자 ID', required: true },
+        { name: 'acceptBy', label: '수락 기한', type: 'datetime-local', required: true },
+      ], (v) => api(`/partner/leads/${r.id}/assign`, { method: 'POST', version: r.version, body: { ...v, acceptBy: new Date(v.acceptBy).toISOString() } }))]] : []),
     ]), button('+ Lead 등록', () => ask('Lead 등록', [
       { name: 'prospectName', label: '잠재 고객명', required: true }, { name: 'contactName', label: '담당자명' },
       { name: 'email', label: '이메일', type: 'email' }, { name: 'phone', label: '전화' }, { name: 'source', label: '유입 경로' }, { name: 'salesOrgCode', label: '영업 조직 코드' },
@@ -218,6 +226,62 @@ views.rates = { menu: '환율', async draw() {
     (r) => (isAdmin() ? [['수정', () => register(r)]] : [])), ...(isAdmin() ? [button('+ 환율 등록', () => register())] : []));
 } };
 
+// ---------- 파트너(PRM): Deal Registration·Lead 배정·견적 ----------
+// 선점 충돌로 승인이 막히면(409) 반려·충돌 처리만 가능함을 안내한다.
+const overlapHint = (request) => request.catch((err) => {
+  throw /overlaps an active partner protection/.test(err.message) ? new Error('다른 파트너의 보호 중 건과 겹쳐 승인할 수 없습니다. 반려 또는 충돌로 처리하세요') : err;
+});
+
+let quoteDealId = null; // 대화상자 처리 후 화면을 다시 그려도 열려 있던 견적 패널을 유지한다.
+views.partner = { menu: '파트너', async draw() {
+  const [deals, assignments] = await Promise.all([api('/partner/deal-registrations?size=100'), api('/partner/lead-assignments')]);
+  const quotes = el('div', {});
+  const showQuotes = async (deal) => {
+    quoteDealId = deal.id;
+    const page = await api(`/partner/opportunities/${deal.opportunityId}/quotes`);
+    const rows = page.items.map((q) => ({ ...q, lineCount: q.lines.length }));
+    const history = el('div', {});
+    const showHistory = async (q) => {
+      const page = await api(`/partner/quotes/${q.id}/history`);
+      history.replaceChildren(el('ul', { class: 'timeline' }, ...page.items.map((h) => el('li', {}, `${fmt(h.createdAt)} ${h.action} · ${h.actorId}${h.reason ? ` · ${h.reason}` : ''}`))));
+    };
+    quotes.replaceChildren(card(`견적 · ${deal.prospectName}`, el('div', {}, table(rows, [['status', '상태'], ['currency', '통화'], ['lineCount', '품목 수'], ['fxRate', '환율'], ['totalAmountKrw', 'KRW 환산'], ['orderStatus', 'ERP 주문'], ['updatedAt', '수정']], (q) => [
+      ['이력', () => showHistory(q)],
+      ...(q.status === 'DRAFT' ? [['제출', async () => { await api(`/partner/quotes/${q.id}/submit`, { method: 'POST', version: q.version }); await render(current); say('견적 제출 완료'); }]] : []),
+      ...(q.status === 'SUBMITTED' && isManager() ? [
+        ['승인', () => ask('견적 승인', [{ name: 'reason', label: '메모' }], (v) => api(`/partner/quotes/${q.id}/review`, { method: 'POST', version: q.version, body: { decision: 'APPROVE', ...v } }))],
+        ['반려', () => ask('견적 반려', [{ name: 'reason', label: '사유', required: true }], (v) => api(`/partner/quotes/${q.id}/review`, { method: 'POST', version: q.version, body: { decision: 'REJECT', ...v } }))],
+      ] : []),
+      ...(q.status === 'APPROVED' && q.orderStatus === 'NOT_REQUESTED' ? [['ERP 주문 인계', () => ask('ERP 주문 인계 요청', [{ name: 'note', label: '메모' }], (v) => api(`/partner/quotes/${q.id}/handoff`, { method: 'POST', version: q.version, body: v }).catch((err) => { throw /must be WON/.test(err.message) ? new Error('Opportunity가 수주(WON) 단계여야 ERP 주문 인계를 요청할 수 있습니다') : err; }))]] : []),
+    ]), history),
+    // ponytail: 품목 1줄 견적만 입력한다(품목 ID 직접 입력). 다품목·품목 검색은 ERP 품목 API 연동 시 확장.
+    button('+ 견적 작성', () => ask('견적 작성', [
+      { name: 'currency', label: '통화', value: 'KRW', required: true }, { name: 'itemId', label: '품목 ID (UUID)', required: true },
+      { name: 'quantity', label: '수량', required: true }, { name: 'unitPrice', label: '단가', required: true }, { name: 'notes', label: '메모', multiline: true },
+    ], ({ itemId, quantity, unitPrice, ...v }) => fxHint(api(`/partner/opportunities/${deal.opportunityId}/quotes`, { method: 'POST', body: { ...v, lines: [{ itemId, quantity, unitPrice }] } }))))));
+  };
+  const dealColumns = [['prospectName', '잠재 고객'], ['salesOrgCode', '영업 조직'], ['expectedAmount', '예상 금액'], ['currency', '통화'], ['status', '상태'], ['protectionUntil', '보호 기한'], ['submittedBy', '등록자'],
+    ...(isManager() ? [['duplicateCandidateCount', '중복 후보'], ['protectedConflictCount', '선점 충돌']] : [])];
+  const dealList = card('Deal Registration', table(deals.items, dealColumns, (r) => [
+    ...(isManager() && ['SUBMITTED', 'UNDER_REVIEW'].includes(r.status) ? [['심사', () => ask('Deal 심사', [
+      { name: 'decision', label: '판정', options: r.protectedConflictCount > 0 ? ['REJECT', 'CONFLICT'] : ['APPROVE', 'REJECT', 'CONFLICT'] },
+      { name: 'protectionUntil', label: '보호 기한 (승인 시 필수)', type: 'date' }, { name: 'reason', label: '사유 (반려·충돌 시 필수)' },
+    ], (v) => overlapHint(api(`/partner/deal-registrations/${r.id}/review`, { method: 'POST', version: r.version, body: v })))]] : []),
+    ...(r.status === 'APPROVED' ? [['Opportunity 전환', async () => { await fxHint(api(`/partner/deal-registrations/${r.id}/convert`, { method: 'POST', version: r.version })); await render(current); say('Opportunity 전환 완료'); }]] : []),
+    ...(r.status === 'CONVERTED' && r.opportunityId ? [['견적', () => showQuotes(r)]] : []),
+  ]), button('+ Deal 등록', () => ask('Deal Registration 등록', [
+    { name: 'prospectName', label: '잠재 고객명', required: true }, { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)' }, { name: 'productId', label: '제품 ID (UUID)' },
+    { name: 'salesOrgCode', label: '영업 조직 코드' }, { name: 'businessUnitCode', label: '사업부 코드' },
+    { name: 'expectedAmount', label: '예상 금액' }, { name: 'currency', label: '통화', value: 'KRW' }, { name: 'expectedCloseDate', label: '예상 종결일', type: 'date' },
+  ], (v) => api('/partner/deal-registrations', { method: 'POST', body: v }))));
+  const assignmentList = card('내 Lead 배정', table(assignments, [['prospectName', '잠재 고객'], ['status', '상태'], ['acceptBy', '수락 기한'], ['acceptedAt', '수락 시각'], ['assignedBy', '배정자']], (r) => r.status !== 'ASSIGNED' ? [] : [
+    ['수락', async () => { await api(`/partner/leads/${r.leadId}/assignments/${r.id}/accept`, { method: 'POST' }); await render(current); say('Lead 배정 수락 완료'); }],
+  ]));
+  const opened = deals.items.find((d) => d.id === quoteDealId && d.opportunityId);
+  if (opened) await showQuotes(opened);
+  return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, dealList, assignmentList, quotes);
+} };
+
 // ---------- 알림 (STD-UI-09 훅) ----------
 async function refreshNotifications() {
   try {
@@ -261,7 +325,7 @@ try {
   const user = await start();
   if (user) {
     $('#app').hidden = false;
-    await show(location.hash.slice(1) || 'leads', false);
+    await show(location.hash.slice(1) || (isPartnerOnly() ? 'partner' : 'leads'), false);
     refreshNotifications();
     setInterval(refreshNotifications, 60_000);
   } else {
