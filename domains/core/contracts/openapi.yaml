@@ -274,6 +274,9 @@ paths:
     get:
       tags: [PartnerQuotes]
       operationId: listPartnerQuoteHistory
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: Quote 상태·수정·검토·Handoff 감사 이력
@@ -1311,9 +1314,11 @@ components:
         total: { type: integer }
     PartnerQuoteHistoryPage:
       type: object
-      required: [items, total]
+      required: [items, page, size, total]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/AuditLog' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
         total: { type: integer }
     AuditLog:
       type: object
