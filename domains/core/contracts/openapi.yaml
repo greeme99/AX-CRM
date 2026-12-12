@@ -1171,6 +1171,8 @@ components:
         orderStatus: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
         erpOrderId: { type: [string, 'null'] }
         orderUpdatedAt: { type: [string, 'null'], format: date-time }
+        orderRejectionCode: { type: [string, 'null'] }
+        orderRejectionReason: { type: [string, 'null'] }
     CreatePartnerQuoteDraft:
       type: object
       required: [lines]
