@@ -117,3 +117,9 @@
 - `crm:sales-manager`·`crm:admin` 전용 `POST /api/v1/partner/deal-registrations/{id}/review`를 추가했다.
 - `APPROVE`는 보호기간을 필수로 하고, `REJECT`·`CONFLICT`는 사유를 필수로 하며, `If-Match-Version`으로 중복 심사와 경합을 막는다.
 - 심사 결과는 감사 로그와 `approved.v1`·`rejected.v1`·`conflict.v1` CloudEvent Outbox를 같은 트랜잭션에 기록한다.
+
+## 2026-12-12 PRM Deal Registration Opportunity 전환 증분
+
+- 승인 상태의 Deal Registration을 `POST /api/v1/partner/deal-registrations/{id}/convert`로 CRM Opportunity로 전환한다.
+- 등록자 또는 관리자만 전환할 수 있고, 등록 당시의 회사·영업조직·사업부 범위를 재검증하며 `If-Match-Version`으로 중복 전환을 차단한다.
+- Deal 상태와 Opportunity 생성, 감사 로그, `com.ax.crm.partner.deal-registration.converted.v1` Outbox를 하나의 트랜잭션으로 처리한다.

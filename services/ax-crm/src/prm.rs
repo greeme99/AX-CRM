@@ -233,6 +233,64 @@ pub async fn review(
     out(StatusCode::OK, result)
 }
 
+pub async fn convert(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<Response> {
+    actor.require(PARTNER_WRITERS)?;
+    let expected = version(&headers)?;
+    let owner: Option<&str> = (!manager(&actor)).then_some(actor.actor_id.as_str());
+    let mut tx = a.pool.begin().await?;
+    let current: (String, String, String, Option<Uuid>, Option<Uuid>, Option<String>, String, Option<NaiveDate>, Option<String>, Option<String>) = sqlx::query_as("select status,submitted_by,prospect_name,erp_customer_id,product_id,expected_amount::text,currency,expected_close_date,sales_org_code,business_unit_code from crm.partner_deal_registrations where id=$1 and company_code=$2 and ($3::text is null or submitted_by=$3) for update")
+        .bind(id).bind(&actor.company_code).bind(owner).fetch_optional(&mut *tx).await?
+        .ok_or_else(|| problem(404, "Deal Registration not found"))?;
+    if current.0 != "APPROVED" {
+        return Err(problem(
+            409,
+            "Only approved Deal Registration can be converted",
+        ));
+    }
+    if !actor.has_data_scope(current.8.as_deref(), current.9.as_deref()) {
+        return Err(problem(403, "Forbidden").detail("sales or business unit scope is required"));
+    }
+    let opportunity_id = new_id();
+    sqlx::query("insert into crm.opportunities(id,company_code,erp_customer_id,name,expected_amount,currency,expected_close_date,sales_org_code,business_unit_code,owner_id) values($1,$2,$3,$4,coalesce($5::numeric,0),$6,$7,$8,$9,$10)")
+        .bind(opportunity_id).bind(&actor.company_code).bind(current.3).bind(&current.2).bind(&current.5).bind(&current.6).bind(current.7).bind(&current.8).bind(&current.9).bind(&current.1)
+        .execute(&mut *tx).await?;
+    let updated = sqlx::query("update crm.partner_deal_registrations set status='CONVERTED',opportunity_id=$4,version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3 and status='APPROVED'")
+        .bind(id).bind(&actor.company_code).bind(expected).bind(opportunity_id).execute(&mut *tx).await?;
+    conflict(updated.rows_affected(), "Deal Registration")?;
+    audit(
+        &mut *tx,
+        &actor,
+        "PARTNER_DEAL_CONVERTED",
+        "PartnerDealRegistration",
+        id,
+        None,
+    )
+    .await?;
+    event(&mut *tx, "com.ax.crm.partner.deal-registration.converted.v1", json!({
+        "dealRegistrationId": id, "opportunityId": opportunity_id, "companyCode": actor.company_code,
+    })).await?;
+    let deal: Value = sqlx::query_scalar(&format!(
+        "select {} from crm.partner_deal_registrations t where t.id=$1 and t.company_code=$2",
+        row()
+    ))
+    .bind(id)
+    .bind(&actor.company_code)
+    .fetch_one(&mut *tx)
+    .await?;
+    let opportunity: Value = sqlx::query_scalar("select to_jsonb(t) || jsonb_build_object('expected_amount', t.expected_amount::text) from crm.opportunities t where t.id=$1 and t.company_code=$2")
+        .bind(opportunity_id).bind(&actor.company_code).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    out(
+        StatusCode::OK,
+        json!({"dealRegistration": deal, "opportunity": opportunity}),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

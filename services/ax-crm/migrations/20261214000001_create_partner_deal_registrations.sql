@@ -25,3 +25,8 @@ CREATE TABLE IF NOT EXISTS crm.partner_deal_registrations (
 CREATE INDEX IF NOT EXISTS partner_deal_registrations_company_status_idx ON crm.partner_deal_registrations (company_code, status, created_at);
 CREATE INDEX IF NOT EXISTS partner_deal_registrations_company_customer_idx ON crm.partner_deal_registrations (company_code, erp_customer_id, status);
 CREATE INDEX IF NOT EXISTS partner_deal_registrations_company_prospect_idx ON crm.partner_deal_registrations (company_code, lower(prospect_name), status);
+
+ALTER TABLE crm.partner_deal_registrations ADD COLUMN IF NOT EXISTS opportunity_id UUID REFERENCES crm.opportunities(id);
+ALTER TABLE crm.partner_deal_registrations DROP CONSTRAINT IF EXISTS partner_deal_registrations_status_check;
+ALTER TABLE crm.partner_deal_registrations ADD CONSTRAINT partner_deal_registrations_status_check CHECK (status IN ('SUBMITTED','UNDER_REVIEW','APPROVED','REJECTED','CONFLICT','CONVERTED'));
+CREATE UNIQUE INDEX IF NOT EXISTS partner_deal_registrations_opportunity_key ON crm.partner_deal_registrations (opportunity_id) WHERE opportunity_id IS NOT NULL;

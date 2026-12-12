@@ -73,6 +73,23 @@ paths:
               schema: { $ref: '#/components/schemas/PartnerDealRegistration' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/partner/deal-registrations/{id}/convert:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [PartnerDealRegistrations]
+      operationId: convertPartnerDealRegistration
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      responses:
+        '200':
+          description: 승인된 Deal Registration과 생성된 Opportunity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerDealConversion' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/leads:
     get:
       tags: [Leads]
@@ -907,6 +924,12 @@ components:
         decision: { type: string, enum: [APPROVE, REJECT, CONFLICT] }
         reason: { type: string, maxLength: 1000 }
         protectionUntil: { type: string, format: date }
+    PartnerDealConversion:
+      type: object
+      required: [dealRegistration, opportunity]
+      properties:
+        dealRegistration: { $ref: '#/components/schemas/PartnerDealRegistration' }
+        opportunity: { $ref: '#/components/schemas/Opportunity' }
     Lead:
       type: object
       required: [id, companyCode, prospectName, status, ownerId, version, createdAt]

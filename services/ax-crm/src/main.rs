@@ -132,6 +132,7 @@ fn api(app: App) -> Router {
         .route("/insights/:id/reject", post(v::reject_insight))
         .route("/partner/deal-registrations", get(prm::list).post(prm::create))
         .route("/partner/deal-registrations/:id/review", post(prm::review))
+        .route("/partner/deal-registrations/:id/convert", post(prm::convert))
         .route("/internal/outbox/relay", post(i::relay))
         // 레이어는 아래에서 위로 감싼다: 인증(바깥) → 멱등성(안쪽, Actor 필요).
         .route_layer(middleware::from_fn_with_state(app.clone(), idempotency::idempotency))
