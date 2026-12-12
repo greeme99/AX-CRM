@@ -126,4 +126,5 @@
 - Opportunity 응답의 통화 필드에도 `^[A-Z]{3}$` 패턴을 명시해 정규화된 응답 계약을 완성했다.
 - PRM Quote 목록에 공통 페이지네이션을 적용했다. `page`·`size`를 받아 최대 100건 단위로 조회하고 `page`·`size`·`total`을 응답한다.
 - PRM Quote 감사 이력에도 동일한 페이지네이션을 적용했다. 고정 100건 조회를 제거하고 `page`·`size`·`total`을 응답한다.
+- PRM Lead 배정 조회 `GET /api/v1/partner/leads/{leadId}/assignments`를 추가했다. 관리자·영업관리자는 범위 내 전체 배정을 보고, 파트너는 자신의 배정만 페이지 단위로 조회한다.
 - main의 환율 입력 계약(`ExchangeRateInput.rateToKrw`) 패턴도 YAML 이중 escape를 제거해 `[0-9]`·`[.]` 형식으로 통일했다. `1350.25` 같은 유효 환율이 계약 정규식에서 매칭된다.
