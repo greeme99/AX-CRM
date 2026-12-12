@@ -1448,7 +1448,7 @@ components:
         stage: { type: string, enum: [OPEN, DISCOVERY, PROPOSAL, NEGOTIATION, WON, LOST] }
         status: { type: string, enum: [OPEN, WON, LOST] }
         expectedAmount: { type: string, pattern: '^[0-9]{1,14}([.][0-9]{1,4})?$' }
-        currency: { type: string }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
         probability: { type: integer, minimum: 0, maximum: 100 }
         expectedCloseDate: { type: [string, 'null'], format: date }
         ownerId: { type: string }
