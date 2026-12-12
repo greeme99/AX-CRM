@@ -41,6 +41,13 @@ fn req<'a>(d: &'a Map<String, Value>, key: &str) -> ApiResult<&'a str> {
 fn opt<'a>(d: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     d.get(key).and_then(Value::as_str).filter(|v| !v.is_empty() && v.len() <= 100)
 }
+fn validate_handoff_completion(status: &str, external_id: Option<&str>, reason: Option<&str>) -> ApiResult<()> {
+    match status {
+        "ACCEPTED" if external_id.is_none() => Err(bad("externalId")),
+        "REJECTED" if reason.is_none() => Err(bad("reason")),
+        _ => Ok(()),
+    }
+}
 fn uuid(d: &Map<String, Value>, key: &str) -> ApiResult<Uuid> {
     req(d, key)?.parse().map_err(|_| problem(400, "Invalid event payload").detail(format!("{key} must be UUID")))
 }
@@ -126,6 +133,7 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
             let correlation = uuid(d, "correlationId")?;
             let status = req(d, "status")?;
             if !["ACCEPTED", "REJECTED"].contains(&status) { return Err(problem(400, "Invalid Handoff status")); }
+            validate_handoff_completion(status, opt(d, "externalId"), opt(d, "reason"))?;
             let row = sqlx::query("select id, opportunity_id, quote_id from crm.external_handoffs where correlation_id=$1 and company_code=$2")
                 .bind(correlation).bind(c.company).fetch_optional(&mut **tx).await?.ok_or_else(|| problem(404, "Handoff correlation not found"))?;
             let (id, opportunity): (Uuid, Uuid) = (row.get(0), row.get(1));
@@ -416,6 +424,14 @@ mod tests {
         assert!(parse_relay_map("not json").is_err());
         assert!(parse_relay_map(r#"{"a":"ftp://x"}"#).is_err());
         assert!(parse_relay_map(r#"{"a":[]}"#).is_err());
+    }
+
+    #[test]
+    fn handoff_completion_requires_result_details() {
+        assert!(validate_handoff_completion("ACCEPTED", Some("SO-1"), None).is_ok());
+        assert!(validate_handoff_completion("ACCEPTED", None, None).is_err());
+        assert!(validate_handoff_completion("REJECTED", None, Some("credit blocked")).is_ok());
+        assert!(validate_handoff_completion("REJECTED", None, None).is_err());
     }
 
     /// 모의 수신자: 경로 끝 숫자를 상태 코드로 돌려주고, 시크릿 헤더가 다르면 401을 준다.
