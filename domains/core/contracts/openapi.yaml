@@ -1211,10 +1211,10 @@ components:
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         orderStatus: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
-        erpOrderId: { type: [string, 'null'], minLength: 1 }
+        erpOrderId: { type: [string, 'null'], minLength: 1, maxLength: 100 }
         orderUpdatedAt: { type: [string, 'null'], format: date-time }
-        orderRejectionCode: { type: [string, 'null'] }
-        orderRejectionReason: { type: [string, 'null'] }
+        orderRejectionCode: { type: [string, 'null'], minLength: 1, maxLength: 100 }
+        orderRejectionReason: { type: [string, 'null'], minLength: 1, maxLength: 2000 }
     CreatePartnerQuoteDraft:
       type: object
       required: [lines]
@@ -1512,7 +1512,7 @@ components:
         handoffType: { type: string, enum: [QUOTATION, SALES_ORDER] }
         status: { type: string, enum: [PENDING, ACCEPTED, REJECTED] }
         correlationId: { type: string, format: uuid }
-        externalId: { type: [string, 'null'], minLength: 1 }
+        externalId: { type: [string, 'null'], minLength: 1, maxLength: 100 }
         requestedAt: { type: string, format: date-time }
     Interaction:
       type: object
