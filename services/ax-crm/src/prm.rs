@@ -39,6 +39,7 @@ const QUOTE_WRITERS: &[&str] = &[
 const QUOTE_REVIEWERS: &[&str] = &["crm:sales-manager", "crm:admin"];
 const QUOTE_DECISIONS: &[&str] = &["APPROVE", "REJECT"];
 const ASSIGNMENT_STATUSES: &[&str] = &["ASSIGNED", "ACCEPTED", "DECLINED", "EXPIRED"];
+const DEAL_STATUSES: &[&str] = &["SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED", "CONFLICT", "CONVERTED"];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -105,10 +106,11 @@ fn row() -> String {
 
 pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
+    let status = status_filter(&q.0, DEAL_STATUSES)?;
     let (page_no, size) = page(&q);
     let offset = (page_no - 1) * size;
     // 본인 등록분 또는 can_review_deal 규칙(범위 내 매니저, 전사는 admin·executive만).
-    let filter = "t.company_code=$1 and (t.submitted_by=$2 or ($3 and ($4 or t.sales_org_code = any($5) or t.business_unit_code = any($6))))";
+    let filter = "t.company_code=$1 and (t.submitted_by=$2 or ($3 and ($4 or t.sales_org_code = any($5) or t.business_unit_code = any($6)))) and ($7 is null or t.status=$7)";
     let total: i64 = sqlx::query_scalar(&format!(
         "select count(*) from crm.partner_deal_registrations t where {filter}"
     ))
@@ -118,9 +120,10 @@ pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Respons
     .bind(actor.unrestricted_scope())
     .bind(&actor.sales_org_codes)
     .bind(&actor.business_unit_codes)
+    .bind(&status)
     .fetch_one(&a.pool)
     .await?;
-    let sql = format!("select {} from crm.partner_deal_registrations t where {filter} order by t.created_at desc limit $7 offset $8", row());
+    let sql = format!("select {} from crm.partner_deal_registrations t where {filter} order by t.created_at desc limit $8 offset $9", row());
     let items = sqlx::query_scalar::<_, Value>(&sql)
         .bind(&actor.company_code)
         .bind(&actor.actor_id)
@@ -128,6 +131,7 @@ pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Respons
         .bind(actor.unrestricted_scope())
         .bind(&actor.sales_org_codes)
         .bind(&actor.business_unit_codes)
+        .bind(&status)
         .bind(size)
         .bind(offset)
         .fetch_all(&a.pool)
