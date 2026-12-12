@@ -218,3 +218,9 @@
 - `POST /api/v1/partner/leads/{leadId}/assignments/{assignmentId}/decline`(사유 필수, 1~1000자). 호출자 본인에게 배정된 수락 기한 내 ASSIGNED 건만 DECLINED로 바꾸고 그 외는 409. Lead version이 올라가며, 감사 로그 `PARTNER_LEAD_DECLINED`(사유 포함)와 이벤트 `com.ax.crm.partner.lead.assignment.declined.v1`(사유·복귀 담당자 포함)을 남긴다. 배정 테이블에 사유 컬럼은 추가하지 않았다(감사 로그·이벤트에 보관).
 - 포털 [내 Lead 배정]의 ASSIGNED 건에 [거절](사유 입력)을 추가했다.
 - 검증: e2e 134/134(신규 13건: 사유 없음 400, 다른 파트너 409, 거절 200·DECLINED, 재거절·거절 후 수락 409, 담당자 매니저 복귀, 내 배정 목록 DECLINED, 재배정 201), `cargo test` 37/37, clippy `-D warnings`, `node --check`, 로컬 포털에서 p2 거절 확인.
+
+## 2026-12-13 포털 알림 (파트너·매니저)
+
+- 기존 알림은 서비스 요청·고객 클레임을 함께 불러와 하나라도 실패하면(파트너는 권한 없음) 알림 전체가 비었다. 목록별로 따로 불러와(`Promise.allSettled`) 실패한 목록만 건너뛴다.
+- 추가 알림: 파트너 등 PRM 역할 사용자는 수락 기한 24시간 이내 미수락 Lead 배정, 매니저·관리자는 심사 대기(SUBMITTED·UNDER_REVIEW) Deal. 둘 다 [파트너] 메뉴로 연결된다. 서버 변경 없음.
+- 검증: `node --check`, 로컬 포털에서 p2(수락 기한 임박 배정 1건, 알림 패널 표시)와 pmgr(심사 대기 Deal 6건) 알림을 확인했다. 서비스 요청·클레임 알림은 코드 경로만 유지했고 이번에 화면 재확인은 하지 않았다.
