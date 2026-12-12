@@ -445,6 +445,26 @@ fn quote_access(actor: &Actor, opportunity: &Value) -> ApiResult<()> {
     }
 }
 
+async fn require_active_quote_items(
+    a: &App,
+    actor: &Actor,
+    input: &QuoteDraftInput,
+) -> ApiResult<()> {
+    let item_ids: Vec<Uuid> = input.lines.iter().map(|line| line.item_id).collect();
+    let active_items: i64 = sqlx::query_scalar(
+        "select count(distinct item_id) from crm.item_projections where company_code=$1 and item_id=any($2) and status='ACTIVE'",
+    )
+    .bind(&actor.company_code)
+    .bind(&item_ids)
+    .fetch_one(&a.pool)
+    .await?;
+    if active_items != item_ids.len() as i64 {
+        return Err(problem(422, "Quote item is unavailable")
+            .detail("all items must be active in the MDM projection"));
+    }
+    Ok(())
+}
+
 pub async fn create_quote(
     State(a): State<App>,
     actor: Actor,
@@ -475,18 +495,7 @@ pub async fn create_quote(
             problem(403, "Forbidden").detail("only the opportunity owner can create a quote")
         );
     }
-    let item_ids: Vec<Uuid> = input.lines.iter().map(|line| line.item_id).collect();
-    let active_items: i64 = sqlx::query_scalar(
-        "select count(distinct item_id) from crm.item_projections where company_code=$1 and item_id=any($2) and status='ACTIVE'",
-    )
-    .bind(&actor.company_code)
-    .bind(&item_ids)
-    .fetch_one(&a.pool)
-    .await?;
-    if active_items != item_ids.len() as i64 {
-        return Err(problem(422, "Quote item is unavailable")
-            .detail("all items must be active in the MDM projection"));
-    }
+    require_active_quote_items(&a, &actor, &input).await?;
     let quote_id = new_id();
     let mut tx = a.pool.begin().await?;
     sqlx::query("insert into crm.partner_quotes(id,company_code,opportunity_id,created_by,currency,notes) values($1,$2,$3,$4,$5,$6)")
@@ -585,6 +594,82 @@ pub async fn get_quote(
     .fetch_one(&a.pool)
     .await?;
     out(StatusCode::OK, quote)
+}
+
+pub async fn update_quote(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    headers: axum::http::HeaderMap,
+    Body(input): Body<QuoteDraftInput>,
+) -> ApiResult<Response> {
+    actor.require(QUOTE_WRITERS)?;
+    let cur = input.validate()?;
+    let expected = version(&headers)?;
+    let (opportunity_id, status): (Uuid, String) = sqlx::query_as(
+        "select opportunity_id,status from crm.partner_quotes where id=$1 and company_code=$2",
+    )
+    .bind(id)
+    .bind(&actor.company_code)
+    .fetch_optional(&a.pool)
+    .await?
+    .ok_or_else(|| problem(404, "Quote not found"))?;
+    let opportunity = find_scoped(
+        &a.pool,
+        "to_jsonb(t)",
+        "opportunities",
+        "Opportunity",
+        opportunity_id,
+        &actor,
+    )
+    .await?;
+    quote_access(&actor, &opportunity)?;
+    if !matches!(status.as_str(), "DRAFT" | "REJECTED") {
+        return Err(problem(409, "Only draft or rejected quotes can be updated"));
+    }
+    require_active_quote_items(&a, &actor, &input).await?;
+    let mut tx = a.pool.begin().await?;
+    let updated = sqlx::query("update crm.partner_quotes set currency=$4,notes=$5,status='DRAFT',order_status='NOT_REQUESTED',version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3 and status in ('DRAFT','REJECTED')")
+        .bind(id).bind(&actor.company_code).bind(expected).bind(&cur).bind(&input.notes)
+        .execute(&mut *tx).await?;
+    conflict(updated.rows_affected(), "Quote")?;
+    sqlx::query("delete from crm.partner_quote_lines where quote_id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    for (index, line) in input.lines.iter().enumerate() {
+        sqlx::query("insert into crm.partner_quote_lines(id,quote_id,line_no,item_id,quantity,unit_price) values($1,$2,$3,$4,$5::numeric,$6::numeric)")
+            .bind(new_id()).bind(id).bind(index as i32 + 1).bind(line.item_id).bind(&line.quantity).bind(&line.unit_price)
+            .execute(&mut *tx).await?;
+    }
+    audit(
+        &mut *tx,
+        &actor,
+        "PARTNER_QUOTE_DRAFT_UPDATED",
+        "PartnerQuote",
+        id,
+        None,
+    )
+    .await?;
+    event(
+        &mut *tx,
+        "com.ax.crm.partner.quote.draft.updated.v1",
+        json!({
+            "quoteId": id, "opportunityId": opportunity_id, "companyCode": actor.company_code,
+            "updatedBy": actor.actor_id, "currency": cur, "lineCount": input.lines.len(),
+        }),
+    )
+    .await?;
+    let result: Value = sqlx::query_scalar(&format!(
+        "select {} from crm.partner_quotes q where q.id=$1 and q.company_code=$2",
+        quote_row()
+    ))
+    .bind(id)
+    .bind(&actor.company_code)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    out(StatusCode::OK, result)
 }
 
 pub async fn submit_quote(
