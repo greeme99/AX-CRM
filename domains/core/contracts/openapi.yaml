@@ -879,14 +879,14 @@ paths:
       parameters:
         - $ref: '#/components/parameters/StatusQuery'
         - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: Service Request 목록
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/ServiceRequest' }
+              schema: { $ref: '#/components/schemas/ServiceRequestPage' }
         default: { $ref: '#/components/responses/Problem' }
     post:
       tags: [ServiceRequests]
@@ -1707,6 +1707,14 @@ components:
         resolutionDueAt: { type: string, format: date-time }
         resolutionCode: { type: [string, 'null'] }
         version: { type: integer }
+    ServiceRequestPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ServiceRequest' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     CreateServiceRequest:
       type: object
       required: [erpCustomerId, title, description, priority]
