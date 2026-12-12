@@ -104,3 +104,10 @@
 - `CRM_PRM 통합.md` 대조 결과, 기존 계획에는 CHANNEL 파이프라인·리드 자동 배정·견적/수주 경계만 부분 반영되어 있었다.
 - Deal Registration, 중복·채널 충돌 심사, 승인·보호기간, Lead Distribution, 파트너 격리, MDF·리베이트와 단계별 API/Event·인수조건을 `domains/core/prm-integration-plan.md`로 추가했다.
 - `development-plan.md` Phase 1~4와 `crm-prd-v2.md` v2.3에 PRM 기능을 연결했다. Salesforce 제품 자체 도입이 아니라 AX-EP 공통 Portal·Keycloak·API·Event 경계를 따른다.
+
+## 2026-12-12 PRM Deal Registration MVP 증분
+
+- `crm.partner_deal_registrations` migration과 `/api/v1/partner/deal-registrations` 등록·조회 API를 추가했다.
+- 등록 시 `crm:partner-sales`·영업·관리자 역할, sales org/business unit 범위, ERP 고객 범위를 검증하고, 중복 후보 수를 응답하며 감사 로그와 `com.ax.crm.partner.deal-registration.requested.v1` Outbox를 같은 트랜잭션에 기록한다.
+- 이번 증분은 등록·조회까지만 포함한다. 승인·반려·보호기간·Opportunity 전환은 다음 증분으로 분리했다.
+- 검증: 신규 PRM 단위 테스트 포함 `cargo test` 27/27, `cargo build`, 신규 `prm.rs` rustfmt check, `git diff --check` 통과. 실제 DB migration·Keycloak 파트너 역할·T5는 외부 환경 대기다.

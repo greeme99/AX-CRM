@@ -16,8 +16,41 @@ tags:
   - name: ServiceRequests
   - name: CustomerClaims
   - name: Insights
+  - name: PartnerDealRegistrations
 
 paths:
+  /api/v1/partner/deal-registrations:
+    get:
+      tags: [PartnerDealRegistrations]
+      operationId: listPartnerDealRegistrations
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: 파트너 Deal Registration 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerDealRegistrationPage' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [PartnerDealRegistrations]
+      operationId: createPartnerDealRegistration
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePartnerDealRegistration' }
+      responses:
+        '201':
+          description: Deal Registration 등록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerDealRegistration' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/leads:
     get:
       tags: [Leads]
@@ -801,6 +834,50 @@ components:
         detail: { type: string }
         instance: { type: string, format: uri-reference }
         traceId: { type: string }
+    PartnerDealRegistration:
+      type: object
+      required: [id, companyCode, submittedBy, prospectName, currency, status, duplicateCandidateCount, version, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        submittedBy: { type: string }
+        erpCustomerId: { type: [string, 'null'], format: uuid }
+        prospectName: { type: string, minLength: 1, maxLength: 200 }
+        productId: { type: [string, 'null'], format: uuid }
+        territoryCode: { type: [string, 'null'], maxLength: 32 }
+        salesOrgCode: { type: [string, 'null'], maxLength: 32 }
+        businessUnitCode: { type: [string, 'null'], maxLength: 32 }
+        expectedAmount: { type: [string, 'null'], pattern: '^\\d{1,14}(\\.\\d{1,4})?$' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        expectedCloseDate: { type: [string, 'null'], format: date }
+        status: { type: string, enum: [SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, CONFLICT] }
+        conflictReason: { type: [string, 'null'], maxLength: 1000 }
+        protectionUntil: { type: [string, 'null'], format: date }
+        duplicateCandidateCount: { type: integer, minimum: 0 }
+        version: { type: integer, minimum: 1 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CreatePartnerDealRegistration:
+      type: object
+      required: [prospectName]
+      properties:
+        erpCustomerId: { type: string, format: uuid }
+        prospectName: { type: string, minLength: 1, maxLength: 200 }
+        productId: { type: string, format: uuid }
+        territoryCode: { type: string, maxLength: 32 }
+        salesOrgCode: { type: string, maxLength: 32 }
+        businessUnitCode: { type: string, maxLength: 32 }
+        expectedAmount: { type: string, pattern: '^\\d{1,14}(\\.\\d{1,4})?$' }
+        currency: { type: string, pattern: '^[A-Z]{3}$', default: KRW }
+        expectedCloseDate: { type: string, format: date }
+    PartnerDealRegistrationPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/PartnerDealRegistration' } }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
     Lead:
       type: object
       required: [id, companyCode, prospectName, status, ownerId, version, createdAt]

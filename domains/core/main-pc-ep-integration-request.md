@@ -39,9 +39,9 @@ AX-Platform 원격 seed에는 아래 항목이 확인되었으므로 메인 PC K
 
 ### 2.2 CRM 역할
 
-아래 9개 realm 역할과 역할별 검증 사용자를 생성한다. 검증 사용자는 최소 하나의 `company_code`를 가져야 하며 비밀번호는 별도 보안 채널로 전달한다.
+아래 10개 realm 역할과 역할별 검증 사용자를 생성한다. 검증 사용자는 최소 하나의 `company_code`를 가져야 하며 비밀번호는 별도 보안 채널로 전달한다.
 
-`crm:viewer`, `crm:operator`, `crm:supervisor`, `crm:admin`, `crm:sales-representative`, `crm:sales-manager`, `crm:service-agent`, `crm:service-manager`, `crm:quality-liaison`
+`crm:viewer`, `crm:operator`, `crm:supervisor`, `crm:admin`, `crm:partner-sales`, `crm:sales-representative`, `crm:sales-manager`, `crm:service-agent`, `crm:service-manager`, `crm:quality-liaison`
 
 완료 증적은 역할 목록, 사용자별 역할, 사용자별 company scope이며 비밀번호·토큰 원문은 제출하지 않는다.
 
