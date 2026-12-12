@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::{
     auth::Actor,
     db::{amount, audit, currency, event, new_id, one_of, opt_text, text, version},
-    policy,
+    fx, policy,
     problem::{problem, ApiResult, Body},
     sales::{conflict, find, find_scoped, out, page, require_customer_scope, Q},
     App,
@@ -328,6 +328,7 @@ pub async fn convert(
     sqlx::query("insert into crm.opportunities(id,company_code,erp_customer_id,name,expected_amount,currency,expected_close_date,sales_org_code,business_unit_code,owner_id) values($1,$2,$3,$4,coalesce($5::numeric,0),$6,$7,$8,$9,$10)")
         .bind(opportunity_id).bind(&actor.company_code).bind(current.3).bind(&current.2).bind(&current.5).bind(&current.6).bind(current.7).bind(&current.8).bind(&current.9).bind(&current.1)
         .execute(&mut *tx).await?;
+    fx::fix_opportunity(&mut tx, opportunity_id).await?;
     let updated = sqlx::query("update crm.partner_deal_registrations set status='CONVERTED',opportunity_id=$4,version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3 and status='APPROVED'")
         .bind(id).bind(&actor.company_code).bind(expected).bind(opportunity_id).execute(&mut *tx).await?;
     conflict(updated.rows_affected(), "Deal Registration")?;
@@ -501,7 +502,7 @@ impl QuoteDraftInput {
 }
 
 fn quote_row() -> &'static str {
-    "to_jsonb(q) || jsonb_build_object('lines', coalesce((select jsonb_agg(to_jsonb(l) order by l.line_no) from crm.partner_quote_lines l where l.quote_id=q.id), '[]'::jsonb))"
+    "to_jsonb(q) || jsonb_build_object('fx_rate', q.fx_rate::text, 'total_amount_krw', q.total_amount_krw::text) || jsonb_build_object('lines', coalesce((select jsonb_agg(to_jsonb(l) order by l.line_no) from crm.partner_quote_lines l where l.quote_id=q.id), '[]'::jsonb))"
 }
 
 fn quote_access(actor: &Actor, opportunity: &Value) -> ApiResult<()> {
@@ -575,6 +576,7 @@ pub async fn create_quote(
             .bind(new_id()).bind(quote_id).bind(index as i32 + 1).bind(line.item_id).bind(&line.quantity).bind(&line.unit_price)
             .execute(&mut *tx).await?;
     }
+    fx::fix_quote(&mut tx, quote_id).await?;
     audit(
         &mut *tx,
         &actor,
@@ -753,6 +755,7 @@ pub async fn update_quote(
             .bind(new_id()).bind(id).bind(index as i32 + 1).bind(line.item_id).bind(&line.quantity).bind(&line.unit_price)
             .execute(&mut *tx).await?;
     }
+    fx::fix_quote(&mut tx, id).await?;
     audit(
         &mut *tx,
         &actor,

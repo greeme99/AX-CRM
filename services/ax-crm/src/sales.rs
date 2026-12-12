@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::{
     auth::Actor,
     db::{amount, audit, camel, currency, email, event, iso_date, new_id, one_of, opt_text, text, version, OPP_ROW, ROW},
-    policy,
+    fx, policy,
     problem::{problem, ApiResult, Body},
     App,
 };
@@ -270,6 +270,7 @@ pub async fn convert_lead(State(a): State<App>, actor: Actor, Path(id): Path<Uui
         .bind(opp_id).bind(&actor.company_code).bind(id).bind(contact_id).bind(d.erp_customer_id).bind(&d.opportunity_name).bind(&d.expected_amount).bind(&cur).bind(&d.expected_close_date)
         .bind(lead.get("sales_org_code").and_then(Value::as_str)).bind(lead.get("business_unit_code").and_then(Value::as_str)).bind(&actor.actor_id)
         .execute(&mut *tx).await?;
+    fx::fix_opportunity(&mut tx, opp_id).await?;
     audit(&mut *tx, &actor, "LEAD_CONVERTED", "Lead", id, None).await?;
     let result = json!({
         "lead": camel(find(&mut *tx, ROW, "leads", "Lead", id, &actor.company_code).await?),
@@ -427,10 +428,13 @@ pub async fn create_opportunity(State(a): State<App>, actor: Actor, Body(d): Bod
     require_scope(&actor, d.sales_org_code.as_deref(), d.business_unit_code.as_deref())?;
     if let Some(c) = d.contact_id { find_scoped(&a.pool, ROW, "contacts", "Contact", c, &actor).await?; }
     let id = new_id();
+    let mut tx = a.pool.begin().await?;
     sqlx::query("insert into crm.opportunities(id,company_code,erp_customer_id,contact_id,name,expected_amount,currency,expected_close_date,sales_org_code,business_unit_code,owner_id) values($1,$2,$3,$4,$5,coalesce($6::numeric,0),$7,$8::date,$9,$10,$11)")
         .bind(id).bind(&actor.company_code).bind(d.erp_customer_id).bind(d.contact_id).bind(&d.name).bind(&d.expected_amount).bind(&cur).bind(&d.expected_close_date).bind(&d.sales_org_code).bind(&d.business_unit_code).bind(&actor.actor_id)
-        .execute(&a.pool).await?;
-    audit(&a.pool, &actor, "OPPORTUNITY_CREATED", "Opportunity", id, None).await?;
+        .execute(&mut *tx).await?;
+    fx::fix_opportunity(&mut tx, id).await?;
+    audit(&mut *tx, &actor, "OPPORTUNITY_CREATED", "Opportunity", id, None).await?;
+    tx.commit().await?;
     out(StatusCode::CREATED, find_scoped(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor).await?)
 }
 
@@ -448,11 +452,15 @@ pub async fn update_opportunity(State(a): State<App>, actor: Actor, Path(id): Pa
         return Err(problem(409, "Closed Opportunity is immutable"));
     }
     if let Some(c) = d.contact_id { find_scoped(&a.pool, ROW, "contacts", "Contact", c, &actor).await?; }
+    let mut tx = a.pool.begin().await?;
     let r = sqlx::query("update crm.opportunities set erp_customer_id=coalesce($4,erp_customer_id),contact_id=coalesce($5,contact_id),name=coalesce($6,name),expected_amount=coalesce($7::numeric,expected_amount),currency=coalesce($8,currency),probability=coalesce($9,probability),expected_close_date=coalesce($10::date,expected_close_date),sales_org_code=coalesce($11,sales_org_code),business_unit_code=coalesce($12,business_unit_code),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
         .bind(id).bind(&actor.company_code).bind(v).bind(d.erp_customer_id).bind(d.contact_id).bind(&d.name).bind(&d.expected_amount).bind(&cur).bind(d.probability).bind(&d.expected_close_date).bind(&d.sales_org_code).bind(&d.business_unit_code)
-        .execute(&a.pool).await?;
+        .execute(&mut *tx).await?;
     conflict(r.rows_affected(), "Opportunity")?;
-    audit(&a.pool, &actor, "OPPORTUNITY_UPDATED", "Opportunity", id, None).await?;
+    // 환율은 금액·통화를 저장할 때만 다시 고정한다(D4).
+    if d.expected_amount.is_some() || d.currency.is_some() { fx::fix_opportunity(&mut tx, id).await?; }
+    audit(&mut *tx, &actor, "OPPORTUNITY_UPDATED", "Opportunity", id, None).await?;
+    tx.commit().await?;
     out(StatusCode::OK, find_scoped(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor).await?)
 }
 

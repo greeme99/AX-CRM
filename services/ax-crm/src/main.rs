@@ -2,6 +2,7 @@
 mod auth;
 mod account;
 mod db;
+mod fx;
 mod idempotency;
 mod integration;
 mod policy;
@@ -15,7 +16,7 @@ use std::{env, net::SocketAddr, sync::Arc};
 use axum::{
     http::{header, HeaderName, HeaderValue, Method},
     middleware,
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
     Json, Router,
 };
 use serde_json::json;
@@ -107,6 +108,8 @@ fn api(app: App) -> Router {
         .route("/leads/:id", get(s::get_lead).patch(s::update_lead))
         .route("/leads/:id/qualify", post(s::qualify_lead))
         .route("/leads/:id/convert", post(s::convert_lead))
+        .route("/exchange-rates", get(fx::list))
+        .route("/exchange-rates/:currency/:rateDate", put(fx::put))
         .route("/opportunities", get(s::list_opportunities).post(s::create_opportunity))
         .route("/opportunities/:id", get(s::get_opportunity).patch(s::update_opportunity))
         .route("/opportunities/:id/stage", post(s::change_stage))

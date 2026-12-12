@@ -104,5 +104,32 @@ check "dist lead create" "$(call pmgr POST /leads '' '{"prospectName":"Dist Co",
 check "dist lead assign p1" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p1\",\"acceptBy\":\"$(date -u -d '+2 sec' +%FT%TZ)\"}")" 201; DLV=$(j "d['lead']['version']")
 sleep 3
 check "dist lead reassign after expiry" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p2\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201
+# 환율표·다통화 환산 (D4): 저장 시 직전 환율·환율일·KRW 환산액 고정, KRW는 1, 환율 없으면 422
+YDAY=$(date -u -d '-1 day' +%F); TDAY=$(date -u +%F)
+check "fx non-admin 403" "$(call rep PUT /exchange-rates/USD/$YDAY '' '{"rateToKrw":"1350.5"}')" 403
+check "fx base currency 400" "$(call admin PUT /exchange-rates/KRW/$YDAY '' '{"rateToKrw":"1"}')" 400
+check "fx non-positive 400" "$(call admin PUT /exchange-rates/USD/$YDAY '' '{"rateToKrw":"0"}')" 400
+check "fx put USD yesterday" "$(call admin PUT /exchange-rates/USD/$YDAY '' '{"rateToKrw":"1350.5"}')" 200
+check "fx list" "$(call rep GET '/exchange-rates?currency=USD')" 200
+check "fx list rate" "$(j "d['items'][0]['rateToKrw']")" 1350.500000
+check "opp usd create" "$(call rep POST /opportunities '' '{"name":"FX Deal","expectedAmount":"100","currency":"usd","salesOrgCode":"KR01"}')" 201; FO=$(j "d['id']"); FOV=$(j "d['version']")
+check "opp usd fx rate" "$(j "d['fxRate']")" 1350.500000
+check "opp usd fx date" "$(j "d['fxRateDate']")" "$YDAY"
+check "opp usd krw" "$(j "d['expectedAmountKrw']")" 135050.0000
+check "fx put USD today" "$(call admin PUT /exchange-rates/USD/$TDAY '' '{"rateToKrw":"1400"}')" 200
+check "opp fixed after new rate" "$(call rep GET /opportunities/$FO)" 200
+check "opp still old rate" "$(j "d['fxRate']")" 1350.500000
+check "opp name edit" "$(call rep PATCH /opportunities/$FO $FOV '{"name":"FX Deal 2"}')" 200; FOV=$(j "d['version']")
+check "opp name edit keeps rate" "$(j "d['fxRate']")" 1350.500000
+check "opp amount edit" "$(call rep PATCH /opportunities/$FO $FOV '{"expectedAmount":"200"}')" 200
+check "opp amount edit refixes krw" "$(j "d['expectedAmountKrw']")" 280000.0000
+check "opp krw create" "$(call rep POST /opportunities '' '{"name":"KRW Deal","expectedAmount":"5000","currency":"KRW","salesOrgCode":"KR01"}')" 201
+check "opp krw rate 1" "$(j "d['fxRate']+' '+d['expectedAmountKrw']")" "1.000000 5000.0000"
+check "opp no rate 422" "$(call rep POST /opportunities '' '{"name":"EUR Deal","expectedAmount":"10","currency":"EUR","salesOrgCode":"KR01"}')" 422
+FXI=0193a000-0000-7000-8000-0000000000f1
+check "fx item event" "$(call admin POST /internal/events '' "{\"specversion\":\"1.0\",\"id\":\"$(python -c 'import uuid;print(uuid.uuid4())')\",\"source\":\"/domains/mdm\",\"type\":\"com.ax.mdm.item.created.v1\",\"time\":\"2026-12-10T10:00:00Z\",\"datacontenttype\":\"application/json\",\"data\":{\"companyCode\":\"C100\",\"id\":\"$FXI\",\"itemCode\":\"FX-ITEM\",\"status\":\"ACTIVE\"}}")" 200
+check "quote usd create" "$(call rep POST /partner/opportunities/$FO/quotes '' "{\"currency\":\"USD\",\"lines\":[{\"itemId\":\"$FXI\",\"quantity\":\"2\",\"unitPrice\":\"10.5\"}]}")" 201
+check "quote usd fixed" "$(j "d['fxRate']+' '+d['fxRateDate']+' '+d['totalAmountKrw']")" "1400.000000 $TDAY 29400.0000"
+check "quote no rate 422" "$(call rep POST /partner/opportunities/$FO/quotes '' "{\"currency\":\"EUR\",\"lines\":[{\"itemId\":\"$FXI\",\"quantity\":\"1\",\"unitPrice\":\"1\"}]}")" 422
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]
