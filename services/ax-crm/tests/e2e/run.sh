@@ -92,13 +92,16 @@ check "deal p1 create" "$(call p1 POST /partner/deal-registrations '' '{"prospec
 check "deal p1 approve" "$(call pmgr POST /partner/deal-registrations/$D1/review $D1V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 200
 check "deal p2 create overlap" "$(call p2 POST /partner/deal-registrations '' '{"prospectName":"proto co","salesOrgCode":"KR01"}')" 201; D2=$(j "d['id']"); D2V=$(j "d['version']")
 check "deal p2 protected conflict count" "$(j "d.get('protectedConflictCount')")" 1
+check "deal partner dup count hidden" "$(j "d.get('duplicateCandidateCount')")" None
+check "deal manager list" "$(call pmgr GET /partner/deal-registrations)" 200
+check "deal manager sees dup count" "$(j "any(i.get('duplicateCandidateCount') for i in d['items'])")" True
 check "deal p2 approve blocked 409" "$(call pmgr POST /partner/deal-registrations/$D2/review $D2V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 409
 check "deal p2 mark conflict" "$(call pmgr POST /partner/deal-registrations/$D2/review $D2V '{"decision":"CONFLICT","reason":"protected by another partner"}')" 200
-check "deal p1 expired create" "$(call p1 POST /partner/deal-registrations '' '{"prospectName":"Old Co","salesOrgCode":"KR01"}')" 201; D3=$(j "d['id']"); D3V=$(j "d['version']")
-check "deal p1 expired approve" "$(call pmgr POST /partner/deal-registrations/$D3/review $D3V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$PAST\"}")" 200
-check "deal p2 after expiry create" "$(call p2 POST /partner/deal-registrations '' '{"prospectName":"Old Co","salesOrgCode":"KR01"}')" 201; D4=$(j "d['id']"); D4V=$(j "d['version']")
-check "deal p2 after expiry count 0" "$(j "d.get('protectedConflictCount')")" 0
-check "deal p2 after expiry approve" "$(call pmgr POST /partner/deal-registrations/$D4/review $D4V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 200
+check "deal p1 unapproved create" "$(call p1 POST /partner/deal-registrations '' '{"prospectName":"Old Co","salesOrgCode":"KR01"}')" 201; D3=$(j "d['id']"); D3V=$(j "d['version']")
+check "deal approve past protection 400" "$(call pmgr POST /partner/deal-registrations/$D3/review $D3V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$PAST\"}")" 400
+check "deal p2 unprotected create" "$(call p2 POST /partner/deal-registrations '' '{"prospectName":"Old Co","salesOrgCode":"KR01"}')" 201; D4=$(j "d['id']"); D4V=$(j "d['version']")
+check "deal p2 unprotected count 0" "$(j "d.get('protectedConflictCount')")" 0
+check "deal p2 unprotected approve" "$(call pmgr POST /partner/deal-registrations/$D4/review $D4V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 200
 # PRM Lead 수락 기한: 기한이 지난 미수락 배정은 재배정을 막지 않음
 check "dist lead create" "$(call pmgr POST /leads '' '{"prospectName":"Dist Co","salesOrgCode":"KR01"}')" 201; DL=$(j "d['id']"); DLV=$(j "d['version']")
 check "dist lead assign p1" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p1\",\"acceptBy\":\"$(date -u -d '+2 sec' +%FT%TZ)\"}")" 201; DLV=$(j "d['lead']['version']")
