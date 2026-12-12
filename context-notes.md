@@ -177,3 +177,10 @@
 - `db::camel`이 최상위 키만 바꿔 견적 라인, 견적 목록·이력, 리드 배정(`assignment`·`lead`), Deal 전환, Account 360(`account`·`hierarchy`) 응답의 안쪽 키가 snake_case로 나갔다. 포털 Account 360 요약(`customerCode` 등)이 빈칸으로 보이던 원인이다.
 - `camel`을 중첩 객체·배열까지 재귀 변환하도록 바꿨다. 응답에 실리는 JSONB 값(인사이트 `inputReferences`, 거래처 `roles`)의 snake_case 키도 camelCase가 된다.
 - 검증: e2e 106/106(신규 3건 수정 전 실패), `cargo test` 37/37, clippy `-D warnings` 통과.
+
+## 2026-12-12 포털 로컬 검증 환경과 포털 결함 수정
+
+- `tests/e2e/jwks.py`에 로컬 전용 OIDC 흐름(`/auth` 사용자 선택, `/token`, `/userinfo`, CORS)을 추가하고, `tests/e2e/portal-local.sh`로 일회성 Postgres·임시 OIDC·서비스를 띄워 포털을 로그인 상태로 확인할 수 있게 했다. 로컬 Keycloak(8081)은 `crm:*` 역할·범위 클레임이 없어(R2·R3 미완료) 이 용도로 쓰지 않았다.
+- 실제 화면 확인 결과: 환율 화면(관리자만 등록 버튼), EUR 환율 미등록 안내, 관리자 환율 등록 후 EUR Opportunity KRW 환산(100 × 1450.25 = 145025.0000), Account 360 거래처 요약·계층·타임라인이 정상 표시됨.
+- 확인 중 발견한 기존 포털 결함을 고쳤다. ① Lead·Opportunity·담당자 등록 폼에 영업 조직 코드가 없어 범위 권한 도입 후 범위를 가진 사용자는 등록이 항상 403이었다 → 입력란 추가 ② 고객 정보 탭이 배열을 반환하는 `/contacts`를 `page.items`로 읽어 화면 전체가 오류였다 → 배열로 처리.
+- 검증: e2e 106/106(임시 OIDC 변경 회귀), `node --check`, 위 화면 확인. 좁은 창(800px)에서 카드가 좁게 그려지는 레이아웃과 등록 대화상자 좌상단 배치는 기존 동작으로 손대지 않았다.

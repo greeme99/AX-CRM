@@ -89,7 +89,7 @@ const views = {
       ], (v) => fxHint(api(`/leads/${r.id}/convert`, { method: 'POST', version: r.version, body: v })))],
     ]), button('+ Lead 등록', () => ask('Lead 등록', [
       { name: 'prospectName', label: '잠재 고객명', required: true }, { name: 'contactName', label: '담당자명' },
-      { name: 'email', label: '이메일', type: 'email' }, { name: 'phone', label: '전화' }, { name: 'source', label: '유입 경로' },
+      { name: 'email', label: '이메일', type: 'email' }, { name: 'phone', label: '전화' }, { name: 'source', label: '유입 경로' }, { name: 'salesOrgCode', label: '영업 조직 코드' },
     ], (v) => api('/leads', { method: 'POST', body: v }))));
   } },
 
@@ -103,12 +103,12 @@ const views = {
     ]), button('+ Opportunity 등록', () => ask('Opportunity 등록', [
       { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)', required: true }, { name: 'name', label: '기회명', required: true },
       { name: 'expectedAmount', label: '예상 금액' }, { name: 'currency', label: '통화', value: 'KRW', required: true },
-      { name: 'probability', label: '확률(%)', type: 'number' }, { name: 'expectedCloseDate', label: '예상 종결일', type: 'date' },
+      { name: 'probability', label: '확률(%)', type: 'number' }, { name: 'expectedCloseDate', label: '예상 종결일', type: 'date' }, { name: 'salesOrgCode', label: '영업 조직 코드' },
     ], (v) => fxHint(api('/opportunities', { method: 'POST', body: v })))));
   } },
 
   contacts: { menu: '고객 정보', async draw() {
-    const page = await api('/contacts?size=100');
+    const contacts = await api('/contacts?size=100');
     const timeline = el('div', {});
     const showAccount = async (r) => {
       const [account, items] = await Promise.all([api(`/accounts/${r.erpCustomerId}`), api(`/accounts/${r.erpCustomerId}/timeline`)]);
@@ -146,7 +146,7 @@ const views = {
           ? el('ul', { class: 'timeline' }, ...items.map((t) => el('li', {}, `${fmt(t.occurredAt)} [${t.sourceSystem}] ${t.summary}`)))
           : el('p', { class: 'status-line' }, '타임라인 기록이 없습니다')), ...[addHierarchy, editHierarchy].filter(Boolean)));
     };
-    const list = card('고객 담당자', table(page.items, [['fullName', '이름'], ['email', '이메일'], ['phone', '전화'], ['preferredChannel', '선호 채널'], ['consentStatus', '수신 동의']], (r) => [
+    const list = card('고객 담당자', table(contacts, [['fullName', '이름'], ['email', '이메일'], ['phone', '전화'], ['preferredChannel', '선호 채널'], ['consentStatus', '수신 동의']], (r) => [
       ...(r.erpCustomerId ? [['Account 360', showAccount]] : []),
       ['활동 기록', () => ask('고객 활동 기록', [
         { name: 'channel', label: '채널', options: ['MEETING', 'PHONE', 'EMAIL', 'NOTE'] }, { name: 'subject', label: '제목', required: true },
@@ -155,7 +155,7 @@ const views = {
     ]), button('+ 담당자 등록', () => ask('담당자 등록', [
       { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)' }, { name: 'fullName', label: '이름', required: true },
       { name: 'email', label: '이메일', type: 'email' }, { name: 'phone', label: '전화' },
-      { name: 'preferredChannel', label: '선호 채널', options: ['EMAIL', 'PHONE', 'NONE'] }, { name: 'consentStatus', label: '수신 동의', options: ['UNKNOWN', 'GRANTED', 'WITHDRAWN'] },
+      { name: 'preferredChannel', label: '선호 채널', options: ['EMAIL', 'PHONE', 'NONE'] }, { name: 'consentStatus', label: '수신 동의', options: ['UNKNOWN', 'GRANTED', 'WITHDRAWN'] }, { name: 'salesOrgCode', label: '영업 조직 코드' },
     ], (v) => api('/contacts', { method: 'POST', body: v }))));
     return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, list, timeline);
   } },
