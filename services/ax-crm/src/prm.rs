@@ -712,8 +712,11 @@ pub async fn request_quote_handoff(
     let updated = sqlx::query("update crm.opportunities set handoff_status='PENDING',version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
         .bind(current.0).bind(&actor.company_code).bind(expected).execute(&mut *tx).await?;
     conflict(updated.rows_affected(), "Opportunity")?;
-    sqlx::query("insert into crm.external_handoffs(id,company_code,opportunity_id,handoff_type,correlation_id) values($1,$2,$3,'SALES_ORDER'::crm.\"HandoffType\",$4)")
-        .bind(handoff_id).bind(&actor.company_code).bind(current.0).bind(correlation).execute(&mut *tx).await?;
+    let quote_updated = sqlx::query("update crm.partner_quotes set order_status='PENDING',version=version+1,order_updated_at=now(),updated_at=now() where id=$1 and company_code=$2 and status='APPROVED' and order_status='NOT_REQUESTED'")
+        .bind(id).bind(&actor.company_code).execute(&mut *tx).await?;
+    conflict(quote_updated.rows_affected(), "Quote")?;
+    sqlx::query("insert into crm.external_handoffs(id,company_code,opportunity_id,quote_id,handoff_type,correlation_id) values($1,$2,$3,$4,'SALES_ORDER'::crm.\"HandoffType\",$5)")
+        .bind(handoff_id).bind(&actor.company_code).bind(current.0).bind(id).bind(correlation).execute(&mut *tx).await?;
     audit(
         &mut *tx,
         &actor,
