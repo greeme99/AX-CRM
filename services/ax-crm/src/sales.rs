@@ -43,6 +43,18 @@ pub fn uuid_filter(q: &HashMap<String, String>, key: &str) -> ApiResult<Option<U
     q.get(key).map(|v| Uuid::parse_str(v).map_err(|_| problem(400, "Invalid request").detail(format!("{key} must be a UUID")))).transpose()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_applies_defaults_and_bounds() {
+        assert_eq!(page(&HashMap::new()), (1, 50));
+        assert_eq!(page(&HashMap::from([(String::from("page"), String::from("2")), (String::from("size"), String::from("100"))])), (2, 100));
+        assert_eq!(page(&HashMap::from([(String::from("page"), String::from("0")), (String::from("size"), String::from("101"))])), (1, 100));
+    }
+}
+
 /// 회사 경계 안의 단건 조회. 없으면 404.
 pub async fn find(ex: impl PgExecutor<'_>, expr: &str, table: &str, label: &str, id: Uuid, company: &str) -> ApiResult<Value> {
     sqlx::query_scalar::<_, Value>(&format!("select {expr} from crm.{table} t where id=$1 and company_code=$2"))
