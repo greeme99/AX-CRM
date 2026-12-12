@@ -115,6 +115,15 @@ for R in 1 2 3 4 5; do
   approve_bg "$RA" "$RAV" a & approve_bg "$RB" "$RBV" b & wait
   check "deal concurrent approve round $R" "$(printf '%s\n' "$(cat "$D/race-a")" "$(cat "$D/race-b")" | sort | tr '\n' ' ')" "200 409 "
 done
+# Deal 목록의 Opportunity 단계: 전환 전 null, 전환 후 Opportunity 단계를 따라감
+check "deal stage before convert" "$(call p1 GET /partner/deal-registrations)" 200; D1V=$(j "[i['version'] for i in d['items'] if i['id']=='$D1'][0]")
+check "deal stage null before convert" "$(j "[i['opportunityStage'] for i in d['items'] if i['id']=='$D1'][0]")" None
+check "deal convert p1" "$(call p1 POST /partner/deal-registrations/$D1/convert $D1V)" 200; DO=$(j "d['opportunity']['id']"); DOV=$(j "d['opportunity']['version']")
+check "deal stage after convert" "$(call p1 GET /partner/deal-registrations)" 200
+check "deal stage open" "$(j "[i['opportunityStage'] for i in d['items'] if i['id']=='$D1'][0]")" OPEN
+check "deal opp stage change" "$(call pmgr POST /opportunities/$DO/stage $DOV '{"stage":"DISCOVERY"}')" 200
+check "deal stage follows" "$(call p1 GET /partner/deal-registrations)" 200
+check "deal stage discovery" "$(j "[i['opportunityStage'] for i in d['items'] if i['id']=='$D1'][0]")" DISCOVERY
 # PRM Lead 수락 기한: 기한이 지난 미수락 배정은 재배정을 막지 않음
 check "dist lead create" "$(call pmgr POST /leads '' '{"prospectName":"Dist Co","salesOrgCode":"KR01"}')" 201; DL=$(j "d['id']"); DLV=$(j "d['version']")
 check "dist lead assign p1" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p1\",\"acceptBy\":\"$(date -u -d '+2 sec' +%FT%TZ)\"}")" 201; DLV=$(j "d['lead']['version']")
