@@ -182,5 +182,22 @@ check "nested camel quote lines" "$(j "d['lines'][0].get('itemId')")" "$FXI"
 check "quote list" "$(call rep GET /partner/opportunities/$FO/quotes)" 200
 check "nested camel quote list" "$(j "d['items'][0].get('totalAmountKrw')")" 29400.0000
 check "quote no rate 422" "$(call rep POST /partner/opportunities/$FO/quotes '' "{\"currency\":\"EUR\",\"lines\":[{\"itemId\":\"$FXI\",\"quantity\":\"1\",\"unitPrice\":\"1\"}]}")" 422
+# 상태별 견적 목록: 범위 안 Opportunity, 매니저가 아니면 본인 소유 Opportunity 견적만
+check "quote by status create" "$(call rep POST /partner/opportunities/$FO/quotes '' "{\"currency\":\"KRW\",\"lines\":[{\"itemId\":\"$FXI\",\"quantity\":\"1\",\"unitPrice\":\"100\"}]}")" 201; QB=$(j "d['id']"); QBV=$(j "d['version']")
+check "quote by status submit" "$(call rep POST /partner/quotes/$QB/submit $QBV)" 200; QBV=$(j "d['version']")
+check "quote by status bad status 400" "$(call pmgr GET '/partner/quotes?status=OPEN')" 400
+check "quote by status manager" "$(call pmgr GET '/partner/quotes?status=SUBMITTED')" 200
+check "quote by status manager sees" "$(j "[i['opportunityName'] for i in d['items'] if i['id']=='$QB'][0]")" "FX Deal 2"
+check "quote by status owner" "$(call rep GET '/partner/quotes?status=SUBMITTED')" 200
+check "quote by status owner sees" "$(j "len([i for i in d['items'] if i['id']=='$QB'])")" 1
+check "quote by status other partner" "$(call p1 GET '/partner/quotes?status=SUBMITTED')" 200
+check "quote by status other partner hidden" "$(j "len([i for i in d['items'] if i['id']=='$QB'])")" 0
+check "quote by status out of scope" "$(call pmgr2 GET '/partner/quotes?status=SUBMITTED')" 200
+check "quote by status out of scope hidden" "$(j "len([i for i in d['items'] if i['id']=='$QB'])")" 0
+check "quote by status approve" "$(call pmgr POST /partner/quotes/$QB/review $QBV '{"decision":"APPROVE"}')" 200
+check "quote by status approved" "$(call rep GET '/partner/quotes?status=APPROVED')" 200
+check "quote by status approved listed" "$(j "[i['status'] for i in d['items'] if i['id']=='$QB'][0]")" APPROVED
+check "quote by status all" "$(call rep GET /partner/quotes)" 200
+check "quote by status all count" "$(j "len([i for i in d['items'] if i['opportunityId']=='$FO']) >= 2")" True
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

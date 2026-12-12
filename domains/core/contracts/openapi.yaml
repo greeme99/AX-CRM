@@ -297,6 +297,37 @@ paths:
               schema: { $ref: '#/components/schemas/PartnerQuote' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/partner/quotes:
+    get:
+      tags: [PartnerQuotes]
+      operationId: listPartnerQuotesByStatus
+      description: 상태별 견적 목록(최근 수정순 200건). Opportunity가 호출자 데이터 범위 안이어야 하며, 매니저·관리자가 아니면 본인 소유 Opportunity의 견적만 반환한다. 기간 필터는 없으며 updatedAt으로 거른다.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [DRAFT, SUBMITTED, APPROVED, REJECTED] }
+      responses:
+        '200':
+          description: 견적 목록(각 항목에 opportunityName 포함)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/PartnerQuote'
+                        - type: object
+                          required: [opportunityName]
+                          properties:
+                            opportunityName: { type: string }
+                  total: { type: integer, minimum: 0 }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/partner/quotes/{id}:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
