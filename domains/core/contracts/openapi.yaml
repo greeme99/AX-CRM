@@ -1325,7 +1325,7 @@ components:
         erpCustomerId: { type: string, format: uuid }
         opportunityName: { type: string, maxLength: 200 }
         expectedAmount: { type: string, pattern: '^[0-9]{1,14}([.][0-9]{1,4})?$' }
-        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        currency: { type: string, pattern: '^[A-Za-z]{3}$' }
         expectedCloseDate: { type: string, format: date }
     LeadConversion:
       type: object
@@ -1466,7 +1466,7 @@ components:
         contactId: { type: string, format: uuid }
         name: { type: string, minLength: 1, maxLength: 200 }
         expectedAmount: { type: string, pattern: '^[0-9]{1,14}([.][0-9]{1,4})?$' }
-        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        currency: { type: string, pattern: '^[A-Za-z]{3}$' }
         expectedCloseDate: { type: string, format: date }
         salesOrgCode: { type: string, maxLength: 32 }
         businessUnitCode: { type: string, maxLength: 32 }
@@ -1478,7 +1478,7 @@ components:
         contactId: { type: [string, 'null'], format: uuid }
         name: { type: string, minLength: 1, maxLength: 200 }
         expectedAmount: { type: string, pattern: '^[0-9]{1,14}([.][0-9]{1,4})?$' }
-        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        currency: { type: string, pattern: '^[A-Za-z]{3}$' }
         probability: { type: integer, minimum: 0, maximum: 100 }
         expectedCloseDate: { type: [string, 'null'], format: date }
         salesOrgCode: { type: [string, 'null'], maxLength: 32 }
