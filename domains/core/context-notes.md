@@ -119,3 +119,9 @@
 - ERP Handoff 거절 `reason`은 Quote Projection 컬럼 길이와 동일하게 2,000자까지 수신한다. 일반 이벤트 선택 문자열의 100자 제한은 유지한다.
 - ERP Handoff 완료 회신의 조건부 필수 필드는 공백 문자열도 거부한다. `ACCEPTED`의 `externalId`와 `REJECTED`의 `reason` 모두 의미 있는 값이어야 한다.
 - ERP Handoff 식별자 응답 계약의 nullable 문자열에도 `minLength: 1`을 적용해 값이 존재할 때 빈 식별자를 허용하지 않는다.
+- PRM 입력 계약의 통화 패턴을 `[A-Za-z]{3}`으로 조정했다. 런타임은 대소문자 영문 3자리를 받고 저장·응답 시 대문자로 정규화한다.
+- OpenAPI의 `expectedAmount` 패턴에서 YAML 이중 escape를 제거하고 Opportunity 응답에도 추가했다. `123.45` 같은 유효 금액이 계약 정규식에서도 매칭되도록 `[0-9]`·`[.]` 형식으로 통일했다.
+- ERP Projection 문자열 필드의 OpenAPI 길이를 DB와 맞췄다. 식별자·거절 코드는 100자, 거절 사유는 2,000자이며 nullable 필드는 값이 있을 때만 길이 제약을 적용한다.
+- Lead 전환·Opportunity 생성·수정 입력의 통화 패턴도 공통 `currency()` 정책에 맞춰 `[A-Za-z]{3}`으로 통일했다. 응답 통화는 정규화된 대문자 값을 유지한다.
+- Opportunity 응답의 통화 필드에도 `^[A-Z]{3}$` 패턴을 명시해 정규화된 응답 계약을 완성했다.
+- main의 환율 입력 계약(`ExchangeRateInput.rateToKrw`) 패턴도 YAML 이중 escape를 제거해 `[0-9]`·`[.]` 형식으로 통일했다. `1350.25` 같은 유효 환율이 계약 정규식에서 매칭된다.

@@ -1160,7 +1160,7 @@ components:
         territoryCode: { type: [string, 'null'], maxLength: 32 }
         salesOrgCode: { type: [string, 'null'], maxLength: 32 }
         businessUnitCode: { type: [string, 'null'], maxLength: 32 }
-        expectedAmount: { type: [string, 'null'], pattern: '^\\d{1,14}(\\.\\d{1,4})?$' }
+        expectedAmount: { type: [string, 'null'], pattern: '^[0-9]{1,14}([.][0-9]{1,4})?$' }
         currency: { type: string, pattern: '^[A-Z]{3}$' }
         expectedCloseDate: { type: [string, 'null'], format: date }
         status: { type: string, enum: [SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, CONFLICT] }
@@ -1184,8 +1184,8 @@ components:
         territoryCode: { type: string, maxLength: 32 }
         salesOrgCode: { type: string, maxLength: 32 }
         businessUnitCode: { type: string, maxLength: 32 }
-        expectedAmount: { type: string, pattern: '^\\d{1,14}(\\.\\d{1,4})?$' }
-        currency: { type: string, pattern: '^[A-Z]{3}$', default: KRW }
+        expectedAmount: { type: string, pattern: '^[0-9]{1,14}([.][0-9]{1,4})?$' }
+        currency: { type: string, pattern: '^[A-Za-z]{3}$', default: KRW }
         expectedCloseDate: { type: string, format: date }
     PartnerDealRegistrationPage:
       type: object
@@ -1263,15 +1263,15 @@ components:
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         orderStatus: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
-        erpOrderId: { type: [string, 'null'], minLength: 1 }
+        erpOrderId: { type: [string, 'null'], minLength: 1, maxLength: 100 }
         orderUpdatedAt: { type: [string, 'null'], format: date-time }
-        orderRejectionCode: { type: [string, 'null'] }
-        orderRejectionReason: { type: [string, 'null'] }
+        orderRejectionCode: { type: [string, 'null'], minLength: 1, maxLength: 100 }
+        orderRejectionReason: { type: [string, 'null'], minLength: 1, maxLength: 2000 }
     CreatePartnerQuoteDraft:
       type: object
       required: [lines]
       properties:
-        currency: { type: string, pattern: '^[A-Z]{3}$', default: KRW }
+        currency: { type: string, pattern: '^[A-Za-z]{3}$', default: KRW }
         notes: { type: string, maxLength: 2000 }
         lines:
           type: array
@@ -1376,8 +1376,8 @@ components:
       properties:
         erpCustomerId: { type: string, format: uuid }
         opportunityName: { type: string, maxLength: 200 }
-        expectedAmount: { type: string, pattern: '^\\d{1,14}(\\.\\d{1,4})?$' }
-        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        expectedAmount: { type: string, pattern: '^[0-9]{1,14}([.][0-9]{1,4})?$' }
+        currency: { type: string, pattern: '^[A-Za-z]{3}$' }
         expectedCloseDate: { type: string, format: date }
     LeadConversion:
       type: object
@@ -1505,7 +1505,7 @@ components:
       additionalProperties: false
       required: [rateToKrw]
       properties:
-        rateToKrw: { type: string, pattern: '^\\d{1,12}(\\.\\d{1,6})?$', description: 0보다 큰 decimal 문자열 }
+        rateToKrw: { type: string, pattern: '^[0-9]{1,12}([.][0-9]{1,6})?$', description: 0보다 큰 decimal 문자열 }
     Opportunity:
       type: object
       required: [id, companyCode, name, stage, status, currency, ownerId, handoffStatus, version]
@@ -1517,8 +1517,8 @@ components:
         name: { type: string }
         stage: { type: string, enum: [OPEN, DISCOVERY, PROPOSAL, NEGOTIATION, WON, LOST] }
         status: { type: string, enum: [OPEN, WON, LOST] }
-        expectedAmount: { type: string }
-        currency: { type: string }
+        expectedAmount: { type: string, pattern: '^[0-9]{1,14}([.][0-9]{1,4})?$' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
         fxRate: { type: [string, 'null'], description: "저장일 이전 가장 최근 환율(KRW는 1). 저장 시 고정되며 이후 환율 변경에 영향받지 않는다. 환율이 없으면 저장이 422로 거부된다. 금액·통화를 저장할 때만 다시 고정한다." }
         fxRateDate: { type: [string, 'null'], format: date }
         expectedAmountKrw: { type: [string, 'null'], description: round(expectedAmount × fxRate, 4) }
@@ -1538,8 +1538,8 @@ components:
         erpCustomerId: { type: string, format: uuid }
         contactId: { type: string, format: uuid }
         name: { type: string, minLength: 1, maxLength: 200 }
-        expectedAmount: { type: string, pattern: '^\\d{1,14}(\\.\\d{1,4})?$' }
-        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        expectedAmount: { type: string, pattern: '^[0-9]{1,14}([.][0-9]{1,4})?$' }
+        currency: { type: string, pattern: '^[A-Za-z]{3}$' }
         expectedCloseDate: { type: string, format: date }
         salesOrgCode: { type: string, maxLength: 32 }
         businessUnitCode: { type: string, maxLength: 32 }
@@ -1550,8 +1550,8 @@ components:
         erpCustomerId: { type: [string, 'null'], format: uuid }
         contactId: { type: [string, 'null'], format: uuid }
         name: { type: string, minLength: 1, maxLength: 200 }
-        expectedAmount: { type: string, pattern: '^\\d{1,14}(\\.\\d{1,4})?$' }
-        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        expectedAmount: { type: string, pattern: '^[0-9]{1,14}([.][0-9]{1,4})?$' }
+        currency: { type: string, pattern: '^[A-Za-z]{3}$' }
         probability: { type: integer, minimum: 0, maximum: 100 }
         expectedCloseDate: { type: [string, 'null'], format: date }
         salesOrgCode: { type: [string, 'null'], maxLength: 32 }
@@ -1585,7 +1585,7 @@ components:
         handoffType: { type: string, enum: [QUOTATION, SALES_ORDER] }
         status: { type: string, enum: [PENDING, ACCEPTED, REJECTED] }
         correlationId: { type: string, format: uuid }
-        externalId: { type: [string, 'null'], minLength: 1 }
+        externalId: { type: [string, 'null'], minLength: 1, maxLength: 100 }
         requestedAt: { type: string, format: date-time }
     Interaction:
       type: object
