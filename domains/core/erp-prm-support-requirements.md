@@ -40,8 +40,9 @@ ERP는 CRM Outbox의 `com.ax.crm.erp-handoff.requested.v1`를 수신해야 한�
 | `erpCustomerId` | UUID | ERP 거래처 식별자 |
 | `handoffType` | string | 현재 값은 `SALES_ORDER`만 허용 |
 | `companyCode` | string | 법인 경계 |
+| `quoteSnapshot` | object | 승인 시점의 통화·품목·수량·단가 스냅샷 |
 
-ERP는 `correlationId`를 Sales Order 생성 작업에 저장하고, 동일 요청을 재수신해도 Sales Order를 중복 생성하지 않아야 한다.
+ERP는 `correlationId`를 Sales Order 생성 작업에 저장하고, `quoteSnapshot`을 검증 입력으로 사용한다. 동일 요청을 재수신해도 Sales Order를 중복 생성하지 않아야 한다.
 
 ### R2. Quote 원장 검증
 

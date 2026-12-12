@@ -20,10 +20,11 @@
 
 | Event | 수신 경로 | data 필수 필드 | 수신 처리 |
 |---|---|---|---|
-| `com.ax.crm.erp-handoff.requested.v1` | ERP `POST http://127.0.0.1:4020/api/v1/internal/events/crm-erp-handoff-requested` (202) | `handoffId`, `correlationId`, `opportunityId`, `erpCustomerId`, `handoffType`(`SALES_ORDER`), `requestedAt`, `companyCode` | ERP가 Handoff를 수락한 뒤 `com.ax.erp.crm-handoff.completed.v1`(`correlationId`, `status: ACCEPTED\|REJECTED`, `externalId`, `companyCode`)을 CRM `POST /api/v1/internal/events`로 회신한다. `correlationId`는 `crm.external_handoffs.correlation_id`다. |
+| `com.ax.crm.erp-handoff.requested.v1` | ERP `POST http://127.0.0.1:4020/api/v1/internal/events/crm-erp-handoff-requested` (202) | `handoffId`, `correlationId`, `quoteId`, `opportunityId`, `erpCustomerId`, `handoffType`(`SALES_ORDER`), `requestedAt`, `companyCode`, `quoteSnapshot`(통화·라인의 승인 시점 스냅샷) | ERP가 Handoff를 수락한 뒤 `com.ax.erp.crm-handoff.completed.v1`(`correlationId`, `status: ACCEPTED\|REJECTED`, `externalId`, `companyCode`)을 CRM `POST /api/v1/internal/events`로 회신한다. `correlationId`는 `crm.external_handoffs.correlation_id`다. |
 | `com.ax.crm.customer-claim.referred.v1` | QMS `POST http://127.0.0.1:4070/api/v1/internal/events/crm-customer-claim-received` (202) | `claimId`, `qmsCorrelationId`, `erpCustomerId`, `severity`, `title`, `companyCode` (`productId` 선택, `referredAt` 포함) | QMS가 Case를 1회 생성하고 `com.ax.qms.customer-claim.status-changed.v1`(`qmsCorrelationId`, `qmsCaseId`, `claimId`, `status: RESPONSE_READY`, `companyCode`)과 `com.ax.qms.capa.completed.v1`(`capaId`, `claimId`, `companyCode`)을 CRM으로 회신한다. |
 
 - `com.ax.crm.customer-claim.received.v1`는 QMS로 릴레이하지 않는다. Case 중복 생성을 막기 위해 `referred.v1` 1종만 전달한다(R-3-2 결정).
+- 일반 Opportunity Handoff에서는 `quoteId`·`quoteSnapshot`을 생략할 수 있다. PRM Quote Handoff에서는 두 필드를 포함하며 ERP 수주 검증 입력으로 사용한다.
 - 수신 성공은 수신측 영속과 Projection 반영을 뜻하며, ERP 수주 확정이나 QMS 조사·CAPA 완료를 뜻하지 않는다.
 
 ## CRM Outbox HTTP 릴레이 설정

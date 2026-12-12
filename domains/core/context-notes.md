@@ -99,3 +99,4 @@
 - 승인된 Quote에 한해 `/api/v1/partner/quotes/{id}/handoff`로 `SALES_ORDER` Handoff를 요청하도록 연결했다. Opportunity의 `WON`, ERP 고객, 기존 Handoff 상태, If-Match-Version을 함께 검증하고 기존 `com.ax.crm.erp-handoff.requested.v1` Outbox를 재사용한다.
 - ERP `com.ax.erp.crm-handoff.completed.v1` 회신 시 Handoff의 `quote_id`를 기준으로 Quote의 `orderStatus`, `erpOrderId`, `orderUpdatedAt`을 Projection한다. 기존 Handoff의 `PENDING` 멱등 조건과 Quote의 `PENDING` 상태 조건을 유지한다.
 - ERP 연계 구현 기준과 ERP Owner 확정 요청사항을 `domains/core/erp-prm-support-requirements.md`로 정리했다. 요청 범위는 Sales Order Handoff, Quote 원장 검증, 완료 Event 회신, 멱등성·재처리, 품목·단가·거래처 조회 계약이다.
+- ERP Handoff Event에 승인 시점 `quoteSnapshot`(통화·라인의 품목 ID·수량·단가)을 포함했다. ERP는 CRM 재조회 없이 스냅샷을 검증 입력으로 사용하고, 확정 계산은 ERP 원장 기준으로 수행한다.
