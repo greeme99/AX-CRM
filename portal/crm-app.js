@@ -252,7 +252,7 @@ const quoteEditable = (q) => ['DRAFT', 'REJECTED'].includes(q.status) || (q.stat
 
 let quoteDealId = null; // 대화상자 처리 후 화면을 다시 그려도 열려 있던 견적 패널을 유지한다.
 views.partner = { menu: '파트너', async draw() {
-  const [deals, assignments] = await Promise.all([api('/partner/deal-registrations?size=100'), api('/partner/lead-assignments')]);
+  const [deals, assignments, managed] = await Promise.all([api('/partner/deal-registrations?size=100'), api('/partner/lead-assignments'), isManager() ? api('/partner/lead-assignments/managed') : null]);
   const quotes = el('div', {});
   const showQuotes = async (deal) => {
     quoteDealId = deal.id;
@@ -295,7 +295,17 @@ views.partner = { menu: '파트너', async draw() {
   ]));
   const opened = deals.items.find((d) => d.id === quoteDealId && d.opportunityId);
   if (opened) await showQuotes(opened);
-  return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, dealList, assignmentList, quotes);
+  // 매니저 배정 현황: Lead별 최신 배정이 만료·거절이면 바로 재배정할 수 있다.
+  const latest = new Set();
+  const managedList = managed && card('배정 현황 (매니저)', table(managed, [['prospectName', '잠재 고객'], ['assignedTo', '파트너'], ['status', '상태'], ['acceptBy', '수락 기한'], ['acceptedAt', '수락 시각'], ['declineReason', '거절 사유'], ['leadOwnerId', 'Lead 담당']], (r) => {
+    const first = !latest.has(r.leadId);
+    latest.add(r.leadId);
+    return first && ['EXPIRED', 'DECLINED'].includes(r.status) ? [['재배정', () => ask('파트너 Lead 재배정', [
+      { name: 'assigneeId', label: '파트너 사용자 ID', required: true },
+      { name: 'acceptBy', label: '수락 기한', type: 'datetime-local', required: true },
+    ], (v) => api(`/partner/leads/${r.leadId}/assign`, { method: 'POST', version: r.leadVersion, body: { ...v, acceptBy: new Date(v.acceptBy).toISOString() } }))]] : [];
+  }));
+  return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, dealList, assignmentList, ...(managedList ? [managedList] : []), quotes);
 } };
 
 // ---------- 알림 (STD-UI-09 훅) ----------

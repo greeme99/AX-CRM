@@ -23,7 +23,7 @@ for entry in [("rep", "C100", ["crm:sales-representative"]), ("mgr", "C100", ["c
     ("agent", "C100", ["crm:service-agent"]), ("smgr", "C100", ["crm:service-manager"]), ("admin", "C100", ["crm:admin"]),
     ("viewer", "C100", ["crm:viewer"]), ("other", "C200", ["crm:sales-manager"]), ("none", "C100", ["mes:operator"]),
     ("p1", "C100", ["crm:partner-sales"], ["KR01"]), ("p2", "C100", ["crm:partner-sales"], ["KR01"]),
-    ("pmgr", "C100", ["crm:sales-manager"], ["KR01"])]:
+    ("pmgr", "C100", ["crm:sales-manager"], ["KR01"]), ("pmgr2", "C100", ["crm:sales-manager"], ["KR02"])]:
     name, company, roles, *orgs = entry
     USERS[name] = (company, roles, orgs[0] if orgs else ["KR01"])
     open(f"{out}/{name}.tok", "w").write(token(name, *USERS[name]))

@@ -476,6 +476,16 @@ pub async fn accept_lead_assignment(
     out(StatusCode::OK, assignment)
 }
 
+/// 매니저용 배정 현황: Lead 데이터 범위(영업조직·사업부, admin은 전사) 안의 배정 전체(최근 200건).
+/// 거절 사유는 배정 테이블에 없어 같은 배정자가 배정 이후 남긴 거절 감사 로그에서 가져온다.
+pub async fn managed_lead_assignments(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+    actor.require(DISTRIBUTION_MANAGERS)?;
+    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) || jsonb_build_object('status', case when t.status='ASSIGNED' and t.accept_by<=now() then 'EXPIRED' else t.status end, 'prospect_name', l.prospect_name, 'lead_status', l.status, 'lead_owner_id', l.owner_id, 'lead_version', l.version, 'decline_reason', case when t.status='DECLINED' then (select g.reason from crm.audit_logs g where g.company_code=t.company_code and g.resource='Lead' and g.resource_id=t.lead_id::text and g.action='PARTNER_LEAD_DECLINED' and g.actor_id=t.assigned_to and g.created_at>=t.created_at order by g.created_at limit 1) end) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where t.company_code=$1 and ($2 or l.sales_org_code = any($3) or l.business_unit_code = any($4)) order by t.created_at desc limit 200")
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
+        .fetch_all(&a.pool).await?;
+    out(StatusCode::OK, camel(Value::Array(items)))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LeadDeclineInput {
