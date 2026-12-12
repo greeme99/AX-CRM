@@ -142,6 +142,16 @@ check "decline owner is manager" "$(j "d['ownerId']")" pmgr
 check "my assignments p1 declined" "$(call p1 GET /partner/lead-assignments)" 200
 check "my assignments p1 declined status" "$(j "[i['status'] for i in d if i['id']=='$XA'][0]")" DECLINED
 check "decline reassign p2" "$(call pmgr POST /partner/leads/$XL/assign $XLV "{\"assigneeId\":\"p2\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201
+# 매니저 배정 현황: 매니저·관리자만, Lead 데이터 범위 안 배정 전체, 거절 사유 포함
+check "managed assignments partner 403" "$(call p1 GET /partner/lead-assignments/managed)" 403
+check "managed assignments pmgr" "$(call pmgr GET /partner/lead-assignments/managed)" 200
+check "managed declined reason" "$(j "[i['status']+' '+i['assignedTo']+' '+i['declineReason'] for i in d if i['id']=='$XA'][0]")" "DECLINED p1 no capacity"
+check "managed reassigned open" "$(j "[i['status']+' '+i['leadOwnerId'] for i in d if i['leadId']=='$XL' and i['assignedTo']=='p2'][0]")" "ASSIGNED p2"
+check "managed accepted" "$(j "[i['status'] for i in d if i['id']=='$DLA'][0]")" ACCEPTED
+check "managed other scope" "$(call pmgr2 GET /partner/lead-assignments/managed)" 200
+check "managed other scope empty" "$(j "len([i for i in d if i['leadId']=='$XL'])")" 0
+check "managed admin all" "$(call admin GET /partner/lead-assignments/managed)" 200
+check "managed admin sees" "$(j "len([i for i in d if i['leadId']=='$XL'])")" 2
 # 환율표·다통화 환산 (D4): 저장 시 직전 환율·환율일·KRW 환산액 고정, KRW는 1, 환율 없으면 422
 YDAY=$(date -u -d '-1 day' +%F); TDAY=$(date -u +%F)
 check "fx non-admin 403" "$(call rep PUT /exchange-rates/USD/$YDAY '' '{"rateToKrw":"1350.5"}')" 403

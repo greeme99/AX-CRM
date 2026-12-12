@@ -151,6 +151,21 @@ paths:
                 items: { $ref: '#/components/schemas/MyPartnerLeadAssignment' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/partner/lead-assignments/managed:
+    get:
+      tags: [PartnerLeadDistribution]
+      operationId: listManagedPartnerLeadAssignments
+      description: 매니저·관리자용 배정 현황(최근 200건). Lead의 영업조직·사업부가 호출자 데이터 범위 안인 배정만 반환하며 관리자는 전사. 수락 기한이 지난 미수락 건은 status EXPIRED로 보여주고, 거절 건은 거절 감사 로그의 사유를 declineReason으로 준다.
+      responses:
+        '200':
+          description: 배정 현황
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ManagedPartnerLeadAssignment' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/partner/leads/{id}/assign:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -1278,6 +1293,15 @@ components:
           properties:
             prospectName: { type: string }
             leadStatus: { type: string }
+    ManagedPartnerLeadAssignment:
+      allOf:
+        - $ref: '#/components/schemas/MyPartnerLeadAssignment'
+        - type: object
+          required: [leadVersion]
+          properties:
+            leadOwnerId: { type: [string, 'null'] }
+            leadVersion: { type: integer, minimum: 1 }
+            declineReason: { type: [string, 'null'] }
     AssignPartnerLead:
       type: object
       required: [assigneeId, acceptBy]
