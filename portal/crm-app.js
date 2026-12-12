@@ -300,15 +300,22 @@ views.partner = { menu: '파트너', async draw() {
 
 // ---------- 알림 (STD-UI-09 훅) ----------
 async function refreshNotifications() {
-  try {
-    const [requests, claims] = await Promise.all([api('/service-requests'), api('/customer-claims?status=RESPONSE_READY')]);
-    const overdue = requests.filter((r) => !['RESOLVED', 'CLOSED'].includes(r.status) && new Date(r.resolutionDueAt) < new Date());
-    window.AX_NOTIFICATIONS = [
-      ...overdue.map((r) => ({ id: `sr-${r.id}`, kind: 'alarm', tag: 'SLA', title: `SLA 초과: ${r.title}`, desc: `해결 기한 ${fmt(r.resolutionDueAt)}`, time: fmt(r.resolutionDueAt), url: './crm.html#requests' })),
-      ...claims.map((c) => ({ id: `cl-${c.id}`, kind: 'alarm', tag: '클레임', title: `고객 회신 준비: ${c.title}`, desc: 'QMS 조사 결과가 도착했습니다', time: fmt(c.updatedAt), url: './crm.html#claims' })),
-    ];
-    window.AXCommon?.refreshNotifications?.();
-  } catch { /* 권한이 없는 메뉴의 알림은 건너뛴다 */ }
+  // 목록별로 따로 불러와 권한 없는 목록(403)이 있어도 나머지 알림은 보여준다.
+  const load = (allowed, path) => (allowed ? api(path) : Promise.reject(new Error('skip')));
+  const prmUser = hasRole('crm:partner-sales', 'crm:sales-representative', 'crm:sales-manager', 'crm:admin');
+  const [requests, claims, assignments, deals] = (await Promise.allSettled([
+    api('/service-requests'), api('/customer-claims?status=RESPONSE_READY'),
+    load(prmUser, '/partner/lead-assignments'), load(isManager(), '/partner/deal-registrations?size=100'),
+  ])).map((r) => (r.status === 'fulfilled' ? r.value : null));
+  const soon = Date.now() + 24 * 3600 * 1000;
+  const overdue = (requests || []).filter((r) => !['RESOLVED', 'CLOSED'].includes(r.status) && new Date(r.resolutionDueAt) < new Date());
+  window.AX_NOTIFICATIONS = [
+    ...overdue.map((r) => ({ id: `sr-${r.id}`, kind: 'alarm', tag: 'SLA', title: `SLA 초과: ${r.title}`, desc: `해결 기한 ${fmt(r.resolutionDueAt)}`, time: fmt(r.resolutionDueAt), url: './crm.html#requests' })),
+    ...(claims || []).map((c) => ({ id: `cl-${c.id}`, kind: 'alarm', tag: '클레임', title: `고객 회신 준비: ${c.title}`, desc: 'QMS 조사 결과가 도착했습니다', time: fmt(c.updatedAt), url: './crm.html#claims' })),
+    ...(assignments || []).filter((a) => a.status === 'ASSIGNED' && new Date(a.acceptBy) <= soon).map((a) => ({ id: `la-${a.id}`, kind: 'alarm', tag: 'Lead 배정', title: `수락 기한 임박: ${a.prospectName}`, desc: `수락 기한 ${fmt(a.acceptBy)}`, time: fmt(a.acceptBy), url: './crm.html#partner' })),
+    ...(deals?.items || []).filter((d) => ['SUBMITTED', 'UNDER_REVIEW'].includes(d.status)).map((d) => ({ id: `dr-${d.id}`, kind: 'alarm', tag: 'Deal 심사', title: `심사 대기: ${d.prospectName}`, desc: `등록자 ${d.submittedBy}`, time: fmt(d.createdAt), url: './crm.html#partner' })),
+  ];
+  window.AXCommon?.refreshNotifications?.();
 }
 
 // ---------- 탭 전환 ----------
