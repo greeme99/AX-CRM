@@ -6,6 +6,7 @@ mod idempotency;
 mod integration;
 mod policy;
 mod problem;
+mod prm;
 mod sales;
 mod service;
 
@@ -14,7 +15,7 @@ use std::{env, net::SocketAddr, sync::Arc};
 use axum::{
     http::{header, HeaderName, HeaderValue, Method},
     middleware,
-    routing::{get, post},
+    routing::{get, patch, post},
     Json, Router,
 };
 use serde_json::json;
@@ -101,6 +102,7 @@ fn api(app: App) -> Router {
     let protected = Router::new()
         .route("/accounts/:customer", get(account::get))
         .route("/accounts/hierarchy", get(account::list).post(account::create))
+        .route("/accounts/hierarchy/:id", patch(account::update))
         .route("/leads", get(s::list_leads).post(s::create_lead))
         .route("/leads/:id", get(s::get_lead).patch(s::update_lead))
         .route("/leads/:id/qualify", post(s::qualify_lead))
@@ -128,6 +130,11 @@ fn api(app: App) -> Router {
         .route("/insights", get(v::list_insights))
         .route("/insights/:id/accept", post(v::accept_insight))
         .route("/insights/:id/reject", post(v::reject_insight))
+        .route("/partner/deal-registrations", get(prm::list).post(prm::create))
+        .route("/partner/deal-registrations/:id/review", post(prm::review))
+        .route("/partner/deal-registrations/:id/convert", post(prm::convert))
+        .route("/partner/leads/:id/assign", post(prm::assign_lead))
+        .route("/partner/leads/:leadId/assignments/:assignmentId/accept", post(prm::accept_lead_assignment))
         .route("/internal/outbox/relay", post(i::relay))
         // 레이어는 아래에서 위로 감싼다: 인증(바깥) → 멱등성(안쪽, Actor 필요).
         .route_layer(middleware::from_fn_with_state(app.clone(), idempotency::idempotency))

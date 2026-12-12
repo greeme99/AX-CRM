@@ -1,7 +1,7 @@
 # AX-CRM 통합 개발 계획 (확정안, D1~D7 결정 완료)
 
 - 작성일: 2026-12-10
-- 상태: 계획 확정. **D1~D7 2026-12-10 확정**(4장). Phase 0 마무리 T1~T3 완료, T4~T6 남음
+- 상태: 계획 확정. **D1~D7 2026-12-10 확정**(4장). Phase 0 구현과 T1~T3 완료, T4 증적 완료(실 로그인 후 UI-09 확인 대기), T5 외부 환경 대기, T6 문서·PR 정리 단계.
 - 근거: `crm-prd-v2.md` (v2.1에 이 계획 반영), `rust-migration-plan.md`, AX-CRM 저장소 실제 코드(브랜치 `claude/project-thread-ef4waq`, 커밋 `898041b`)
 - 적용 스킬: ① `dev-project-planning`(7단계 산출물 체계) ② `dev-plan-doc-creation`(결정 트리·확인 게이트) ③ `superpowers:writing-plans`(작업 단위·검증 명령)
 - 용어: SRS(요구사항 명세서), PRD/FS(기능 명세서), IA(정보구조도), PKCE(브라우저용 OAuth 로그인 방식), CSP(브라우저 스크립트 출처 제한 헤더), RBAC(역할 기반 접근 제어), Projection(타 시스템 원본의 읽기 전용 사본), E2E(종단 간 실제 연동 검증)
@@ -12,7 +12,7 @@
 
 | 항목 | 결론 |
 |---|---|
-| 지금 위치 | Phase 0(Rust 전환) 구현은 끝났고, **"실제 Keycloak 로그인·공유 DB 관통 검증·UI 점검·PR"만 남았다** |
+| 지금 위치 | Phase 0(Rust 전환) 구현은 끝났고, **실제 Keycloak 로그인·공유 DB 관통 검증·로그인 후 UI-09 확인·PR만 남았다** |
 | 다음 순서(권장) | Phase 0 마무리(T1~T6, 약 3~4일) → 산출물 문서 패키지(01~07) → Phase 1 → 2 → 3 → 4 |
 | 결정 | D1~D7 확정(4장). 비차단 미결은 Q5(파이프라인 단계 정의) 하나 |
 | 외부 승인 | Keycloak realm 시드·사용자 속성, 이벤트 레지스트리 등록은 IMP 담당 소관이라 일정이 묶인다 |
@@ -27,7 +27,7 @@
 | 단위 테스트 | 9건 통과. `sales.rs`·`service.rs`·`integration.rs`·`idempotency.rs`는 단위 테스트 0건 | `#[test]` 집계 |
 | API E2E | 58건 통과. 단 **임시 JWKS + 일회성 PostgreSQL** 기준 | `tests/e2e/run.sh`, 전환 계획 9장 |
 | 포털 UI | `crm.html`·`crm-app.js`·`crm-sso.js` 6대 메뉴, `data-ax-tools`, `html.ax-dark` 토큰 반영 | `portal/` |
-| 미검증 | 실제 Keycloak PKCE 로그인, `crm:*` 역할 시드, 브라우저 런타임 STD-UI 점검 | 전환 계획 9장 |
+| 미검증 | 실제 Keycloak PKCE 로그인, `crm:*` 역할·범위 클레임 시드, 로그인 후 브라우저 런타임 STD-UI-09 점검 | 전환 계획 9장 |
 | 남은 보안 위험 | `OIDC_AUDIENCE` 미설정 시 경고만(기동 허용), 포털 CSP 없음, 로그아웃 시 Keycloak 세션 미종료 | `main.rs:157`, `main.rs` ponytail 주석, `crm-sso.js:82` |
 | PR | 원격 브랜치 푸시됨, PR 미생성. `doc/` 폴더 미추적 | `git status` |
 
@@ -107,10 +107,10 @@
 
 | Phase | 핵심 | 착수 조건 | 완료 기준 | 추정 |
 |---|---|---|---|---|
-| 1 거래처 계층·데이터 범위 RBAC | `account_hierarchy` overlay, MDM partner Projection, `sales_org_codes`·`business_unit_codes` 행 필터(기본 거부, 전사는 `platform:executive`·`crm:admin`), Account 360, i18n(ko·en) | Phase 0 PR 머지, IMP 요청 R3 반영 | 교차 거점 침투 테스트 누출 0, 계층 순환 거부 | 2주 |
-| 2 멀티 파이프라인·영업활동 | `pipeline_definitions` 4종, `policy.rs` 일반화, 칸반, 영업일보 | Q5 초기값 합의(비차단) | 유형별 전이·필수 필드 테스트 100%, STANDARD 무손실 이관 | 2주 |
-| 3 견적·물량 전망·다통화 | `quotes`·`quote_lines`(버전 불변, CRM 공식 견적번호 채번), 다통화 6필드(KRW 기준, 일자별 환율표, 저장 시 고정), `sales-forecast.submitted.v1` | SCM 이벤트 IMP 등록 | 승인 후 수정 불가, 환산 정확도, SCM 계약 테스트 | 2~3주 |
-| 4 실적 연동·경영 대시보드 | 출하·매출 Projection 확대, 기준 통화 대시보드 | ERP 채권 이벤트 협의(선택) | 대시보드 합계 = 원장 합계 | 1.5주 |
+| 1 거래처·파트너 기준정보·데이터 범위 RBAC | `account_hierarchy` overlay, MDM partner Projection, 파트너 등급·채널 코드, `sales_org_codes`·`business_unit_codes` 행 필터(기본 거부, 전사는 `platform:executive`·`crm:admin`), Account 360 | Phase 0 PR 머지, IMP 요청 R3 및 파트너 권한 승인 | 파트너 간 교차 조회·수정 누출 0, 계층 순환 거부 | 2주 |
+| 2 멀티 파이프라인·PRM MVP·영업활동 | `pipeline_definitions` 4종, Deal Registration·중복/채널 충돌 심사·승인·보호기간, Lead Distribution, 칸반·영업일보 | Q5 초기값과 파트너 보호기간·충돌 기준 합의 | 유형별 전이·필수 필드·Deal 승인·파트너 격리 테스트 100%, STANDARD 무손실 이관 | 3~4주 |
+| 3 견적·주문 요청·물량 전망·다통화 | Quote 버전·표준 단가 조회·승인, 파트너 주문 요청, `SALES_ORDER` ERP Handoff, 다통화·환율표·물량 전망 | ERP/MDM 품목·단가·여신·재고 API/Event 및 SCM 이벤트 승인 | 승인 후 수정 불가, ERP 수주 멱등성, 환산 정확도, SCM 계약 테스트 | 3~4주 |
+| 4 실적·MDF/리베이트·경영 대시보드 | 출하·매출 Projection, 파트너 목표·전환율·MDF·리베이트 결과 대시보드 | ERP 실적·리베이트 Owner 계약 | Projection 멱등성, 대시보드 합계 = 원장 합계, 파트너 KPI 검증 | 2~3주 |
 
 > 추정은 1인 + AI 페어 기준이며 외부 승인 대기 시간은 포함하지 않았다.
 
@@ -120,5 +120,5 @@
 
 1. ~~사용자: D1~D3 답변~~ 완료 (권장안 채택)
 2. IMP 요청서 `imp-request-keycloak-crm.md`(R1~R4) → 사용자 검토 후 IMP 담당에 전달 (D7, T5·Phase 1 선행 조건)
-3. ~~T1~T3~~ 완료. T4 진행, T5는 IMP R1·R2 반영 후
+3. ~~T1~T3~~ 완료. T4는 UI-09 로그인 후 확인만 남겼고, T5는 AX-Platform의 R1 seed 확인 후에도 AX-IMP R2·R3와 공유 환경이 없어 대기 중이다.
 4. ~~사용자: Round 2 답변~~ D4~D7 확정

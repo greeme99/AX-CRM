@@ -1,6 +1,6 @@
-# AX-CRM 개발 계획 PRD v2.2 (참조 문서 반영, D1~D7 확정)
+# AX-CRM 개발 계획 PRD v2.3 (PRM 통합 범위 보완, D1~D7 확정)
 
-- 작성일: 2026-12-10 (v2.1: 통합 개발 계획 반영, v2.2: 같은 날 D1~D7 확정 결정 반영)
+- 작성일: 2026-12-12 (v2.1: 통합 개발 계획 반영, v2.2: D1~D7 확정 결정 반영, v2.3: PRM 통합 범위 보완)
 - 근거: 사용자 제공 `CRM 솔루션 개발 참조.md`, AX-EP-STD-001 v1.4, EDP-SPEC-028, 승인된 Rust 전환 계획(`rust-migration-plan.md`)
 - 실행 계획: `development-plan.md` (Phase 0 마무리 작업 T1~T6, 7단계 산출물 매핑, 결정 트리)
 - 상태: 결정 D1~D7 2026-12-10 확정(13장). Phase 0 마무리 진행 중(T1~T3 완료, T4~T6 남음). 비차단 미결은 Q5 하나
@@ -32,7 +32,7 @@
 | 재고·회계·채권 원장, 생산 지시 | ERP·MES 영역. CRM은 실적을 읽기 전용으로 보여 주기만 한다 |
 | 수요예측(Demand Forecast)·S&OP 확정 | SCM 소유(`com.ax.scm.demand-forecast.published.v1`, `sop.approved.v1`). CRM은 영업 물량 전망을 SCM에 입력으로 보낸다 |
 | shadcn/ui 등 별도 UI 라이브러리 도입 | STD-UI-07이 `ax-common.js` 한 줄 로드와 공통 CSS를 강제한다 |
-| 파트너(대리점) 전용 외부 포털 | 외부 사용자 인증 체계가 AX-EP에 없다. P2로 남긴다 |
+| Salesforce Experience Cloud 자체 도입 | AX-EP 공통 Portal·Keycloak·외부 사용자 정책과 별도 제품을 중복 도입하지 않는다. PRM 기능은 `prm-integration-plan.md`에 따라 단계적으로 구현한다 |
 
 ## 5. 참조 문서 → AX-CRM 적용 판정
 
@@ -84,6 +84,7 @@
 - 단계 전이 정책을 정의 테이블 기반으로 일반화 (`policy.rs` 확장)
 - 칸반 보드 UI, 영업일보(일자별 Interaction 집계)
 - 리드 자동 배정 규칙(국가·제품군 → 담당 거점) — P1
+- PRM MVP: 파트너 Deal Registration, 본사 중복·채널 충돌 심사, 승인·보호기간, Lead Distribution, Opportunity 전환
 - 검증: 유형별 전이·필수 필드 테스트, 기존 STANDARD 데이터 무손실 이관
 
 ### Phase 3. 품목별 견적·물량 전망
@@ -91,12 +92,18 @@
 - 다통화: `amount_local`, `currency`, `amount_base`, `base_currency`, `fx_rate`, `fx_date`
 - `sales_forecasts`(거래처 × 품목 × 월 × 수량), 승인 시 `com.ax.crm.sales-forecast.submitted.v1` 발행 → SCM 수요예측 입력
 - 견적은 CRM이 초안·버전·승인·공식 견적번호 채번까지 소유한다. ERP로는 견적을 넘기지 않고, 수주 확정 시 `erp-handoff.requested.v1`(`handoffType=SALES_ORDER`)만 인계한다 (13장 D2)
+- PRM 주문 요청: 파트너는 승인된 표준 품목·단가로 Quote 초안을 만들고, CRM 승인 후에만 ERP 수주 Handoff를 요청한다. 재고·여신·세금·복잡한 할인 계산은 ERP 소유다.
 - 검증: 환산 정확도, 버전 불변성(승인 후 수정 불가), SCM 이벤트 계약 테스트
 
 ### Phase 4. ERP 실적 연동·경영진 대시보드
 - 출하·매출·인보이스 실적 Projection 확대 (채권은 ERP 이벤트 확보 시)
 - 경영진 대시보드: 기준 통화 파이프라인, 유형별 단계 전환율, 전망 대비 실적
+- PRM 고도화: 파트너별 목표·Deal 전환율·Lead 수락률·MDF 집행·리베이트 결과를 ERP 실적 Projection과 함께 제공한다. 지급 전표와 리베이트 원장은 ERP가 소유한다.
 - 검증: Projection 멱등성, 대시보드 합계 = 원장 합계
+
+### PRM 통합 계획
+
+세부 데이터 소유권, 후보 API·Event, 외부 사용자 보안, 단계별 인수조건은 `domains/core/prm-integration-plan.md`를 따른다. Salesforce의 Sales Cloud·Experience Cloud는 참조 제품일 뿐 AX-EP 표준 구현으로 확정하지 않는다.
 
 ## 8. 요구사항 우선순위
 

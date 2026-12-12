@@ -39,3 +39,7 @@
 1. 이벤트 type·payload·sourceVersion 의미 승인.
 2. 중앙 Event Catalog 등록 버전과 테스트 Publisher 제공.
 3. 회사 코드와 ERP 고객 ID의 원천·형식 확인.
+
+## 2026-12-12 GitHub 동기화 확인
+
+AX-Platform 원격 `@ax/event-schema` 0.9.0의 `mdm-events.ts`에 `partner.created.v1`·`partner.updated.v1`가 존재하는 것을 확인했다. 따라서 이벤트 명칭은 공용 Catalog 후보와 일치한다. 다만 CRM Projection 계약의 payload·`sourceVersion` 의미 승인과 테스트 Publisher 제공 회신은 아직 없어, `crm-event-proposals.yaml`의 `OWNER_CONTRACT_REQUIRED` 상태와 실제 T5 연계 검증은 유지한다.

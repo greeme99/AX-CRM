@@ -107,3 +107,16 @@
 
 - AX-CRM은 realm export, 공용 패키지, AX-EP 실행 스크립트와 공유 DB를 직접 수정하지 않는다.
 - R3 반영 전에도 AX-CRM 단위 테스트는 실행 가능하지만, 범위 클레임이 없는 실제 토큰의 기본 거부와 교차 거점 침투 테스트는 R3 반영 후에만 관통 검증할 수 있다.
+
+## 6. 2026-12-12 GitHub 동기화 확인 결과
+
+AX-Platform·AX-IMP 원격 저장소를 fetch한 뒤 AX-CRM 계약과 대조했다. fetch만 수행했으며, 사용자 미커밋 변경이 있는 외부 저장소에는 pull·merge를 수행하지 않았다.
+
+| 요청 | 원격 확인 결과 | 현재 판정 | 다음 증적 |
+|---|---|---|---|
+| R1 `ax-crm-web` PKCE client | AX-Platform `seed-web-sso-clients.sh`와 `sync-sso-local.ps1`에 client 항목 존재 | seed 반영, Keycloak 실행 검증 대기 | 실제 realm client 설정·redirect·audience 확인 |
+| R2 `crm:*` 역할·검증 사용자 | AX-IMP 원격에 역할 seed 반영 증적 없음 | 미반영 | 9개 역할과 company scope 사용자 목록 회신 |
+| R3 범위 claim mapper | AX-IMP/AX-Platform 원격에서 `sales_org_codes`, `business_unit_codes` mapper 증적 없음 | 미반영 | 실제 JWT에 두 배열과 `company_code` 포함 확인 |
+| R4 공용 CRM Event Schema | AX-Platform `@ax/event-schema` 0.9.0에 `erpCustomerId`, `handoffType` 필드 존재 | 부분 반영 | `handoffType=SALES_ORDER` 필수 여부를 CRM 계약과 정합화 |
+
+R4는 공용 스키마가 `handoffType`을 선택값으로 두고 `QUOTATION`도 허용하는 반면, CRM 정본 계약은 신규 요청을 `SALES_ORDER`만 허용한다. 두 계약의 허용 범위를 AX-Platform Event Catalog 담당자가 확정해야 한다.

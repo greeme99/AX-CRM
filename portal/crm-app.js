@@ -127,10 +127,19 @@ const views = {
           body: { erpCustomerId: r.erpCustomerId, ...v },
         })))
         : null;
+      const editHierarchy = h && window.AX_USER?.roles?.includes('crm:admin')
+        ? button('계층 수정', () => ask('거래처 계층 수정', [
+          { name: 'parentErpCustomerId', label: '상위 거래처 ID (UUID)', value: h.parentErpCustomerId || '' },
+          { name: 'level', label: '계층', options: ['GROUP', 'HQ', 'SUBSIDIARY', 'DIVISION', 'PLANT'], value: h.level },
+          { name: 'countryCode', label: '국가 코드', value: h.countryCode || '' },
+          { name: 'salesOrgCode', label: '영업 조직 코드', value: h.salesOrgCode || '' },
+          { name: 'businessUnitCode', label: '사업부 코드', value: h.businessUnitCode || '' },
+        ], (v) => api(`/accounts/hierarchy/${h.id}`, { method: 'PATCH', version: h.version, body: v })))
+        : null;
       timeline.replaceChildren(card(`Account 360 · ${fmt(a.customerName) || r.fullName}`, el('div', {}, summary, hierarchy,
         items.length
           ? el('ul', { class: 'timeline' }, ...items.map((t) => el('li', {}, `${fmt(t.occurredAt)} [${t.sourceSystem}] ${t.summary}`)))
-          : el('p', { class: 'status-line' }, '타임라인 기록이 없습니다')), ...(addHierarchy ? [addHierarchy] : [])));
+          : el('p', { class: 'status-line' }, '타임라인 기록이 없습니다')), ...[addHierarchy, editHierarchy].filter(Boolean)));
     };
     const list = card('고객 담당자', table(page.items, [['fullName', '이름'], ['email', '이메일'], ['phone', '전화'], ['preferredChannel', '선호 채널'], ['consentStatus', '수신 동의']], (r) => [
       ...(r.erpCustomerId ? [['Account 360', showAccount]] : []),

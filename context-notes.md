@@ -79,3 +79,53 @@
 - `com.ax.mdm.partner.created.v1`·`updated.v1`을 기존 Inbox/CloudEvent 경로에서 소비해 `account_projections`를 갱신하고, `GET /api/v1/accounts/{erpCustomerId}` Account 360 상세 조회를 추가했다.
 - MDM 원본 변경 없이 국가·통화·거래처 역할을 읽기 Projection으로 보존한다. 이벤트 계약 승인과 중앙 Catalog 등록은 MDM·Platform 요청사항으로 분리했다.
 - 요청서: `domains/core/mdm-request-crm.md`. 검증: `cargo test` 20/20, `cargo build`, `git diff --check` 통과.
+
+## 2026-12-12 거래처 계층 수정 증분
+
+- `crm:admin` 전용 `PATCH /api/v1/accounts/hierarchy/{id}`를 추가했다. `If-Match-Version` 낙관적 잠금과 부모 계층 순환 검사를 적용했으며, 기존 migration은 checksum 보호를 위해 수정하지 않고 신규 migration으로 version 컬럼을 추가했다.
+- Account 360 관리자 UI에서 계층 등록·수정을 제공한다. 검증: `cargo test` 26/26, `cargo build`, `node --check portal/crm-app.js`, `git diff --check` 통과.
+
+## 2026-12-12 유관 저장소 동기화 및 통합규칙 재점검
+
+- AX-CRM·AX-Platform·AX-IMP·AX-AMP·AX-HRP·ERP·MES·QMS 원격을 fetch했다. AX-CRM 현재 작업 브랜치는 원격과 동일하다.
+- AX-Platform 원격에 `ax-crm-web` client seed, ERP/QMS CRM 소비자·Outbox relay, `@ax/event-schema` 0.9.0 및 MDM partner 이벤트가 반영되어 R1·연계 기반은 진전되었다.
+- AX-IMP 원격에는 `crm:*` 역할과 `sales_org_codes`·`business_unit_codes` mapper 반영 증적이 없어 R2·R3는 미완료다. 실제 Keycloak realm 검증도 미완료다.
+- 공용 `ax-common.js` 로그아웃 `id_token_hint`와 공통 CSS는 AX-Platform 작업 트리에 미커밋 상태로 남아 있어, 외부 저장소 소유 변경을 보존하기 위해 pull·merge하지 않았다.
+- AX-Platform 공용 Event Schema는 R4 필드를 포함하지만 `handoffType` 선택값 범위가 CRM 정본의 `SALES_ORDER` 전용 계약과 달라 담당자 정합화가 필요하다.
+- 검증: 원격 fetch 성공, `cargo test` 26/26, `cargo build`, 양 portal JavaScript `node --check`, `git diff --check` 통과. 실 Keycloak·공유 DB·ERP/QMS/Archive T5는 외부 선행 조건 대기다.
+
+## 2026-12-12 메인 PC 통합 실행 요구서
+
+- 메인 PC의 AX-EP Portal·AX-Platform·AX-IMP·Keycloak·공유 PostgreSQL·ERP·QMS·Archive 담당 작업과 완료 증적을 `domains/core/main-pc-ep-integration-request.md`에 정리했다.
+- 요구서는 AX-CRM 외부 소유 파일·realm·공유 DB를 직접 수정하지 않고, R1~R4와 T5를 담당 조직이 실행·회신하는 절차로 구성했다.
+
+## 2026-12-12 PRM 통합 계획 보완
+
+- `CRM_PRM 통합.md` 대조 결과, 기존 계획에는 CHANNEL 파이프라인·리드 자동 배정·견적/수주 경계만 부분 반영되어 있었다.
+- Deal Registration, 중복·채널 충돌 심사, 승인·보호기간, Lead Distribution, 파트너 격리, MDF·리베이트와 단계별 API/Event·인수조건을 `domains/core/prm-integration-plan.md`로 추가했다.
+- `development-plan.md` Phase 1~4와 `crm-prd-v2.md` v2.3에 PRM 기능을 연결했다. Salesforce 제품 자체 도입이 아니라 AX-EP 공통 Portal·Keycloak·API·Event 경계를 따른다.
+
+## 2026-12-12 PRM Deal Registration MVP 증분
+
+- `crm.partner_deal_registrations` migration과 `/api/v1/partner/deal-registrations` 등록·조회 API를 추가했다.
+- 등록 시 `crm:partner-sales`·영업·관리자 역할, sales org/business unit 범위, ERP 고객 범위를 검증하고, 중복 후보 수를 응답하며 감사 로그와 `com.ax.crm.partner.deal-registration.requested.v1` Outbox를 같은 트랜잭션에 기록한다.
+- 이번 증분은 등록·조회까지만 포함한다. 승인·반려·보호기간·Opportunity 전환은 다음 증분으로 분리했다.
+- 검증: 신규 PRM 단위 테스트 포함 `cargo test` 27/27, `cargo build`, 신규 `prm.rs` rustfmt check, `git diff --check` 통과. 실제 DB migration·Keycloak 파트너 역할·T5는 외부 환경 대기다.
+
+## 2026-12-12 PRM Deal Registration 심사 증분
+
+- `crm:sales-manager`·`crm:admin` 전용 `POST /api/v1/partner/deal-registrations/{id}/review`를 추가했다.
+- `APPROVE`는 보호기간을 필수로 하고, `REJECT`·`CONFLICT`는 사유를 필수로 하며, `If-Match-Version`으로 중복 심사와 경합을 막는다.
+- 심사 결과는 감사 로그와 `approved.v1`·`rejected.v1`·`conflict.v1` CloudEvent Outbox를 같은 트랜잭션에 기록한다.
+
+## 2026-12-12 PRM Deal Registration Opportunity 전환 증분
+
+- 승인 상태의 Deal Registration을 `POST /api/v1/partner/deal-registrations/{id}/convert`로 CRM Opportunity로 전환한다.
+- 등록자 또는 관리자만 전환할 수 있고, 등록 당시의 회사·영업조직·사업부 범위를 재검증하며 `If-Match-Version`으로 중복 전환을 차단한다.
+- Deal 상태와 Opportunity 생성, 감사 로그, `com.ax.crm.partner.deal-registration.converted.v1` Outbox를 하나의 트랜잭션으로 처리한다.
+
+## 2026-12-12 PRM Lead Distribution 증분
+
+- `crm:sales-manager`·`crm:admin`이 범위 내 Lead를 파트너 사용자에게 배정하는 `POST /api/v1/partner/leads/{id}/assign`을 추가했다.
+- 배정 대상자의 수락 기한과 이력을 `crm.partner_lead_assignments`에 보존하고, 대상자가 `POST /api/v1/partner/leads/{leadId}/assignments/{assignmentId}/accept`으로 수락할 수 있게 했다.
+- Lead 소유자 변경, 배정 이력, 감사 로그와 `lead.assigned.v1`·`lead.assignment.accepted.v1` Outbox를 멱등 API 경계 안에서 처리한다.

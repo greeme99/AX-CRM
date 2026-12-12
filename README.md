@@ -22,9 +22,10 @@ services/ax-crm/        Rust 서비스 (API :4060, 포털 :3003)
   tests/e2e/            API 시나리오 (run.sh, 임시 JWKS)
 portal/                 정적 포털 화면 (crm.html, crm-app.js, crm-sso.js)
 domains/core/           PRD·개발 계획·계약·요청서
-  crm-prd-v2.md         PRD v2.2 (결정 D1~D7 반영)
+  crm-prd-v2.md         PRD v2.3 (PRM 통합·결정 D1~D7 반영)
   development-plan.md   통합 개발 계획
   rust-migration-plan.md  Rust 전환 계획과 진행 상태(T1~T6)
+  prm-integration-plan.md PRM 통합 개발 계획(Deal Registration·파트너 연계)
   contracts/            OpenAPI, 이벤트 제안
   imp-request-keycloak-crm.md  IMP 요청서 (R1~R4)
 ```
