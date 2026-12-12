@@ -28,6 +28,12 @@ const DEAL_READERS: &[&str] = &[
 const REVIEWERS: &[&str] = &["crm:sales-manager", "crm:admin"];
 const DECISIONS: &[&str] = &["APPROVE", "REJECT", "CONFLICT"];
 const DISTRIBUTION_MANAGERS: &[&str] = &["crm:sales-manager", "crm:admin"];
+const QUOTE_WRITERS: &[&str] = &[
+    "crm:partner-sales",
+    "crm:sales-representative",
+    "crm:sales-manager",
+    "crm:admin",
+];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -384,6 +390,134 @@ pub async fn accept_lead_assignment(
     out(StatusCode::OK, assignment)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuoteLineInput {
+    item_id: Uuid,
+    quantity: String,
+    unit_price: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuoteDraftInput {
+    currency: Option<String>,
+    notes: Option<String>,
+    lines: Vec<QuoteLineInput>,
+}
+
+impl QuoteDraftInput {
+    fn validate(&self) -> ApiResult<String> {
+        let currency = currency(self.currency.as_deref().unwrap_or("KRW"))?;
+        if self.lines.is_empty() || self.lines.len() > 50 {
+            return Err(problem(400, "Invalid request").detail("lines must contain 1 to 50 items"));
+        }
+        opt_text("notes", &self.notes, 2000)?;
+        for line in &self.lines {
+            amount(&Some(line.quantity.clone()))?;
+            amount(&Some(line.unit_price.clone()))?;
+        }
+        Ok(currency)
+    }
+}
+
+fn quote_row() -> &'static str {
+    "to_jsonb(q) || jsonb_build_object('lines', coalesce((select jsonb_agg(to_jsonb(l) order by l.line_no) from crm.partner_quote_lines l where l.quote_id=q.id), '[]'::jsonb))"
+}
+
+pub async fn create_quote(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path(opportunity_id): axum::extract::Path<Uuid>,
+    Body(input): Body<QuoteDraftInput>,
+) -> ApiResult<Response> {
+    actor.require(QUOTE_WRITERS)?;
+    let cur = input.validate()?;
+    let opportunity = find_scoped(
+        &a.pool,
+        "to_jsonb(t)",
+        "opportunities",
+        "Opportunity",
+        opportunity_id,
+        &actor,
+    )
+    .await?;
+    if opportunity.get("status").and_then(Value::as_str) != Some("OPEN") {
+        return Err(problem(
+            409,
+            "Only open opportunities can receive quote drafts",
+        ));
+    }
+    if !manager(&actor)
+        && opportunity.get("owner_id").and_then(Value::as_str) != Some(actor.actor_id.as_str())
+    {
+        return Err(
+            problem(403, "Forbidden").detail("only the opportunity owner can create a quote")
+        );
+    }
+    let quote_id = new_id();
+    let mut tx = a.pool.begin().await?;
+    sqlx::query("insert into crm.partner_quotes(id,company_code,opportunity_id,created_by,currency,notes) values($1,$2,$3,$4,$5,$6)")
+        .bind(quote_id).bind(&actor.company_code).bind(opportunity_id).bind(&actor.actor_id).bind(&cur).bind(&input.notes)
+        .execute(&mut *tx).await?;
+    for (index, line) in input.lines.iter().enumerate() {
+        sqlx::query("insert into crm.partner_quote_lines(id,quote_id,line_no,item_id,quantity,unit_price) values($1,$2,$3,$4,$5::numeric,$6::numeric)")
+            .bind(new_id()).bind(quote_id).bind(index as i32 + 1).bind(line.item_id).bind(&line.quantity).bind(&line.unit_price)
+            .execute(&mut *tx).await?;
+    }
+    audit(
+        &mut *tx,
+        &actor,
+        "PARTNER_QUOTE_DRAFT_CREATED",
+        "PartnerQuote",
+        quote_id,
+        None,
+    )
+    .await?;
+    event(
+        &mut *tx,
+        "com.ax.crm.partner.quote.draft.created.v1",
+        json!({
+            "quoteId": quote_id, "opportunityId": opportunity_id, "companyCode": actor.company_code,
+            "createdBy": actor.actor_id, "currency": cur, "lineCount": input.lines.len(),
+        }),
+    )
+    .await?;
+    let result: Value = sqlx::query_scalar(&format!(
+        "select {} from crm.partner_quotes q where q.id=$1 and q.company_code=$2",
+        quote_row()
+    ))
+    .bind(quote_id)
+    .bind(&actor.company_code)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    out(StatusCode::CREATED, result)
+}
+
+pub async fn list_quotes(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path(opportunity_id): axum::extract::Path<Uuid>,
+) -> ApiResult<Response> {
+    actor.require(DEAL_READERS)?;
+    find_scoped(
+        &a.pool,
+        "to_jsonb(t)",
+        "opportunities",
+        "Opportunity",
+        opportunity_id,
+        &actor,
+    )
+    .await?;
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select {} from crm.partner_quotes q where q.company_code=$1 and q.opportunity_id=$2 order by q.created_at desc", quote_row()))
+        .bind(&actor.company_code).bind(opportunity_id).fetch_all(&a.pool).await?;
+    out(
+        StatusCode::OK,
+        json!({"items": items, "total": items.len()}),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,5 +571,27 @@ mod tests {
         }
         .validate()
         .is_err());
+    }
+
+    #[test]
+    fn quote_draft_requires_lines_and_valid_amounts() {
+        assert!(QuoteDraftInput {
+            currency: None,
+            notes: None,
+            lines: vec![]
+        }
+        .validate()
+        .is_err());
+        assert!(QuoteDraftInput {
+            currency: Some("KRW".into()),
+            notes: None,
+            lines: vec![QuoteLineInput {
+                item_id: new_id(),
+                quantity: "1".into(),
+                unit_price: "1000".into()
+            }],
+        }
+        .validate()
+        .is_ok());
     }
 }
