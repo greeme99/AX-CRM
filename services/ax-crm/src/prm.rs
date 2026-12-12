@@ -3,6 +3,7 @@ use axum::{extract::State, http::StatusCode, response::Response};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 use crate::{
@@ -416,7 +417,13 @@ impl QuoteDraftInput {
             return Err(problem(400, "Invalid request").detail("lines must contain 1 to 50 items"));
         }
         opt_text("notes", &self.notes, 2000)?;
+        let mut item_ids = HashSet::new();
         for line in &self.lines {
+            if !item_ids.insert(line.item_id) {
+                return Err(
+                    problem(400, "Invalid request").detail("duplicate itemId is not allowed")
+                );
+            }
             amount(&Some(line.quantity.clone()))?;
             amount(&Some(line.unit_price.clone()))?;
         }
@@ -457,6 +464,18 @@ pub async fn create_quote(
         return Err(
             problem(403, "Forbidden").detail("only the opportunity owner can create a quote")
         );
+    }
+    let item_ids: Vec<Uuid> = input.lines.iter().map(|line| line.item_id).collect();
+    let active_items: i64 = sqlx::query_scalar(
+        "select count(distinct item_id) from crm.item_projections where company_code=$1 and item_id=any($2) and status='ACTIVE'",
+    )
+    .bind(&actor.company_code)
+    .bind(&item_ids)
+    .fetch_one(&a.pool)
+    .await?;
+    if active_items != item_ids.len() as i64 {
+        return Err(problem(422, "Quote item is unavailable")
+            .detail("all items must be active in the MDM projection"));
     }
     let quote_id = new_id();
     let mut tx = a.pool.begin().await?;
@@ -843,5 +862,28 @@ mod tests {
         }
         .validate()
         .is_ok());
+    }
+
+    #[test]
+    fn quote_draft_rejects_duplicate_items() {
+        let item_id = new_id();
+        assert!(QuoteDraftInput {
+            currency: None,
+            notes: None,
+            lines: vec![
+                QuoteLineInput {
+                    item_id,
+                    quantity: "1".into(),
+                    unit_price: "100".into()
+                },
+                QuoteLineInput {
+                    item_id,
+                    quantity: "2".into(),
+                    unit_price: "200".into()
+                },
+            ],
+        }
+        .validate()
+        .is_err());
     }
 }
