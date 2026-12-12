@@ -11,7 +11,7 @@ pub fn new_id() -> Uuid {
     Uuid::now_v7()
 }
 
-/// `to_jsonb(row)`의 snake_case 키를 계약(OpenAPI)의 camelCase로 바꾼다. 최상위 키만 바꾼다.
+/// `to_jsonb(row)`의 snake_case 키를 계약(OpenAPI)의 camelCase로 바꾼다. 중첩 객체·배열(견적 라인, 배정·전환 응답, JSONB 값 포함)까지 재귀로 바꾼다.
 pub fn camel(value: Value) -> Value {
     match value {
         Value::Object(map) => Value::Object(
@@ -29,7 +29,7 @@ pub fn camel(value: Value) -> Value {
                             out.push(c);
                         }
                     }
-                    (out, v)
+                    (out, camel(v))
                 })
                 .collect::<Map<_, _>>(),
         ),
@@ -143,6 +143,9 @@ mod tests {
     #[test]
     fn camel_keys() {
         assert_eq!(camel(json!({"company_code":"1","expected_amount":"1.0","id":1})), json!({"companyCode":"1","expectedAmount":"1.0","id":1}));
+        // 중첩 객체·배열 안의 키도 변환한다.
+        assert_eq!(camel(json!({"items":[{"item_id":1,"lines":[{"unit_price":"1"}]}],"lead":{"owner_id":"u"}})),
+            json!({"items":[{"itemId":1,"lines":[{"unitPrice":"1"}]}],"lead":{"ownerId":"u"}}));
     }
 
     #[test]

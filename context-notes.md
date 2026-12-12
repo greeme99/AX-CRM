@@ -171,3 +171,9 @@
 - 겹침 판정이 고객 ID 또는 이름이라 고객 단위 키로 묶을 수 없어, APPROVE를 회사 단위 `pg_advisory_xact_lock`으로 직렬화해 동시 승인 경합을 막았다.
 - Deal 목록 항목이 snake_case로 나가던 문제를 고쳤다(`camel`이 중첩 배열을 변환하지 않음). 견적 목록·이력·라인과 전환 응답의 중첩 객체에도 같은 문제가 남아 있다(후속).
 - 검증: e2e 102/102(수정 전 3건 실패), `cargo test` 37/37, clippy `-D warnings`, `prm.rs` rustfmt check 통과. 동시 승인 경합은 e2e로 재현하지 않았다.
+
+## 2026-12-12 응답 중첩 객체 camelCase
+
+- `db::camel`이 최상위 키만 바꿔 견적 라인, 견적 목록·이력, 리드 배정(`assignment`·`lead`), Deal 전환, Account 360(`account`·`hierarchy`) 응답의 안쪽 키가 snake_case로 나갔다. 포털 Account 360 요약(`customerCode` 등)이 빈칸으로 보이던 원인이다.
+- `camel`을 중첩 객체·배열까지 재귀 변환하도록 바꿨다. 응답에 실리는 JSONB 값(인사이트 `inputReferences`, 거래처 `roles`)의 snake_case 키도 camelCase가 된다.
+- 검증: e2e 106/106(신규 3건 수정 전 실패), `cargo test` 37/37, clippy `-D warnings` 통과.
