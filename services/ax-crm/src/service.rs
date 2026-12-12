@@ -187,9 +187,14 @@ pub async fn list_claims(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<
     actor.read()?;
     let status = status_filter(&q, CLAIM_STATUS)?;
     let customer = uuid_filter(&q, "erpCustomerId")?;
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.customer_claims t where company_code=$1 and ($2 or exists (select 1 from crm.account_hierarchy h where h.company_code=t.company_code and h.erp_customer_id=t.erp_customer_id and (h.sales_org_code = any($3) or h.business_unit_code = any($4)))) and ($5::text is null or status::text=$5) and ($6::uuid is null or erp_customer_id=$6) order by created_at desc limit 100")
-        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).fetch_all(&a.pool).await?;
-    out(StatusCode::OK, Value::Array(items))
+    let (page_no, size) = page(&q);
+    let offset = (page_no - 1) * size;
+    let filter = "company_code=$1 and ($2 or exists (select 1 from crm.account_hierarchy h where h.company_code=customer_claims.company_code and h.erp_customer_id=customer_claims.erp_customer_id and (h.sales_org_code = any($3) or h.business_unit_code = any($4)))) and ($5::text is null or status::text=$5) and ($6::uuid is null or erp_customer_id=$6)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(customer_claims) from crm.customer_claims where {filter} order by created_at desc limit $7 offset $8"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.customer_claims where {filter}"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).fetch_one(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
 }
 
 pub async fn get_claim(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
