@@ -102,3 +102,4 @@
 - ERP Handoff Event에 승인 시점 `quoteSnapshot`(통화·라인의 품목 ID·수량·단가)을 포함했다. ERP는 CRM 재조회 없이 스냅샷을 검증 입력으로 사용하고, 확정 계산은 ERP 원장 기준으로 수행한다.
 - Quote 초안 등록 시 회사 범위의 MDM 품목 Projection에서 `ACTIVE` 품목만 허용하고 동일 품목 중복 라인을 거부한다. 표준단가·재고·여신 검증은 ERP 책임으로 남긴다.
 - PRM Quote 목록·단건 조회에 Opportunity 소유자 검증을 적용했다. 관리자·영업관리자 외 파트너는 자신의 Opportunity Quote만 조회하며, 범위 내 다른 파트너 데이터는 404로 숨긴다.
+- Quote 수정은 `DRAFT`·`REJECTED` 상태에서만 허용하고, 수정 시 라인을 원자적으로 교체해 다시 `DRAFT`로 만든다. 승인·Handoff 진행 Quote는 수정할 수 없으며 If-Match-Version과 품목 Projection 검증을 적용한다.

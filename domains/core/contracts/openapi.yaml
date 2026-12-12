@@ -201,6 +201,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PartnerQuote' }
         default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [PartnerQuotes]
+      operationId: updatePartnerQuoteDraft
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePartnerQuoteDraft' }
+      responses:
+        '200':
+          description: 수정된 Quote 초안
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerQuote' }
+        default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/partner/quotes/{id}/review:
     parameters:
