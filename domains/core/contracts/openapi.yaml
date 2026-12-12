@@ -188,6 +188,9 @@ paths:
     get:
       tags: [PartnerQuotes]
       operationId: listPartnerQuotes
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: Opportunity의 Quote 초안 목록
@@ -1248,9 +1251,11 @@ components:
         note: { type: string, maxLength: 500 }
     PartnerQuotePage:
       type: object
-      required: [items, total]
+      required: [items, page, size, total]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/PartnerQuote' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
         total: { type: integer }
     PartnerQuoteHistoryPage:
       type: object
