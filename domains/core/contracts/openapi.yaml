@@ -102,7 +102,7 @@ paths:
     post:
       tags: [PartnerDealRegistrations]
       operationId: reviewPartnerDealRegistration
-      description: 심사자의 영업조직·사업부 범위 밖 건은 존재 여부를 노출하지 않도록 404로 응답한다.
+      description: 심사자의 영업조직·사업부 범위 밖 건은 존재 여부를 노출하지 않도록 404로 응답한다. 다른 등록자의 보호 중 건과 겹치면(protectedConflictCount > 0) APPROVE는 409이며 REJECT·CONFLICT 판정만 가능하다.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/IfMatchVersion'
@@ -142,6 +142,7 @@ paths:
     post:
       tags: [PartnerLeadDistribution]
       operationId: assignPartnerLead
+      description: 수락 기한이 지난 미수락 배정은 재배정 시 EXPIRED로 닫힌다.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/IfMatchVersion'
@@ -1106,7 +1107,7 @@ components:
         traceId: { type: string }
     PartnerDealRegistration:
       type: object
-      required: [id, companyCode, submittedBy, prospectName, currency, status, duplicateCandidateCount, version, createdAt]
+      required: [id, companyCode, submittedBy, prospectName, currency, status, duplicateCandidateCount, protectedConflictCount, version, createdAt]
       properties:
         id: { type: string, format: uuid }
         companyCode: { type: string }
@@ -1124,6 +1125,10 @@ components:
         conflictReason: { type: [string, 'null'], maxLength: 1000 }
         protectionUntil: { type: [string, 'null'], format: date }
         duplicateCandidateCount: { type: integer, minimum: 0 }
+        protectedConflictCount:
+          type: integer
+          minimum: 0
+          description: 다른 등록자의 보호 중(APPROVED·CONVERTED, protectionUntil ≥ 오늘) 건 중 같은 고객이면서 제품이 같거나 한쪽이 비어 있는 건 수
         version: { type: integer, minimum: 1 }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
