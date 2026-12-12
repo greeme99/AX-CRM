@@ -596,6 +596,43 @@ pub async fn get_quote(
     out(StatusCode::OK, quote)
 }
 
+pub async fn quote_history(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+) -> ApiResult<Response> {
+    actor.require(DEAL_READERS)?;
+    let opportunity_id: Uuid = sqlx::query_scalar(
+        "select opportunity_id from crm.partner_quotes where id=$1 and company_code=$2",
+    )
+    .bind(id)
+    .bind(&actor.company_code)
+    .fetch_optional(&a.pool)
+    .await?
+    .ok_or_else(|| problem(404, "Quote not found"))?;
+    let opportunity = find_scoped(
+        &a.pool,
+        "to_jsonb(t)",
+        "opportunities",
+        "Opportunity",
+        opportunity_id,
+        &actor,
+    )
+    .await?;
+    quote_access(&actor, &opportunity)?;
+    let items: Vec<Value> = sqlx::query_scalar(
+        "select to_jsonb(t) from crm.audit_logs t where t.company_code=$1 and t.resource='PartnerQuote' and t.resource_id=$2 order by t.created_at desc limit 100",
+    )
+    .bind(&actor.company_code)
+    .bind(id.to_string())
+    .fetch_all(&a.pool)
+    .await?;
+    out(
+        StatusCode::OK,
+        json!({"items": items, "total": items.len()}),
+    )
+}
+
 pub async fn update_quote(
     State(a): State<App>,
     actor: Actor,
