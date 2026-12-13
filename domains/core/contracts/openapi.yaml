@@ -73,6 +73,9 @@ paths:
         - $ref: '#/components/parameters/SizeQuery'
         - name: status
           in: query
+          schema: { type: string, enum: [ASSIGNED, ACCEPTED, DECLINED, EXPIRED] }
+        - name: status
+          in: query
           schema: { type: string, enum: [SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, CONFLICT, CONVERTED] }
       responses:
         '200':
@@ -147,6 +150,9 @@ paths:
       parameters:
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
+        - name: status
+          in: query
+          schema: { type: string, enum: [ASSIGNED, ACCEPTED, DECLINED, EXPIRED] }
       responses:
         '200':
           description: 내 Lead 배정 목록
@@ -163,6 +169,9 @@ paths:
       parameters:
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
+        - name: status
+          in: query
+          schema: { type: string, enum: [ASSIGNED, ACCEPTED, DECLINED, EXPIRED] }
       responses:
         '200':
           description: 배정 현황
