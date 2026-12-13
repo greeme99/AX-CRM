@@ -721,14 +721,14 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ContactIdQuery'
         - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: Interaction 목록
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Interaction' }
+              schema: { $ref: '#/components/schemas/InteractionPage' }
         default: { $ref: '#/components/responses/Problem' }
     post:
       tags: [Interactions]
@@ -1689,6 +1689,14 @@ components:
         subject: { type: string, minLength: 1, maxLength: 200 }
         content: { type: string, maxLength: 10000 }
         occurredAt: { type: string, format: date-time }
+    InteractionPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Interaction' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     ServiceRequest:
       type: object
       required: [id, companyCode, erpCustomerId, title, priority, status, queue, responseDueAt, resolutionDueAt, version]
