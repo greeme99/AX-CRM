@@ -612,6 +612,75 @@ paths:
               schema: { $ref: '#/components/schemas/ExchangeRate' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/sales-forecasts:
+    get:
+      tags: [SalesForecasts]
+      operationId: listSalesForecasts
+      description: 영업이 입력한 제조·장기 공급 물량 전망 목록. 확정 수요예측 원장은 SCM이 소유한다.
+      parameters:
+        - { name: pipelineType, in: query, schema: { type: string, enum: [STANDARD, OEM_PART, CHANNEL, PROCUREMENT] } }
+        - { name: status, in: query, schema: { type: string, enum: [DRAFT, SUBMITTED, SUPERSEDED] } }
+        - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/ItemIdQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: 영업 물량 전망 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecastPage' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [SalesForecasts]
+      operationId: createSalesForecast
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSalesForecast' }
+      responses:
+        '201':
+          description: 초안 물량 전망
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecast' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/sales-forecasts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [SalesForecasts]
+      operationId: getSalesForecast
+      responses:
+        '200':
+          description: 물량 전망 상세
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecast' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/sales-forecasts/{id}/submit:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [SalesForecasts]
+      operationId: submitSalesForecast
+      description: 초안을 SCM 수요예측 입력으로 제출하고 CloudEvent를 Outbox에 기록한다.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      responses:
+        '200':
+          description: SCM 제출 완료 물량 전망
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecast' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/opportunities:
     get:
       tags: [Opportunities]
@@ -1269,6 +1338,10 @@ components:
       name: erpCustomerId
       in: query
       schema: { type: string, format: uuid }
+    ItemIdQuery:
+      name: itemId
+      in: query
+      schema: { type: string, format: uuid }
     ContactIdQuery:
       name: contactId
       in: query
@@ -1805,6 +1878,51 @@ components:
         page: { type: integer }
         size: { type: integer }
         total: { type: integer }
+    SalesForecast:
+      type: object
+      required: [id, companyCode, pipelineType, erpCustomerId, itemId, forecastMonth, quantity, uom, status, ownerId, version]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        pipelineType: { type: string, enum: [STANDARD, OEM_PART, CHANNEL, PROCUREMENT] }
+        erpCustomerId: { type: string, format: uuid }
+        itemId: { type: string, format: uuid }
+        opportunityId: { type: [string, 'null'], format: uuid }
+        forecastMonth: { type: string, format: date, description: 월 초일(YYYY-MM-01) }
+        quantity: { type: string, pattern: '^[0-9]{1,14}([.][0-9]{1,4})?$' }
+        uom: { type: string, minLength: 1, maxLength: 20 }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+        salesOrgCode: { type: [string, 'null'], maxLength: 32 }
+        businessUnitCode: { type: [string, 'null'], maxLength: 32 }
+        status: { type: string, enum: [DRAFT, SUBMITTED, SUPERSEDED] }
+        ownerId: { type: string }
+        version: { type: integer, minimum: 1 }
+        submittedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CreateSalesForecast:
+      type: object
+      additionalProperties: false
+      required: [pipelineType, erpCustomerId, itemId, forecastMonth, quantity, uom]
+      properties:
+        pipelineType: { type: string, enum: [STANDARD, OEM_PART, CHANNEL, PROCUREMENT] }
+        erpCustomerId: { type: string, format: uuid }
+        itemId: { type: string, format: uuid }
+        opportunityId: { type: string, format: uuid }
+        forecastMonth: { type: string, format: date, pattern: '^\\d{4}-\\d{2}-01$' }
+        quantity: { type: string, pattern: '^(?=.*[1-9])[0-9]{1,14}([.][0-9]{1,4})?$' }
+        uom: { type: string, minLength: 1, maxLength: 20 }
+        notes: { type: string, maxLength: 2000 }
+        salesOrgCode: { type: string, maxLength: 32 }
+        businessUnitCode: { type: string, maxLength: 32 }
+    SalesForecastPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SalesForecast' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     ExternalHandoff:
       type: object
       required: [id, opportunityId, handoffType, status, correlationId, requestedAt]
