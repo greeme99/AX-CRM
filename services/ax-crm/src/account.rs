@@ -1,10 +1,10 @@
 // 거래처 계층 overlay API. ERP 거래처 원본은 수정하지 않는다.
-use axum::{extract::{Path, Query, State}, http::{HeaderMap, StatusCode}, response::Response};
+use axum::{extract::{Path, State}, http::{HeaderMap, StatusCode}, response::Response};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::{auth::Actor, db::{camel, new_id, opt_text, one_of, version}, problem::{problem, ApiResult, Body}, sales::out, App};
+use crate::{auth::Actor, db::{camel, new_id, opt_text, one_of, version}, problem::{problem, ApiResult, Body}, sales::{out, page, Q}, App};
 
 const LEVELS: &[&str] = &["GROUP", "HQ", "SUBSIDIARY", "DIVISION", "PLANT"];
 
@@ -50,12 +50,19 @@ impl HierarchyInput {
     }
 }
 
-pub async fn list(State(a): State<App>, actor: Actor, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.read()?;
-    let customer = q.get("erpCustomerId").map(|v| Uuid::parse_str(v).map_err(|_| problem(400, "Invalid request").detail("erpCustomerId must be a UUID"))).transpose()?;
-    let rows: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.account_hierarchy t where company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4)))) and ($5::uuid is null or erp_customer_id=$5) order by erp_customer_id")
-        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).fetch_all(&a.pool).await?;
-    out(StatusCode::OK, json!({"items": camel(Value::Array(rows))}))
+    let customer = q.0.get("erpCustomerId").map(|v| Uuid::parse_str(v).map_err(|_| problem(400, "Invalid request").detail("erpCustomerId must be a UUID"))).transpose()?;
+    let (page_no, size) = page(&q.0);
+    let offset = (page_no - 1) * size;
+    let filter = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4)))) and ($5::uuid is null or erp_customer_id=$5)";
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.account_hierarchy where {filter}"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer)
+        .fetch_one(&a.pool).await?;
+    let rows: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from crm.account_hierarchy t where {filter} order by erp_customer_id limit $6 offset $7"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).bind(size).bind(offset)
+        .fetch_all(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": camel(Value::Array(rows)), "page": page_no, "size": size, "total": total}))
 }
 
 pub async fn get(State(a): State<App>, actor: Actor, axum::extract::Path(customer): axum::extract::Path<Uuid>) -> ApiResult<Response> {
