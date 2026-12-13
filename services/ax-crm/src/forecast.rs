@@ -1,4 +1,6 @@
 // 제조·장기 공급 영업 물량 전망을 관리하고 SCM 제출 이벤트를 발행한다.
+use std::collections::HashMap;
+
 use axum::{extract::{Path, State}, http::{HeaderMap, StatusCode}, response::Response};
 use chrono::{Datelike, NaiveDate};
 use serde::Deserialize;
@@ -58,6 +60,37 @@ fn require_scope(actor: &Actor, d: &ForecastInput) -> ApiResult<()> {
     } else {
         Err(problem(403, "Forbidden").detail("sales or business data scope is required"))
     }
+}
+
+fn month_filter(q: &HashMap<String, String>, key: &str) -> ApiResult<Option<NaiveDate>> {
+    q.get(key)
+        .map(|v| {
+            let month = NaiveDate::parse_from_str(v, "%Y-%m-%d")
+                .map_err(|_| problem(400, "Invalid request").detail(format!("{key} must be an ISO date")))?;
+            if month.day() != 1 {
+                return Err(problem(400, "Invalid request").detail(format!("{key} must be the first day of a month")));
+            }
+            Ok(month)
+        })
+        .transpose()
+}
+
+pub async fn summary(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
+    actor.read()?;
+    let from = month_filter(&q, "forecastMonthFrom")?;
+    let to = month_filter(&q, "forecastMonthTo")?;
+    if from.zip(to).is_some_and(|(from, to)| from > to) {
+        return Err(problem(400, "Invalid request").detail("forecastMonthFrom must not be after forecastMonthTo"));
+    }
+    let pipeline = q.get("pipelineType").map(|v| one_of("pipelineType", v, PIPELINES).map(|_| v.clone())).transpose()?;
+    let scm_status = q.get("scmStatus").map(|v| one_of("scmStatus", v, SCM_STATUSES).map(|_| v.clone())).transpose()?;
+    let customer = uuid_filter(&q, "erpCustomerId")?;
+    let item = uuid_filter(&q, "itemId")?;
+    let filter = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4)))) and ($5::date is null or forecast_month >= $5) and ($6::date is null or forecast_month <= $6) and ($7::text is null or pipeline_type=$7) and ($8::text is null or scm_status=$8) and ($9::uuid is null or erp_customer_id=$9) and ($10::uuid is null or item_id=$10)";
+    let rows: Vec<Value> = sqlx::query_scalar(&format!("select jsonb_build_object('forecastMonth', to_char(forecast_month, 'YYYY-MM-DD'), 'pipelineType', pipeline_type, 'scmStatus', scm_status, 'uom', uom, 'quantity', sum(quantity)::text, 'recordCount', count(*)) from crm.sales_forecasts t where {filter} group by forecast_month,pipeline_type,scm_status,uom order by forecast_month,pipeline_type,scm_status"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
+        .bind(from).bind(to).bind(&pipeline).bind(&scm_status).bind(customer).bind(item).fetch_all(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": rows}))
 }
 
 async fn item_exists(a: &App, actor: &Actor, item: Uuid) -> ApiResult<()> {
@@ -142,5 +175,16 @@ mod tests {
     fn month_must_start_on_first_day() {
         assert!(NaiveDate::parse_from_str("2027-01-01", "%Y-%m-%d").is_ok());
         assert_eq!(NaiveDate::parse_from_str("2027-01-15", "%Y-%m-%d").unwrap().day(), 15);
+    }
+
+    #[test]
+    fn month_range_requires_ascending_months() {
+        let q = HashMap::from([
+            (String::from("forecastMonthFrom"), String::from("2027-03-01")),
+            (String::from("forecastMonthTo"), String::from("2027-02-01")),
+        ]);
+        let from = month_filter(&q, "forecastMonthFrom").unwrap().unwrap();
+        let to = month_filter(&q, "forecastMonthTo").unwrap().unwrap();
+        assert!(from > to);
     }
 }
