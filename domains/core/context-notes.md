@@ -138,4 +138,5 @@
 - Customer Claim 목록에도 공통 페이지네이션을 적용했다. 기존 상태·ERP 고객 필터와 데이터 범위를 유지하면서 `items`·`page`·`size`·`total`을 반환하고 고정 100건 제한을 제거했다.
 - AI Insight 목록에도 공통 페이지네이션을 적용했다. 기존 상태 필터와 회사 범위를 유지하면서 `items`·`page`·`size`·`total`을 반환하고 고정 100건 제한을 제거했다.
 - Interaction 목록에도 공통 페이지네이션을 적용했다. 기존 Contact·ERP 고객 필터와 회사 범위를 유지하면서 `items`·`page`·`size`·`total`을 반환하고 고정 100건 제한을 제거했다.
+- Contact 목록 응답에도 페이지 메타데이터를 추가했다. 기존 페이지 범위·ERP 고객 필터·회사 및 데이터 범위를 유지하면서 `ContactPage`의 `items`·`page`·`size`·`total`을 반환한다.
 - main의 환율 입력 계약(`ExchangeRateInput.rateToKrw`) 패턴도 YAML 이중 escape를 제거해 `[0-9]`·`[.]` 형식으로 통일했다. `1350.25` 같은 유효 환율이 계약 정규식에서 매칭된다.

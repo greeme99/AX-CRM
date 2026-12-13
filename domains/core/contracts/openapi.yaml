@@ -768,9 +768,7 @@ paths:
           description: Contact 목록
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Contact' }
+              schema: { $ref: '#/components/schemas/ContactPage' }
         default: { $ref: '#/components/responses/Problem' }
     post:
       tags: [Contacts]
@@ -1619,6 +1617,14 @@ components:
         salesOrgCode: { type: [string, 'null'], maxLength: 32 }
         businessUnitCode: { type: [string, 'null'], maxLength: 32 }
         version: { type: integer }
+    ContactPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Contact' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     AccountHierarchy:
       type: object
       required: [id, companyCode, erpCustomerId, level]
