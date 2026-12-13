@@ -335,12 +335,16 @@ pub async fn list_contacts(State(a): State<App>, actor: Actor, q: Q) -> ApiResul
         .get("consentStatus")
         .map(|value| one_of("consentStatus", value, CONSENTS).map(|_| value.clone()))
         .transpose()?;
+    let preferred_channel = q
+        .get("preferredChannel")
+        .map(|value| one_of("preferredChannel", value, CHANNELS).map(|_| value.clone()))
+        .transpose()?;
     let (page, size) = page(&q);
-    let scope = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4)))) and ($5::uuid is null or erp_customer_id=$5) and ($6::text is null or consent_status::text=$6)";
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from crm.contacts t where {scope} order by full_name limit $7 offset $8"))
-        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).bind(&consent_status).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
+    let scope = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4)))) and ($5::uuid is null or erp_customer_id=$5) and ($6::text is null or consent_status::text=$6) and ($7::text is null or preferred_channel::text=$7)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from crm.contacts t where {scope} order by full_name limit $8 offset $9"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).bind(&consent_status).bind(&preferred_channel).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
     let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.contacts where {scope}"))
-        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).bind(&consent_status).fetch_one(&a.pool).await?;
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).bind(&consent_status).bind(&preferred_channel).fetch_one(&a.pool).await?;
     out(StatusCode::OK, json!({"items": items, "page": page, "size": size, "total": total}))
 }
 
