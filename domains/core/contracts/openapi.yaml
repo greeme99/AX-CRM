@@ -574,19 +574,17 @@ paths:
     get:
       tags: [ExchangeRates]
       operationId: listExchangeRates
-      description: 회사의 일자별 KRW 환율 목록(통화·일자 내림차순, 최대 500건).
+      description: 회사의 일자별 KRW 환율 목록(통화·일자 내림차순).
       parameters:
         - { name: currency, in: query, required: false, schema: { type: string, pattern: '^[A-Za-z]{3}$' } }
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: 환율 목록
           content:
             application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/ExchangeRate' } }
+              schema: { $ref: '#/components/schemas/ExchangeRatePage' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/exchange-rates/{currency}/{rateDate}:
@@ -1692,6 +1690,14 @@ components:
         updatedBy: { type: string }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    ExchangeRatePage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ExchangeRate' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     ExchangeRateInput:
       type: object
       additionalProperties: false
