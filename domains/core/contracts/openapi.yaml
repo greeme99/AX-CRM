@@ -731,6 +731,9 @@ paths:
         - name: consentStatus
           in: query
           schema: { type: string, enum: [UNKNOWN, GRANTED, WITHDRAWN] }
+        - name: preferredChannel
+          in: query
+          schema: { type: string, enum: [EMAIL, PHONE, NONE] }
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
       responses:
