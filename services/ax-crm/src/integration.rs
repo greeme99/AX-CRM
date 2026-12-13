@@ -213,6 +213,30 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
                 .bind(d.get("spec").and_then(Value::as_str).map(|v| v.chars().take(500).collect::<String>())).bind(status).bind(c.time)
                 .execute(&mut **tx).await?;
         }
+        "com.ax.scm.demand-forecast.published.v1" => {
+            let forecast = uuid(d, "forecastId")?;
+            let external = req(d, "scmForecastId")?;
+            let status = opt(d, "status").unwrap_or("PUBLISHED");
+            if !["PUBLISHED", "REJECTED"].contains(&status) {
+                return Err(problem(400, "Invalid SCM forecast status"));
+            }
+            let changed = sqlx::query("update crm.sales_forecasts set scm_status=$2,scm_forecast_id=$3,scm_reason=$4,scm_updated_at=$5 where id=$1 and company_code=$6")
+                .bind(forecast).bind(status).bind(external).bind(opt_max(d, "reason", 2000)).bind(c.time).bind(c.company)
+                .execute(&mut **tx).await?;
+            if changed.rows_affected() != 1 { return Err(problem(404, "Sales forecast not found")); }
+        }
+        "com.ax.scm.sop.approved.v1" => {
+            let forecast = uuid(d, "forecastId")?;
+            let sop = req(d, "sopReferenceId")?;
+            let status = opt(d, "status").unwrap_or("APPROVED");
+            if !["APPROVED", "REJECTED"].contains(&status) {
+                return Err(problem(400, "Invalid S&OP status"));
+            }
+            let changed = sqlx::query("update crm.sales_forecasts set sop_status=$2,sop_reference_id=$3,scm_reason=coalesce($4,scm_reason),scm_updated_at=$5 where id=$1 and company_code=$6")
+                .bind(forecast).bind(status).bind(sop).bind(opt_max(d, "reason", 2000)).bind(c.time).bind(c.company)
+                .execute(&mut **tx).await?;
+            if changed.rows_affected() != 1 { return Err(problem(404, "Sales forecast not found")); }
+        }
         other => return Err(problem(422, "Unsupported Event type").detail(other.to_owned())),
     }
     Ok(())
