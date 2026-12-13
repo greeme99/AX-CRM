@@ -522,15 +522,16 @@ pub async fn accept_lead_assignment(
 /// 거절 사유는 배정 테이블에 없어 같은 배정자가 배정 이후 남긴 거절 감사 로그에서 가져온다.
 pub async fn managed_lead_assignments(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.require(DISTRIBUTION_MANAGERS)?;
+    let status = status_filter(&q.0, ASSIGNMENT_STATUSES)?;
     let (page_no, size) = page(&q);
     let offset = (page_no - 1) * size;
-    let filter = "t.company_code=$1 and ($2 or l.sales_org_code = any($3) or l.business_unit_code = any($4))";
+    let filter = "t.company_code=$1 and ($2 or l.sales_org_code = any($3) or l.business_unit_code = any($4)) and ($5::text is null or t.status=$5)";
     let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where {filter}"))
-        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status)
         .fetch_one(&a.pool).await?;
-    let sql = format!("select to_jsonb(t) || jsonb_build_object('status', case when t.status='ASSIGNED' and t.accept_by<=now() then 'EXPIRED' else t.status end, 'prospect_name', l.prospect_name, 'lead_status', l.status, 'lead_owner_id', l.owner_id, 'lead_version', l.version, 'decline_reason', case when t.status='DECLINED' then (select g.reason from crm.audit_logs g where g.company_code=t.company_code and g.resource='Lead' and g.resource_id=t.lead_id::text and g.action='PARTNER_LEAD_DECLINED' and g.actor_id=t.assigned_to and g.created_at>=t.created_at order by g.created_at limit 1) end) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where {filter} order by t.created_at desc limit $5 offset $6");
+    let sql = format!("select to_jsonb(t) || jsonb_build_object('status', case when t.status='ASSIGNED' and t.accept_by<=now() then 'EXPIRED' else t.status end, 'prospect_name', l.prospect_name, 'lead_status', l.status, 'lead_owner_id', l.owner_id, 'lead_version', l.version, 'decline_reason', case when t.status='DECLINED' then (select g.reason from crm.audit_logs g where g.company_code=t.company_code and g.resource='Lead' and g.resource_id=t.lead_id::text and g.action='PARTNER_LEAD_DECLINED' and g.actor_id=t.assigned_to and g.created_at>=t.created_at order by g.created_at limit 1) end) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where {filter} order by t.created_at desc limit $6 offset $7");
     let items: Vec<Value> = sqlx::query_scalar(&sql)
-        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(size).bind(offset)
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(size).bind(offset)
         .fetch_all(&a.pool).await?;
     out(StatusCode::OK, json!({"items": camel(Value::Array(items)), "page": page_no, "size": size, "total": total}))
 }
@@ -574,13 +575,14 @@ pub async fn decline_lead_assignment(
 /// 본인에게 배정된 파트너 Lead 목록. 수락 기한이 지난 미수락 건은 EXPIRED로 보여준다(저장 값은 재배정 시 갱신).
 pub async fn my_lead_assignments(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
+    let status = status_filter(&q.0, ASSIGNMENT_STATUSES)?;
     let (page_no, size) = page(&q);
     let offset = (page_no - 1) * size;
-    let filter = "t.company_code=$1 and t.assigned_to=$2";
+    let filter = "t.company_code=$1 and t.assigned_to=$2 and ($3::text is null or t.status=$3)";
     let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_lead_assignments t where {filter}"))
-        .bind(&actor.company_code).bind(&actor.actor_id).fetch_one(&a.pool).await?;
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) || jsonb_build_object('status', case when t.status='ASSIGNED' and t.accept_by<=now() then 'EXPIRED' else t.status end, 'prospect_name', l.prospect_name, 'lead_status', l.status) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where {filter} order by t.created_at desc limit $3 offset $4"))
-        .bind(&actor.company_code).bind(&actor.actor_id).bind(size).bind(offset).fetch_all(&a.pool).await?;
+        .bind(&actor.company_code).bind(&actor.actor_id).bind(&status).fetch_one(&a.pool).await?;
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) || jsonb_build_object('status', case when t.status='ASSIGNED' and t.accept_by<=now() then 'EXPIRED' else t.status end, 'prospect_name', l.prospect_name, 'lead_status', l.status) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where {filter} order by t.created_at desc limit $4 offset $5"))
+        .bind(&actor.company_code).bind(&actor.actor_id).bind(&status).bind(size).bind(offset).fetch_all(&a.pool).await?;
     out(StatusCode::OK, json!({"items": camel(Value::Array(items)), "page": page_no, "size": size, "total": total}))
 }
 
