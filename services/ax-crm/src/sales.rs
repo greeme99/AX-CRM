@@ -563,9 +563,14 @@ pub async fn list_interactions(State(a): State<App>, actor: Actor, q: Q) -> ApiR
     actor.read()?;
     let contact = uuid_filter(&q, "contactId")?;
     let customer = uuid_filter(&q, "erpCustomerId")?;
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.interactions t where company_code=$1 and ($2::uuid is null or contact_id=$2) and ($3::uuid is null or erp_customer_id=$3) order by occurred_at desc limit 100")
-        .bind(&actor.company_code).bind(contact).bind(customer).fetch_all(&a.pool).await?;
-    out(StatusCode::OK, Value::Array(items))
+    let (page_no, size) = page(&q);
+    let offset = (page_no - 1) * size;
+    let filter = "company_code=$1 and ($2::uuid is null or contact_id=$2) and ($3::uuid is null or erp_customer_id=$3)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(interactions) from crm.interactions where {filter} order by occurred_at desc limit $4 offset $5"))
+        .bind(&actor.company_code).bind(contact).bind(customer).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.interactions where {filter}"))
+        .bind(&actor.company_code).bind(contact).bind(customer).fetch_one(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
 }
 
 pub async fn create_interaction(State(a): State<App>, actor: Actor, Body(d): Body<InteractionInput>) -> ApiResult<Response> {
