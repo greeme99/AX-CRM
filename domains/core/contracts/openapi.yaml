@@ -664,6 +664,26 @@ paths:
               schema: { $ref: '#/components/schemas/SalesForecast' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/sales-forecasts/summary:
+    get:
+      tags: [SalesForecasts]
+      operationId: summarizeSalesForecasts
+      description: Forecast 원장을 변경하지 않고 월·파이프라인·SCM 상태별 수량을 집계한다.
+      parameters:
+        - { name: forecastMonthFrom, in: query, schema: { type: string, format: date, pattern: '^\\d{4}-\\d{2}-01$' } }
+        - { name: forecastMonthTo, in: query, schema: { type: string, format: date, pattern: '^\\d{4}-\\d{2}-01$' } }
+        - { name: pipelineType, in: query, schema: { type: string, enum: [STANDARD, OEM_PART, CHANNEL, PROCUREMENT] } }
+        - { name: scmStatus, in: query, schema: { type: string, enum: [PENDING, PUBLISHED, REJECTED] } }
+        - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/ItemIdQuery'
+      responses:
+        '200':
+          description: Forecast 월별 집계
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecastSummaryPage' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/sales-forecasts/{id}/submit:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -1930,6 +1950,23 @@ components:
         page: { type: integer, minimum: 1 }
         size: { type: integer, minimum: 1, maximum: 100 }
         total: { type: integer, minimum: 0 }
+    SalesForecastSummaryPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SalesForecastSummary' }
+    SalesForecastSummary:
+      type: object
+      required: [forecastMonth, pipelineType, scmStatus, uom, quantity, recordCount]
+      properties:
+        forecastMonth: { type: string, format: date }
+        pipelineType: { type: string, enum: [STANDARD, OEM_PART, CHANNEL, PROCUREMENT] }
+        scmStatus: { type: string, enum: [PENDING, PUBLISHED, REJECTED] }
+        uom: { type: string }
+        quantity: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+        recordCount: { type: integer, minimum: 1 }
     ExternalHandoff:
       type: object
       required: [id, opportunityId, handoffType, status, correlationId, requestedAt]
