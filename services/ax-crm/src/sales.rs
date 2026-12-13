@@ -335,7 +335,9 @@ pub async fn list_contacts(State(a): State<App>, actor: Actor, q: Q) -> ApiResul
     let scope = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4))))";
     let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from crm.contacts t where {scope} and ($5::uuid is null or erp_customer_id=$5) order by full_name limit $6 offset $7"))
         .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
-    out(StatusCode::OK, Value::Array(items))
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.contacts where {scope} and ($5::uuid is null or erp_customer_id=$5)"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).fetch_one(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": items, "page": page, "size": size, "total": total}))
 }
 
 pub async fn get_contact(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
