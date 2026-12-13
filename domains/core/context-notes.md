@@ -147,3 +147,4 @@
 - Customer 360 거래처 계층 목록에도 공통 페이지네이션을 적용했다. 기존 ERP 고객 필터·회사 및 데이터 범위·거래처 ID 정렬을 유지하면서 `AccountHierarchyPage`의 `items`·`page`·`size`·`total`을 반환한다.
 - PRM 전체 Quote 목록에 ERP 주문 상태(`NOT_REQUESTED`·`PENDING`·`ACCEPTED`·`REJECTED`) 필터를 추가했다. Opportunity별 Quote 목록과 동일한 상태 집합을 사용하며 기존 Quote 상태·권한·데이터 범위·페이지네이션을 유지한다.
 - PRM Lead 배정의 내 배정·관리 배정 목록에도 `ASSIGNED`·`ACCEPTED`·`DECLINED`·`EXPIRED` 상태 필터를 추가했다. Lead별 배정 목록과 동일한 상태 집합·회사 경계·권한·페이지네이션을 유지한다.
+- Contact 목록에 개인정보 동의 상태(`UNKNOWN`·`GRANTED`·`WITHDRAWN`) 필터를 추가했다. 기존 고객·회사·데이터 범위와 페이지네이션을 유지하며, Contact 원본 데이터나 동의 변경 권한은 확장하지 않는다.
