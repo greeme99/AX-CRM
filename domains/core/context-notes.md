@@ -155,3 +155,5 @@
 - 제조·장기 공급/Forecast 첫 수직 증분을 추가했다. 영업이 월별 품목 수량 전망을 `DRAFT`로 등록·조회하고, 소유자 또는 영업관리자가 `If-Match-Version`으로 `SUBMITTED` 전환할 수 있다.
 - Forecast 제출은 `com.ax.crm.sales-forecast.submitted.v1` CloudEvent를 Transactional Outbox에 기록한다. CRM은 영업 입력과 제출 경계만 소유하고 확정 수요예측 원장은 SCM이 소유한다.
 - Forecast 입력은 월 초일·양수 수량·ACTIVE MDM 품목·회사/JWT 데이터 범위를 검증한다. 표준가격·재고·ATP·확정 계획 계산은 다음 SCM/ERP 연계 증분으로 남겼다.
+- SCM 회신 증분을 추가했다. `com.ax.scm.demand-forecast.published.v1`와 `com.ax.scm.sop.approved.v1`를 CloudEvent 멱등 소비해 `sales_forecasts`의 SCM 처리·S&OP 상태와 외부 참조 ID를 읽기 Projection한다.
+- Forecast 목록은 `scmStatus` 필터를 제공한다. SCM 확정 계산·S&OP 원장·재고/ATP는 CRM에서 생성하거나 수정하지 않으며, 두 이벤트의 최종 payload는 SCM Owner 승인 전까지 `OWNER_CONTRACT_REQUIRED`로 유지한다.
