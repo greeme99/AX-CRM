@@ -3,6 +3,7 @@ mod auth;
 mod account;
 mod db;
 mod fx;
+mod forecast;
 mod idempotency;
 mod integration;
 mod policy;
@@ -110,6 +111,9 @@ fn api(app: App) -> Router {
         .route("/leads/:id/convert", post(s::convert_lead))
         .route("/exchange-rates", get(fx::list))
         .route("/exchange-rates/:currency/:rateDate", put(fx::put))
+        .route("/sales-forecasts", get(forecast::list).post(forecast::create))
+        .route("/sales-forecasts/:id", get(forecast::get))
+        .route("/sales-forecasts/:id/submit", post(forecast::submit))
         .route("/opportunities", get(s::list_opportunities).post(s::create_opportunity))
         .route("/opportunities/:id", get(s::get_opportunity).patch(s::update_opportunity))
         .route("/opportunities/:id/stage", post(s::change_stage))
