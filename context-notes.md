@@ -249,3 +249,10 @@
 
 - 매니저가 Deal마다 견적 패널을 열지 않고 승인할 수 있게 [파트너] 메뉴에 "견적 승인 대기" 카드를 추가했다(`GET /partner/quotes?status=SUBMITTED`). 카드에서 바로 승인(메모)·반려(사유 필수)한다. 매니저·관리자에게만 보인다. 서버 변경 없음.
 - 검증: `node --check`, 로컬 포털에서 rep가 제출한 견적 2건을 pmgr가 카드에서 승인·반려하고 처리 후 목록이 비는 것을 확인했다(제출 견적은 로컬 테스트 DB에만 API로 생성).
+
+## 2026-12-13 PRM 지표와 포털 페이지 응답 대응
+
+- `GET /api/v1/partner/metrics`(매니저·관리자): 호출자 데이터 범위 안(관리자는 전사) Deal·Lead 배정·견적의 상태별 건수와 비율(%, 소수 1자리, 분모 0이면 null). 정의(기본안): Deal 승인율 = (APPROVED+CONVERTED)/(APPROVED+CONVERTED+REJECTED+CONFLICT), 전환율 = CONVERTED/(APPROVED+CONVERTED), 배정 수락률 = ACCEPTED/(ACCEPTED+DECLINED+EXPIRED, 기한 지난 미수락 포함), 견적 승인율 = APPROVED/(APPROVED+REJECTED). 전체 기간·회사 합계이며 기간·파트너별 분해는 대시보드 요구 확정 후 확장.
+- 포털 [영업 분석]에 매니저용 "PRM 지표" KPI 카드 4개를 추가했다.
+- 확인 중 발견한 기존 결함: 서비스 요청·고객 클레임·인사이트 목록 API가 페이지 응답(`{items,page,size,total}`)으로 바뀌었는데(8a46762·cac4dcf·ef6f394) 포털은 배열로 읽어 [서비스 요청]·[고객 클레임]·[영업 분석] 탭과 SLA·클레임 알림이 오류였다. `?size=100`으로 받아 `items`를 쓰도록 고쳤다.
+- 검증: e2e 176/176(신규 10건: 파트너 403, 비율 범위, 견적 승인율 100.0, 범위 밖 매니저 빈 목록·null, 관리자), `cargo test` 38/38, clippy `-D warnings`, `node --check`, 로컬 포털 pmgr에서 PRM 지표(87.5%·14.3%·33.3%·100%, API 값과 검산 일치)와 서비스 요청·클레임 탭·알림 정상 표시 확인.

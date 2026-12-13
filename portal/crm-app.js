@@ -171,7 +171,7 @@ const views = {
   } },
 
   requests: { menu: '서비스 요청', async draw() {
-    const items = await api('/service-requests');
+    const { items } = await api('/service-requests?size=100');
     return card('서비스 요청·SLA', table(items, [['title', '제목'], ['priority', '우선순위'], ['status', '상태'], ['assigneeId', '담당'], ['responseDueAt', '응답 기한'], ['resolutionDueAt', '해결 기한']], (r) => [
       ['배정', () => ask('서비스 요청 배정', [{ name: 'queue', label: '큐', required: true }, { name: 'assigneeId', label: '담당자 ID', required: true }],
         (v) => api(`/service-requests/${r.id}/assign`, { method: 'POST', version: r.version, body: v }))],
@@ -187,7 +187,7 @@ const views = {
   } },
 
   claims: { menu: '고객 클레임', async draw() {
-    const items = await api('/customer-claims');
+    const { items } = await api('/customer-claims?size=100');
     return card('고객 클레임·QMS 이관', table(items, [['title', '제목'], ['severity', '심각도'], ['status', '상태'], ['qmsCaseId', 'QMS 사례'], ['customerCommunicationStatus', '고객 회신']], (r) => [
       ['QMS 이관', async () => { await api(`/customer-claims/${r.id}/refer-to-qms`, { method: 'POST', version: r.version }); await render(current); say('QMS 이관 요청 완료'); }],
       ['종결', () => ask('클레임 종결', [{ name: 'customerResponse', label: '고객 회신 내용', multiline: true, required: true }],
@@ -200,7 +200,9 @@ const views = {
   } },
 
   analytics: { menu: '영업 분석', async draw() {
-    const [opps, requests, claims, insights] = await Promise.all([api('/opportunities?size=100'), api('/service-requests'), api('/customer-claims'), api('/insights')]);
+    // 서비스 요청·클레임·인사이트 목록은 페이지 응답({ items })이다(최대 100건 기준 집계).
+    const [opps, requests, claims, insights] = (await Promise.all([api('/opportunities?size=100'), api('/service-requests?size=100'), api('/customer-claims?size=100'), api('/insights?size=100')]))
+      .map((r, i) => (i === 0 ? r : r.items));
     const open = opps.items.filter((o) => o.status === 'OPEN');
     const kpi = (label, value, note) => el('div', { class: 'ep-kpi-card' }, el('span', {}, label), el('strong', {}, String(value)), el('small', {}, note));
     const kpis = el('div', { class: 'ep-kpi-grid' },
@@ -212,7 +214,16 @@ const views = {
       ['수용', async () => { await api(`/insights/${r.id}/accept`, { method: 'POST', version: r.version }); await render(current); say('제안 수용 완료'); }],
       ['거절', () => ask('제안 거절', [{ name: 'reason', label: '거절 사유', required: true }], (v) => api(`/insights/${r.id}/reject`, { method: 'POST', version: r.version, body: v }))],
     ]));
-    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, kpis, proposals);
+    // PRM 지표(매니저·관리자): 데이터 범위 안 전체 기간 합계, 분모 0이면 '-'
+    const m = isManager() ? await api('/partner/metrics').catch(() => null) : null;
+    const pct = (v) => (v === null || v === undefined ? '-' : `${v}%`);
+    const total = (rows) => rows.reduce((n, r) => n + r.count, 0);
+    const prm = m && el('div', { class: 'ep-kpi-grid' },
+      kpi('Deal 승인율', pct(m.dealRegistrations.approvalRate), `등록 ${total(m.dealRegistrations.byStatus)}건`),
+      kpi('Deal 전환율', pct(m.dealRegistrations.conversionRate), '승인 건 중 Opportunity 전환'),
+      kpi('Lead 배정 수락률', pct(m.leadAssignments.acceptanceRate), `배정 ${total(m.leadAssignments.byStatus)}건`),
+      kpi('견적 승인율', pct(m.quotes.approvalRate), `견적 ${total(m.quotes.byStatus)}건`));
+    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, kpis, ...(prm ? [card('PRM 지표', prm)] : []), proposals);
   } },
 };
 
@@ -321,7 +332,7 @@ async function refreshNotifications() {
   const load = (allowed, path) => (allowed ? api(path) : Promise.reject(new Error('skip')));
   const prmUser = hasRole('crm:partner-sales', 'crm:sales-representative', 'crm:sales-manager', 'crm:admin');
   const [requests, claims, assignments, deals, pendingQuotes, decidedQuotes] = (await Promise.allSettled([
-    api('/service-requests'), api('/customer-claims?status=RESPONSE_READY'),
+    api('/service-requests?size=100').then((r) => r.items), api('/customer-claims?status=RESPONSE_READY&size=100').then((r) => r.items),
     load(prmUser, '/partner/lead-assignments'), load(isManager(), '/partner/deal-registrations?size=100'),
     load(isManager(), '/partner/quotes?status=SUBMITTED'), load(prmUser && !isManager(), '/partner/quotes'),
   ])).map((r) => (r.status === 'fulfilled' ? r.value : null));

@@ -518,6 +518,55 @@ pub async fn accept_lead_assignment(
     out(StatusCode::OK, assignment)
 }
 
+fn status_counts(rows: &Value) -> Vec<(String, i64)> {
+    rows.as_array().into_iter().flatten()
+        .filter_map(|r| Some((r.get("status")?.as_str()?.to_owned(), r.get("count")?.as_i64()?)))
+        .collect()
+}
+
+fn sum(counts: &[(String, i64)], keys: &[&str]) -> i64 {
+    counts.iter().filter(|(s, _)| keys.contains(&s.as_str())).map(|(_, n)| n).sum()
+}
+
+/// 백분율(소수 1자리). 분모가 0이면 null.
+fn rate(n: i64, d: i64) -> Value {
+    if d == 0 { Value::Null } else { json!((n as f64 * 1000.0 / d as f64).round() / 10.0) }
+}
+
+/// PRM 지표(매니저·관리자): 호출자 데이터 범위 안의 Deal·Lead 배정·견적 상태별 건수와 비율.
+/// 승인율 = 승인(APPROVED+CONVERTED) / 판정 완료(승인+REJECTED+CONFLICT), 전환율 = CONVERTED / 승인,
+/// 배정 수락률 = ACCEPTED / (ACCEPTED+DECLINED+EXPIRED), 견적 승인율 = APPROVED / (APPROVED+REJECTED).
+/// ponytail: 전체 기간·회사 단위 합계. 기간·파트너별 분해는 대시보드 요구 확정 후 쿼리 파라미터로 확장.
+pub async fn metrics(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+    actor.require(REVIEWERS)?;
+    let raw: Value = sqlx::query_scalar("with d as (select t.status from crm.partner_deal_registrations t where t.company_code=$1 and ($2 or t.sales_org_code = any($3) or t.business_unit_code = any($4))), \
+        g as (select case when t.status='ASSIGNED' and t.accept_by<=now() then 'EXPIRED' else t.status end as status from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where t.company_code=$1 and ($2 or l.sales_org_code = any($3) or l.business_unit_code = any($4))), \
+        q as (select q.status from crm.partner_quotes q join crm.opportunities o on o.id=q.opportunity_id and o.company_code=q.company_code where q.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4))))) \
+        select jsonb_build_object( \
+          'deals', (select coalesce(jsonb_agg(jsonb_build_object('status', status, 'count', n) order by status), '[]') from (select status, count(*) n from d group by status) x), \
+          'leads', (select coalesce(jsonb_agg(jsonb_build_object('status', status, 'count', n) order by status), '[]') from (select status, count(*) n from g group by status) x), \
+          'quotes', (select coalesce(jsonb_agg(jsonb_build_object('status', status, 'count', n) order by status), '[]') from (select status, count(*) n from q group by status) x))")
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
+        .fetch_one(&a.pool).await?;
+    let (deals, leads, quotes) = (status_counts(&raw["deals"]), status_counts(&raw["leads"]), status_counts(&raw["quotes"]));
+    let approved = sum(&deals, &["APPROVED", "CONVERTED"]);
+    out(StatusCode::OK, json!({
+        "deal_registrations": {
+            "by_status": raw["deals"],
+            "approval_rate": rate(approved, approved + sum(&deals, &["REJECTED", "CONFLICT"])),
+            "conversion_rate": rate(sum(&deals, &["CONVERTED"]), approved),
+        },
+        "lead_assignments": {
+            "by_status": raw["leads"],
+            "acceptance_rate": rate(sum(&leads, &["ACCEPTED"]), sum(&leads, &["ACCEPTED", "DECLINED", "EXPIRED"])),
+        },
+        "quotes": {
+            "by_status": raw["quotes"],
+            "approval_rate": rate(sum(&quotes, &["APPROVED"]), sum(&quotes, &["APPROVED", "REJECTED"])),
+        },
+    }))
+}
+
 /// 매니저용 배정 현황: Lead 데이터 범위(영업조직·사업부, admin은 전사) 안의 배정 전체(최근 200건).
 /// 거절 사유는 배정 테이블에 없어 같은 배정자가 배정 이후 남긴 거절 감사 로그에서 가져온다.
 pub async fn managed_lead_assignments(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
