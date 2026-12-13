@@ -1,3 +1,4 @@
 *.tok
 body.json
 utf8.json
+race-*

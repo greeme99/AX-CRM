@@ -16,7 +16,9 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-const fmt = (v) => (v === null || v === undefined ? '' : String(v).length > 19 && /T\d\d:/.test(v) ? String(v).slice(0, 16).replace('T', ' ') : String(v));
+// 서버 시각(UTC ISO)은 브라우저 현지 시각 'YYYY-MM-DD HH:mm'으로 보여준다(sv-SE 로캘이 ISO 형식과 같은 순서).
+const localTime = (v) => { const d = new Date(v); return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleString('sv-SE', { hour12: false }).slice(0, 16); };
+const fmt = (v) => (v === null || v === undefined ? '' : String(v).length > 19 && /T\d\d:/.test(v) ? localTime(v) : String(v));
 const pill = (s) => el('span', { class: `pill ${/WON|CONVERTED|RESOLVED|CLOSED|ACCEPTED|QUALIFIED/.test(s) ? 'ok' : /LOST|DISQUALIFIED|REJECTED/.test(s) ? 'err' : 'info'}` }, s);
 
 // ---------- 공통 입력 대화상자 ----------
@@ -71,6 +73,10 @@ function card(title, body, ...buttons) {
 }
 const button = (label, fn) => el('button', { type: 'button', class: 'btn btn-primary', onclick: fn }, label);
 const isAdmin = () => window.AX_USER?.roles?.includes('crm:admin');
+const hasRole = (...roles) => roles.some((r) => window.AX_USER?.roles?.includes(r));
+const isManager = () => hasRole('crm:sales-manager', 'crm:admin', 'platform:executive');
+// 파트너 전용 사용자는 Lead·Opportunity 등 내부 메뉴 권한이 없어 [파트너] 메뉴로 시작한다.
+const isPartnerOnly = () => hasRole('crm:partner-sales') && !hasRole('crm:sales-representative', 'crm:sales-manager', 'crm:admin', 'platform:executive');
 // 외화 저장 시 환율 미등록(422)이면 관리자 등록이 필요함을 안내한다.
 const fxHint = (request) => request.catch((err) => {
   throw /Exchange rate not found/.test(err.message) ? new Error('환율 미등록: 관리자가 [환율] 메뉴에서 해당 통화의 KRW 환율을 먼저 등록해야 합니다') : err;
@@ -87,9 +93,13 @@ const views = {
         { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)' }, { name: 'opportunityName', label: '기회명', required: true },
         { name: 'expectedAmount', label: '예상 금액' }, { name: 'currency', label: '통화', value: 'KRW', required: true }, { name: 'expectedCloseDate', label: '예상 종결일', type: 'date' },
       ], (v) => fxHint(api(`/leads/${r.id}/convert`, { method: 'POST', version: r.version, body: v })))],
+      ...(isManager() ? [['파트너 배정', () => ask('파트너 Lead 배정', [
+        { name: 'assigneeId', label: '파트너 사용자 ID', required: true },
+        { name: 'acceptBy', label: '수락 기한', type: 'datetime-local', required: true },
+      ], (v) => api(`/partner/leads/${r.id}/assign`, { method: 'POST', version: r.version, body: { ...v, acceptBy: new Date(v.acceptBy).toISOString() } }))]] : []),
     ]), button('+ Lead 등록', () => ask('Lead 등록', [
       { name: 'prospectName', label: '잠재 고객명', required: true }, { name: 'contactName', label: '담당자명' },
-      { name: 'email', label: '이메일', type: 'email' }, { name: 'phone', label: '전화' }, { name: 'source', label: '유입 경로' },
+      { name: 'email', label: '이메일', type: 'email' }, { name: 'phone', label: '전화' }, { name: 'source', label: '유입 경로' }, { name: 'salesOrgCode', label: '영업 조직 코드' },
     ], (v) => api('/leads', { method: 'POST', body: v }))));
   } },
 
@@ -103,12 +113,12 @@ const views = {
     ]), button('+ Opportunity 등록', () => ask('Opportunity 등록', [
       { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)', required: true }, { name: 'name', label: '기회명', required: true },
       { name: 'expectedAmount', label: '예상 금액' }, { name: 'currency', label: '통화', value: 'KRW', required: true },
-      { name: 'probability', label: '확률(%)', type: 'number' }, { name: 'expectedCloseDate', label: '예상 종결일', type: 'date' },
+      { name: 'probability', label: '확률(%)', type: 'number' }, { name: 'expectedCloseDate', label: '예상 종결일', type: 'date' }, { name: 'salesOrgCode', label: '영업 조직 코드' },
     ], (v) => fxHint(api('/opportunities', { method: 'POST', body: v })))));
   } },
 
   contacts: { menu: '고객 정보', async draw() {
-    const page = await api('/contacts?size=100');
+    const contacts = await api('/contacts?size=100');
     const timeline = el('div', {});
     const showAccount = async (r) => {
       const [account, items] = await Promise.all([api(`/accounts/${r.erpCustomerId}`), api(`/accounts/${r.erpCustomerId}/timeline`)]);
@@ -146,7 +156,7 @@ const views = {
           ? el('ul', { class: 'timeline' }, ...items.map((t) => el('li', {}, `${fmt(t.occurredAt)} [${t.sourceSystem}] ${t.summary}`)))
           : el('p', { class: 'status-line' }, '타임라인 기록이 없습니다')), ...[addHierarchy, editHierarchy].filter(Boolean)));
     };
-    const list = card('고객 담당자', table(page.items, [['fullName', '이름'], ['email', '이메일'], ['phone', '전화'], ['preferredChannel', '선호 채널'], ['consentStatus', '수신 동의']], (r) => [
+    const list = card('고객 담당자', table(contacts, [['fullName', '이름'], ['email', '이메일'], ['phone', '전화'], ['preferredChannel', '선호 채널'], ['consentStatus', '수신 동의']], (r) => [
       ...(r.erpCustomerId ? [['Account 360', showAccount]] : []),
       ['활동 기록', () => ask('고객 활동 기록', [
         { name: 'channel', label: '채널', options: ['MEETING', 'PHONE', 'EMAIL', 'NOTE'] }, { name: 'subject', label: '제목', required: true },
@@ -155,7 +165,7 @@ const views = {
     ]), button('+ 담당자 등록', () => ask('담당자 등록', [
       { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)' }, { name: 'fullName', label: '이름', required: true },
       { name: 'email', label: '이메일', type: 'email' }, { name: 'phone', label: '전화' },
-      { name: 'preferredChannel', label: '선호 채널', options: ['EMAIL', 'PHONE', 'NONE'] }, { name: 'consentStatus', label: '수신 동의', options: ['UNKNOWN', 'GRANTED', 'WITHDRAWN'] },
+      { name: 'preferredChannel', label: '선호 채널', options: ['EMAIL', 'PHONE', 'NONE'] }, { name: 'consentStatus', label: '수신 동의', options: ['UNKNOWN', 'GRANTED', 'WITHDRAWN'] }, { name: 'salesOrgCode', label: '영업 조직 코드' },
     ], (v) => api('/contacts', { method: 'POST', body: v }))));
     return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, list, timeline);
   } },
@@ -218,17 +228,116 @@ views.rates = { menu: '환율', async draw() {
     (r) => (isAdmin() ? [['수정', () => register(r)]] : [])), ...(isAdmin() ? [button('+ 환율 등록', () => register())] : []));
 } };
 
+// ---------- 파트너(PRM): Deal Registration·Lead 배정·견적 ----------
+// 선점 충돌로 승인이 막히면(409) 반려·충돌 처리만 가능함을 안내한다.
+const overlapHint = (request) => request.catch((err) => {
+  throw /overlaps an active partner protection/.test(err.message) ? new Error('다른 파트너의 보호 중 건과 겹쳐 승인할 수 없습니다. 반려 또는 충돌로 처리하세요') : err;
+});
+
+// 견적 품목은 한 줄에 '품목ID, 수량, 단가' 하나씩 입력한다(쉼표·공백 구분, 1~50줄은 서버가 검증).
+// ponytail: 품목 ID 직접 입력. 품목 검색·단가 자동 채움은 ERP 품목·단가 API 연동 시 확장.
+const parseLines = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean).map((l, i) => {
+  const [itemId, quantity, unitPrice, extra] = l.split(/[\s,]+/);
+  if (!unitPrice || extra) throw new Error(`품목 ${i + 1}번째 줄: '품목ID, 수량, 단가' 형식으로 입력하세요 (단가에 천 단위 쉼표 제외)`);
+  return { itemId, quantity, unitPrice };
+});
+const quoteFields = (q = {}) => [
+  { name: 'currency', label: '통화', value: q.currency || 'KRW', required: true },
+  { name: 'lines', label: "품목 (한 줄에 '품목ID, 수량, 단가')", multiline: true, required: true, value: (q.lines || []).map((l) => `${l.itemId}, ${l.quantity}, ${l.unitPrice}`).join('\n') },
+  { name: 'notes', label: '메모', multiline: true, value: q.notes || '' },
+];
+const quoteBody = ({ lines, ...v }) => ({ ...v, lines: parseLines(lines) });
+// 서버 update_quote와 같은 수정 가능 조건: 초안·반려, 또는 승인 후 ERP 주문 반려.
+const quoteEditable = (q) => ['DRAFT', 'REJECTED'].includes(q.status) || (q.status === 'APPROVED' && q.orderStatus === 'REJECTED');
+
+let quoteDealId = null; // 대화상자 처리 후 화면을 다시 그려도 열려 있던 견적 패널을 유지한다.
+views.partner = { menu: '파트너', async draw() {
+  const [deals, assignments, managed, pending] = await Promise.all([api('/partner/deal-registrations?size=100'), api('/partner/lead-assignments'),
+    isManager() ? api('/partner/lead-assignments/managed') : null, isManager() ? api('/partner/quotes?status=SUBMITTED') : null]);
+  const quotes = el('div', {});
+  const showQuotes = async (deal) => {
+    quoteDealId = deal.id;
+    const page = await api(`/partner/opportunities/${deal.opportunityId}/quotes`);
+    const rows = page.items.map((q) => ({ ...q, lineCount: q.lines.length }));
+    const history = el('div', {});
+    const showHistory = async (q) => {
+      const page = await api(`/partner/quotes/${q.id}/history`);
+      history.replaceChildren(el('ul', { class: 'timeline' }, ...page.items.map((h) => el('li', {}, `${fmt(h.createdAt)} ${h.action} · ${h.actorId}${h.reason ? ` · ${h.reason}` : ''}`))));
+    };
+    quotes.replaceChildren(card(`견적 · ${deal.prospectName}`, el('div', {}, table(rows, [['status', '상태'], ['currency', '통화'], ['lineCount', '품목 수'], ['fxRate', '환율'], ['totalAmountKrw', 'KRW 환산'], ['orderStatus', 'ERP 주문'], ['updatedAt', '수정']], (q) => [
+      ['이력', () => showHistory(q)],
+      ...(quoteEditable(q) ? [['수정', () => ask('견적 수정', quoteFields(q), (v) => fxHint(api(`/partner/quotes/${q.id}`, { method: 'PATCH', version: q.version, body: quoteBody(v) })))]] : []),
+      ...(q.status === 'DRAFT' ? [['제출', async () => { await api(`/partner/quotes/${q.id}/submit`, { method: 'POST', version: q.version }); await render(current); say('견적 제출 완료'); }]] : []),
+      ...(q.status === 'SUBMITTED' && isManager() ? [
+        ['승인', () => ask('견적 승인', [{ name: 'reason', label: '메모' }], (v) => api(`/partner/quotes/${q.id}/review`, { method: 'POST', version: q.version, body: { decision: 'APPROVE', ...v } }))],
+        ['반려', () => ask('견적 반려', [{ name: 'reason', label: '사유', required: true }], (v) => api(`/partner/quotes/${q.id}/review`, { method: 'POST', version: q.version, body: { decision: 'REJECT', ...v } }))],
+      ] : []),
+      ...(q.status === 'APPROVED' && q.orderStatus === 'NOT_REQUESTED' ? [['ERP 주문 인계', () => ask('ERP 주문 인계 요청', [{ name: 'note', label: '메모' }], (v) => api(`/partner/quotes/${q.id}/handoff`, { method: 'POST', version: q.version, body: v }).catch((err) => { throw /must be WON/.test(err.message) ? new Error('Opportunity가 수주(WON) 단계여야 ERP 주문 인계를 요청할 수 있습니다') : err; }))]] : []),
+    ]), history),
+    button('+ 견적 작성', () => ask('견적 작성', quoteFields(), (v) => fxHint(api(`/partner/opportunities/${deal.opportunityId}/quotes`, { method: 'POST', body: quoteBody(v) }))))));
+  };
+  const dealColumns = [['prospectName', '잠재 고객'], ['salesOrgCode', '영업 조직'], ['expectedAmount', '예상 금액'], ['currency', '통화'], ['status', '상태'], ['protectionUntil', '보호 기한'], ['opportunityStage', 'Opportunity 단계'], ['submittedBy', '등록자'],
+    ...(isManager() ? [['duplicateCandidateCount', '중복 후보'], ['protectedConflictCount', '선점 충돌']] : [])];
+  const dealList = card('Deal Registration', table(deals.items, dealColumns, (r) => [
+    ...(isManager() && ['SUBMITTED', 'UNDER_REVIEW'].includes(r.status) ? [['심사', () => ask('Deal 심사', [
+      { name: 'decision', label: '판정', options: r.protectedConflictCount > 0 ? ['REJECT', 'CONFLICT'] : ['APPROVE', 'REJECT', 'CONFLICT'] },
+      { name: 'protectionUntil', label: '보호 기한 (승인 시 필수)', type: 'date' }, { name: 'reason', label: '사유 (반려·충돌 시 필수)' },
+    ], (v) => overlapHint(api(`/partner/deal-registrations/${r.id}/review`, { method: 'POST', version: r.version, body: v })))]] : []),
+    ...(r.status === 'APPROVED' ? [['Opportunity 전환', async () => { await fxHint(api(`/partner/deal-registrations/${r.id}/convert`, { method: 'POST', version: r.version })); await render(current); say('Opportunity 전환 완료'); }]] : []),
+    ...(r.status === 'CONVERTED' && r.opportunityId ? [['견적', () => showQuotes(r)]] : []),
+  ]), button('+ Deal 등록', () => ask('Deal Registration 등록', [
+    { name: 'prospectName', label: '잠재 고객명', required: true }, { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)' }, { name: 'productId', label: '제품 ID (UUID)' },
+    { name: 'salesOrgCode', label: '영업 조직 코드' }, { name: 'businessUnitCode', label: '사업부 코드' },
+    { name: 'expectedAmount', label: '예상 금액' }, { name: 'currency', label: '통화', value: 'KRW' }, { name: 'expectedCloseDate', label: '예상 종결일', type: 'date' },
+  ], (v) => api('/partner/deal-registrations', { method: 'POST', body: v }))));
+  const assignmentList = card('내 Lead 배정', table(assignments, [['prospectName', '잠재 고객'], ['status', '상태'], ['acceptBy', '수락 기한'], ['acceptedAt', '수락 시각'], ['assignedBy', '배정자']], (r) => r.status !== 'ASSIGNED' ? [] : [
+    ['수락', async () => { await api(`/partner/leads/${r.leadId}/assignments/${r.id}/accept`, { method: 'POST' }); await render(current); say('Lead 배정 수락 완료'); }],
+    ['거절', () => ask('Lead 배정 거절', [{ name: 'reason', label: '거절 사유', required: true }], (v) => api(`/partner/leads/${r.leadId}/assignments/${r.id}/decline`, { method: 'POST', body: v }))],
+  ]));
+  const opened = deals.items.find((d) => d.id === quoteDealId && d.opportunityId);
+  if (opened) await showQuotes(opened);
+  // 매니저 배정 현황: Lead별 최신 배정이 만료·거절이면 바로 재배정할 수 있다.
+  const latest = new Set();
+  const managedList = managed && card('배정 현황 (매니저)', table(managed, [['prospectName', '잠재 고객'], ['assignedTo', '파트너'], ['status', '상태'], ['acceptBy', '수락 기한'], ['acceptedAt', '수락 시각'], ['declineReason', '거절 사유'], ['leadOwnerId', 'Lead 담당']], (r) => {
+    const first = !latest.has(r.leadId);
+    latest.add(r.leadId);
+    return first && ['EXPIRED', 'DECLINED'].includes(r.status) ? [['재배정', () => ask('파트너 Lead 재배정', [
+      { name: 'assigneeId', label: '파트너 사용자 ID', required: true },
+      { name: 'acceptBy', label: '수락 기한', type: 'datetime-local', required: true },
+    ], (v) => api(`/partner/leads/${r.leadId}/assign`, { method: 'POST', version: r.leadVersion, body: { ...v, acceptBy: new Date(v.acceptBy).toISOString() } }))]] : [];
+  }));
+  // 매니저 견적 승인 대기: Deal별 견적 패널을 열지 않고 바로 승인·반려한다.
+  const pendingList = pending && card('견적 승인 대기 (매니저)', table(pending.items.map((q) => ({ ...q, lineCount: q.lines.length })),
+    [['opportunityName', 'Opportunity'], ['createdBy', '작성자'], ['currency', '통화'], ['lineCount', '품목 수'], ['totalAmountKrw', 'KRW 환산'], ['updatedAt', '제출']], (q) => [
+      ['승인', () => ask('견적 승인', [{ name: 'reason', label: '메모' }], (v) => api(`/partner/quotes/${q.id}/review`, { method: 'POST', version: q.version, body: { decision: 'APPROVE', ...v } }))],
+      ['반려', () => ask('견적 반려', [{ name: 'reason', label: '사유', required: true }], (v) => api(`/partner/quotes/${q.id}/review`, { method: 'POST', version: q.version, body: { decision: 'REJECT', ...v } }))],
+    ]));
+  return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, dealList, ...(pendingList ? [pendingList] : []), assignmentList, ...(managedList ? [managedList] : []), quotes);
+} };
+
 // ---------- 알림 (STD-UI-09 훅) ----------
 async function refreshNotifications() {
-  try {
-    const [requests, claims] = await Promise.all([api('/service-requests'), api('/customer-claims?status=RESPONSE_READY')]);
-    const overdue = requests.filter((r) => !['RESOLVED', 'CLOSED'].includes(r.status) && new Date(r.resolutionDueAt) < new Date());
-    window.AX_NOTIFICATIONS = [
-      ...overdue.map((r) => ({ id: `sr-${r.id}`, kind: 'alarm', tag: 'SLA', title: `SLA 초과: ${r.title}`, desc: `해결 기한 ${fmt(r.resolutionDueAt)}`, time: fmt(r.resolutionDueAt), url: './crm.html#requests' })),
-      ...claims.map((c) => ({ id: `cl-${c.id}`, kind: 'alarm', tag: '클레임', title: `고객 회신 준비: ${c.title}`, desc: 'QMS 조사 결과가 도착했습니다', time: fmt(c.updatedAt), url: './crm.html#claims' })),
-    ];
-    window.AXCommon?.refreshNotifications?.();
-  } catch { /* 권한이 없는 메뉴의 알림은 건너뛴다 */ }
+  // 목록별로 따로 불러와 권한 없는 목록(403)이 있어도 나머지 알림은 보여준다.
+  const load = (allowed, path) => (allowed ? api(path) : Promise.reject(new Error('skip')));
+  const prmUser = hasRole('crm:partner-sales', 'crm:sales-representative', 'crm:sales-manager', 'crm:admin');
+  const [requests, claims, assignments, deals, pendingQuotes, decidedQuotes] = (await Promise.allSettled([
+    api('/service-requests'), api('/customer-claims?status=RESPONSE_READY'),
+    load(prmUser, '/partner/lead-assignments'), load(isManager(), '/partner/deal-registrations?size=100'),
+    load(isManager(), '/partner/quotes?status=SUBMITTED'), load(prmUser && !isManager(), '/partner/quotes'),
+  ])).map((r) => (r.status === 'fulfilled' ? r.value : null));
+  const weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
+  const soon = Date.now() + 24 * 3600 * 1000;
+  const overdue = (requests || []).filter((r) => !['RESOLVED', 'CLOSED'].includes(r.status) && new Date(r.resolutionDueAt) < new Date());
+  window.AX_NOTIFICATIONS = [
+    ...overdue.map((r) => ({ id: `sr-${r.id}`, kind: 'alarm', tag: 'SLA', title: `SLA 초과: ${r.title}`, desc: `해결 기한 ${fmt(r.resolutionDueAt)}`, time: fmt(r.resolutionDueAt), url: './crm.html#requests' })),
+    ...(claims || []).map((c) => ({ id: `cl-${c.id}`, kind: 'alarm', tag: '클레임', title: `고객 회신 준비: ${c.title}`, desc: 'QMS 조사 결과가 도착했습니다', time: fmt(c.updatedAt), url: './crm.html#claims' })),
+    ...(assignments || []).filter((a) => a.status === 'ASSIGNED' && new Date(a.acceptBy) <= soon).map((a) => ({ id: `la-${a.id}`, kind: 'alarm', tag: 'Lead 배정', title: `수락 기한 임박: ${a.prospectName}`, desc: `수락 기한 ${fmt(a.acceptBy)}`, time: fmt(a.acceptBy), url: './crm.html#partner' })),
+    ...(deals?.items || []).filter((d) => ['SUBMITTED', 'UNDER_REVIEW'].includes(d.status)).map((d) => ({ id: `dr-${d.id}`, kind: 'alarm', tag: 'Deal 심사', title: `심사 대기: ${d.prospectName}`, desc: `등록자 ${d.submittedBy}`, time: fmt(d.createdAt), url: './crm.html#partner' })),
+    ...(pendingQuotes?.items || []).map((q) => ({ id: `qs-${q.id}`, kind: 'alarm', tag: '견적 승인', title: `승인 대기 견적: ${q.opportunityName}`, desc: `작성자 ${q.createdBy} · KRW ${fmt(q.totalAmountKrw)}`, time: fmt(q.updatedAt), url: './crm.html#partner' })),
+    // 파트너: 최근 7일 안에 승인·반려된 본인 견적(읽음 처리 없음, 기간이 지나면 사라짐)
+    ...(decidedQuotes?.items || []).filter((q) => ['APPROVED', 'REJECTED'].includes(q.status) && new Date(q.updatedAt) >= weekAgo).map((q) => ({ id: `qd-${q.id}`, kind: 'alarm', tag: '견적 결과', title: `견적 ${q.status === 'APPROVED' ? '승인' : '반려'}: ${q.opportunityName}`, desc: `KRW ${fmt(q.totalAmountKrw)}`, time: fmt(q.updatedAt), url: './crm.html#partner' })),
+  ];
+  window.AXCommon?.refreshNotifications?.();
 }
 
 // ---------- 탭 전환 ----------
@@ -261,7 +370,7 @@ try {
   const user = await start();
   if (user) {
     $('#app').hidden = false;
-    await show(location.hash.slice(1) || 'leads', false);
+    await show(location.hash.slice(1) || (isPartnerOnly() ? 'partner' : 'leads'), false);
     refreshNotifications();
     setInterval(refreshNotifications, 60_000);
   } else {

@@ -91,19 +91,76 @@ FUT=$(date -u -d '+30 day' +%F); PAST=$(date -u -d '-1 day' +%F)
 check "deal p1 create" "$(call p1 POST /partner/deal-registrations '' '{"prospectName":"Proto Co","salesOrgCode":"KR01"}')" 201; D1=$(j "d['id']"); D1V=$(j "d['version']")
 check "deal p1 approve" "$(call pmgr POST /partner/deal-registrations/$D1/review $D1V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 200
 check "deal p2 create overlap" "$(call p2 POST /partner/deal-registrations '' '{"prospectName":"proto co","salesOrgCode":"KR01"}')" 201; D2=$(j "d['id']"); D2V=$(j "d['version']")
-check "deal p2 protected conflict count" "$(j "d.get('protectedConflictCount')")" 1
+check "deal partner conflict count hidden" "$(j "d.get('protectedConflictCount')")" None
+check "deal manager list conflict" "$(call pmgr GET /partner/deal-registrations)" 200
+check "deal manager sees conflict count" "$(j "[i['protectedConflictCount'] for i in d['items'] if i['id']=='$D2'][0]")" 1
+check "deal partner dup count hidden" "$(j "d.get('duplicateCandidateCount')")" None
+check "deal manager list" "$(call pmgr GET /partner/deal-registrations)" 200
+check "deal manager sees dup count" "$(j "any(i.get('duplicateCandidateCount') for i in d['items'])")" True
 check "deal p2 approve blocked 409" "$(call pmgr POST /partner/deal-registrations/$D2/review $D2V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 409
 check "deal p2 mark conflict" "$(call pmgr POST /partner/deal-registrations/$D2/review $D2V '{"decision":"CONFLICT","reason":"protected by another partner"}')" 200
-check "deal p1 expired create" "$(call p1 POST /partner/deal-registrations '' '{"prospectName":"Old Co","salesOrgCode":"KR01"}')" 201; D3=$(j "d['id']"); D3V=$(j "d['version']")
-check "deal p1 expired approve" "$(call pmgr POST /partner/deal-registrations/$D3/review $D3V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$PAST\"}")" 200
-check "deal p2 after expiry create" "$(call p2 POST /partner/deal-registrations '' '{"prospectName":"Old Co","salesOrgCode":"KR01"}')" 201; D4=$(j "d['id']"); D4V=$(j "d['version']")
-check "deal p2 after expiry count 0" "$(j "d.get('protectedConflictCount')")" 0
-check "deal p2 after expiry approve" "$(call pmgr POST /partner/deal-registrations/$D4/review $D4V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 200
+check "deal p1 unapproved create" "$(call p1 POST /partner/deal-registrations '' '{"prospectName":"Old Co","salesOrgCode":"KR01"}')" 201; D3=$(j "d['id']"); D3V=$(j "d['version']")
+check "deal approve past protection 400" "$(call pmgr POST /partner/deal-registrations/$D3/review $D3V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$PAST\"}")" 400
+check "deal p2 unprotected create" "$(call p2 POST /partner/deal-registrations '' '{"prospectName":"Old Co","salesOrgCode":"KR01"}')" 201; D4=$(j "d['id']"); D4V=$(j "d['version']")
+check "deal manager list unprotected" "$(call pmgr GET /partner/deal-registrations)" 200
+check "deal p2 unprotected count 0" "$(j "[i['protectedConflictCount'] for i in d['items'] if i['id']=='$D4'][0]")" 0
+check "deal p2 unprotected approve" "$(call pmgr POST /partner/deal-registrations/$D4/review $D4V "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}")" 200
+# PRM 동시 승인: 겹치는 두 등록을 병렬로 APPROVE하면 회사 단위 잠금으로 1건만 승인(200), 나머지는 409
+approve_bg() { curl -s -o /dev/null -w "%{http_code}" -X POST "$B/partner/deal-registrations/$1/review" -H "Authorization: Bearer $(tok pmgr)" \
+  -H "Idempotency-Key: $(python -c 'import uuid;print(uuid.uuid4())')" -H "If-Match-Version: $2" -H "Content-Type: application/json" \
+  -d "{\"decision\":\"APPROVE\",\"protectionUntil\":\"$FUT\"}" > "$D/race-$3"; }
+for R in 1 2 3 4 5; do
+  call p1 POST /partner/deal-registrations '' "{\"prospectName\":\"Race $R\",\"salesOrgCode\":\"KR01\"}" >/dev/null; RA=$(j "d['id']"); RAV=$(j "d['version']")
+  call p2 POST /partner/deal-registrations '' "{\"prospectName\":\"race $R\",\"salesOrgCode\":\"KR01\"}" >/dev/null; RB=$(j "d['id']"); RBV=$(j "d['version']")
+  approve_bg "$RA" "$RAV" a & approve_bg "$RB" "$RBV" b & wait
+  check "deal concurrent approve round $R" "$(printf '%s\n' "$(cat "$D/race-a")" "$(cat "$D/race-b")" | sort | tr '\n' ' ')" "200 409 "
+done
+# Deal 목록의 Opportunity 단계: 전환 전 null, 전환 후 Opportunity 단계를 따라감
+check "deal stage before convert" "$(call p1 GET /partner/deal-registrations)" 200; D1V=$(j "[i['version'] for i in d['items'] if i['id']=='$D1'][0]")
+check "deal stage null before convert" "$(j "[i['opportunityStage'] for i in d['items'] if i['id']=='$D1'][0]")" None
+check "deal convert p1" "$(call p1 POST /partner/deal-registrations/$D1/convert $D1V)" 200; DO=$(j "d['opportunity']['id']"); DOV=$(j "d['opportunity']['version']")
+check "deal stage after convert" "$(call p1 GET /partner/deal-registrations)" 200
+check "deal stage open" "$(j "[i['opportunityStage'] for i in d['items'] if i['id']=='$D1'][0]")" OPEN
+check "deal opp stage change" "$(call pmgr POST /opportunities/$DO/stage $DOV '{"stage":"DISCOVERY"}')" 200
+check "deal stage follows" "$(call p1 GET /partner/deal-registrations)" 200
+check "deal stage discovery" "$(j "[i['opportunityStage'] for i in d['items'] if i['id']=='$D1'][0]")" DISCOVERY
 # PRM Lead 수락 기한: 기한이 지난 미수락 배정은 재배정을 막지 않음
 check "dist lead create" "$(call pmgr POST /leads '' '{"prospectName":"Dist Co","salesOrgCode":"KR01"}')" 201; DL=$(j "d['id']"); DLV=$(j "d['version']")
 check "dist lead assign p1" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p1\",\"acceptBy\":\"$(date -u -d '+2 sec' +%FT%TZ)\"}")" 201; DLV=$(j "d['lead']['version']")
+check "nested camel assignment" "$(j "d['assignment'].get('assignedTo')+' '+d['lead'].get('ownerId')")" "p1 p1"
 sleep 3
-check "dist lead reassign after expiry" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p2\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201
+check "dist lead reassign after expiry" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p2\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201; DLA=$(j "d['assignment']['id']")
+check "my assignments p1" "$(call p1 GET /partner/lead-assignments)" 200
+check "my assignments p1 expired" "$(j "[i['status'] for i in d if i['leadId']=='$DL'][0]")" EXPIRED
+check "my assignments p2" "$(call p2 GET /partner/lead-assignments)" 200
+check "my assignments p2 assigned" "$(j "[i['status']+' '+i['prospectName'] for i in d if i['id']=='$DLA'][0]")" "ASSIGNED Dist Co"
+check "dist lead accept p2" "$(call p2 POST /partner/leads/$DL/assignments/$DLA/accept)" 200
+check "my assignments p2 accepted" "$(call p2 GET /partner/lead-assignments)" 200
+check "my assignments p2 accepted status" "$(j "[i['status'] for i in d if i['id']=='$DLA'][0]")" ACCEPTED
+# PRM Lead 배정 거절: 본인 미수락 건만, 사유 필수, Lead 담당자는 배정한 매니저로 복귀 후 재배정 가능
+check "decline lead create" "$(call pmgr POST /leads '' '{"prospectName":"Decline Co","salesOrgCode":"KR01"}')" 201; XL=$(j "d['id']"); XLV=$(j "d['version']")
+check "decline lead assign p1" "$(call pmgr POST /partner/leads/$XL/assign $XLV "{\"assigneeId\":\"p1\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201; XA=$(j "d['assignment']['id']")
+check "decline without reason 400" "$(call p1 POST /partner/leads/$XL/assignments/$XA/decline '' '{}')" 400
+check "decline by other partner 409" "$(call p2 POST /partner/leads/$XL/assignments/$XA/decline '' '{"reason":"not mine"}')" 409
+check "decline p1" "$(call p1 POST /partner/leads/$XL/assignments/$XA/decline '' '{"reason":"no capacity"}')" 200
+check "decline status" "$(j "d['status']")" DECLINED
+check "decline twice 409" "$(call p1 POST /partner/leads/$XL/assignments/$XA/decline '' '{"reason":"again"}')" 409
+check "accept after decline 409" "$(call p1 POST /partner/leads/$XL/assignments/$XA/accept)" 409
+check "decline owner restored" "$(call pmgr GET /leads/$XL)" 200; XLV=$(j "d['version']")
+check "decline owner is manager" "$(j "d['ownerId']")" pmgr
+check "my assignments p1 declined" "$(call p1 GET /partner/lead-assignments)" 200
+check "my assignments p1 declined status" "$(j "[i['status'] for i in d if i['id']=='$XA'][0]")" DECLINED
+check "decline reassign p2" "$(call pmgr POST /partner/leads/$XL/assign $XLV "{\"assigneeId\":\"p2\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201
+# 매니저 배정 현황: 매니저·관리자만, Lead 데이터 범위 안 배정 전체, 거절 사유 포함
+check "managed assignments partner 403" "$(call p1 GET /partner/lead-assignments/managed)" 403
+check "managed assignments pmgr" "$(call pmgr GET /partner/lead-assignments/managed)" 200
+check "managed declined reason" "$(j "[i['status']+' '+i['assignedTo']+' '+i['declineReason'] for i in d if i['id']=='$XA'][0]")" "DECLINED p1 no capacity"
+check "managed reassigned open" "$(j "[i['status']+' '+i['leadOwnerId'] for i in d if i['leadId']=='$XL' and i['assignedTo']=='p2'][0]")" "ASSIGNED p2"
+check "managed accepted" "$(j "[i['status'] for i in d if i['id']=='$DLA'][0]")" ACCEPTED
+check "managed other scope" "$(call pmgr2 GET /partner/lead-assignments/managed)" 200
+check "managed other scope empty" "$(j "len([i for i in d if i['leadId']=='$XL'])")" 0
+check "managed admin all" "$(call admin GET /partner/lead-assignments/managed)" 200
+check "managed admin sees" "$(j "len([i for i in d if i['leadId']=='$XL'])")" 2
 # 환율표·다통화 환산 (D4): 저장 시 직전 환율·환율일·KRW 환산액 고정, KRW는 1, 환율 없으면 422
 YDAY=$(date -u -d '-1 day' +%F); TDAY=$(date -u +%F)
 check "fx non-admin 403" "$(call rep PUT /exchange-rates/USD/$YDAY '' '{"rateToKrw":"1350.5"}')" 403
@@ -130,6 +187,26 @@ FXI=0193a000-0000-7000-8000-0000000000f1
 check "fx item event" "$(call admin POST /internal/events '' "{\"specversion\":\"1.0\",\"id\":\"$(python -c 'import uuid;print(uuid.uuid4())')\",\"source\":\"/domains/mdm\",\"type\":\"com.ax.mdm.item.created.v1\",\"time\":\"2026-12-10T10:00:00Z\",\"datacontenttype\":\"application/json\",\"data\":{\"companyCode\":\"C100\",\"id\":\"$FXI\",\"itemCode\":\"FX-ITEM\",\"status\":\"ACTIVE\"}}")" 200
 check "quote usd create" "$(call rep POST /partner/opportunities/$FO/quotes '' "{\"currency\":\"USD\",\"lines\":[{\"itemId\":\"$FXI\",\"quantity\":\"2\",\"unitPrice\":\"10.5\"}]}")" 201
 check "quote usd fixed" "$(j "d['fxRate']+' '+d['fxRateDate']+' '+d['totalAmountKrw']")" "1400.000000 $TDAY 29400.0000"
+check "nested camel quote lines" "$(j "d['lines'][0].get('itemId')")" "$FXI"
+check "quote list" "$(call rep GET /partner/opportunities/$FO/quotes)" 200
+check "nested camel quote list" "$(j "d['items'][0].get('totalAmountKrw')")" 29400.0000
 check "quote no rate 422" "$(call rep POST /partner/opportunities/$FO/quotes '' "{\"currency\":\"EUR\",\"lines\":[{\"itemId\":\"$FXI\",\"quantity\":\"1\",\"unitPrice\":\"1\"}]}")" 422
+# 상태별 견적 목록: 범위 안 Opportunity, 매니저가 아니면 본인 소유 Opportunity 견적만
+check "quote by status create" "$(call rep POST /partner/opportunities/$FO/quotes '' "{\"currency\":\"KRW\",\"lines\":[{\"itemId\":\"$FXI\",\"quantity\":\"1\",\"unitPrice\":\"100\"}]}")" 201; QB=$(j "d['id']"); QBV=$(j "d['version']")
+check "quote by status submit" "$(call rep POST /partner/quotes/$QB/submit $QBV)" 200; QBV=$(j "d['version']")
+check "quote by status bad status 400" "$(call pmgr GET '/partner/quotes?status=OPEN')" 400
+check "quote by status manager" "$(call pmgr GET '/partner/quotes?status=SUBMITTED')" 200
+check "quote by status manager sees" "$(j "[i['opportunityName'] for i in d['items'] if i['id']=='$QB'][0]")" "FX Deal 2"
+check "quote by status owner" "$(call rep GET '/partner/quotes?status=SUBMITTED')" 200
+check "quote by status owner sees" "$(j "len([i for i in d['items'] if i['id']=='$QB'])")" 1
+check "quote by status other partner" "$(call p1 GET '/partner/quotes?status=SUBMITTED')" 200
+check "quote by status other partner hidden" "$(j "len([i for i in d['items'] if i['id']=='$QB'])")" 0
+check "quote by status out of scope" "$(call pmgr2 GET '/partner/quotes?status=SUBMITTED')" 200
+check "quote by status out of scope hidden" "$(j "len([i for i in d['items'] if i['id']=='$QB'])")" 0
+check "quote by status approve" "$(call pmgr POST /partner/quotes/$QB/review $QBV '{"decision":"APPROVE"}')" 200
+check "quote by status approved" "$(call rep GET '/partner/quotes?status=APPROVED')" 200
+check "quote by status approved listed" "$(j "[i['status'] for i in d['items'] if i['id']=='$QB'][0]")" APPROVED
+check "quote by status all" "$(call rep GET /partner/quotes)" 200
+check "quote by status all count" "$(j "len([i for i in d['items'] if i['opportunityId']=='$FO']) >= 2")" True
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

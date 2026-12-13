@@ -105,7 +105,7 @@ paths:
     post:
       tags: [PartnerDealRegistrations]
       operationId: reviewPartnerDealRegistration
-      description: 심사자의 영업조직·사업부 범위 밖 건은 존재 여부를 노출하지 않도록 404로 응답한다. 다른 등록자의 보호 중 건과 겹치면(protectedConflictCount > 0) APPROVE는 409이며 REJECT·CONFLICT 판정만 가능하다.
+      description: 심사자의 영업조직·사업부 범위 밖 건은 존재 여부를 노출하지 않도록 404로 응답한다. 다른 등록자의 보호 중 건과 겹치면(protectedConflictCount > 0) APPROVE는 409이며 REJECT·CONFLICT 판정만 가능하다. APPROVE의 protectionUntil이 오늘(UTC)보다 과거면 400이다. 같은 회사의 승인은 직렬화되어 겹치는 두 건이 동시에 승인되지 않는다.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/IfMatchVersion'
@@ -137,6 +137,36 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PartnerDealConversion' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/lead-assignments:
+    get:
+      tags: [PartnerLeadDistribution]
+      operationId: listMyPartnerLeadAssignments
+      description: 호출자에게 배정된 Lead 배정 목록(최근 200건). 수락 기한이 지난 미수락 건은 status EXPIRED로 보여준다.
+      responses:
+        '200':
+          description: 내 Lead 배정 목록
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MyPartnerLeadAssignment' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/lead-assignments/managed:
+    get:
+      tags: [PartnerLeadDistribution]
+      operationId: listManagedPartnerLeadAssignments
+      description: 매니저·관리자용 배정 현황(최근 200건). Lead의 영업조직·사업부가 호출자 데이터 범위 안인 배정만 반환하며 관리자는 전사. 수락 기한이 지난 미수락 건은 status EXPIRED로 보여주고, 거절 건은 거절 감사 로그의 사유를 declineReason으로 준다.
+      responses:
+        '200':
+          description: 배정 현황
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ManagedPartnerLeadAssignment' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/partner/leads/{id}/assign:
@@ -198,8 +228,19 @@ paths:
     post:
       tags: [PartnerLeadDistribution]
       operationId: declinePartnerLeadAssignment
+      description: 호출자에게 배정된 수락 기한 내 미수락(ASSIGNED) 건만 거절할 수 있고, 그 외는 409다. 거절하면 Lead 담당자는 배정한 매니저로 돌아가며 바로 재배정할 수 있다.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 1000 }
       responses:
         '200':
           description: 파트너 Lead 배정 거절
@@ -290,6 +331,37 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PartnerQuote' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/quotes:
+    get:
+      tags: [PartnerQuotes]
+      operationId: listPartnerQuotesByStatus
+      description: 상태별 견적 목록(최근 수정순 200건). Opportunity가 호출자 데이터 범위 안이어야 하며, 매니저·관리자가 아니면 본인 소유 Opportunity의 견적만 반환한다. 기간 필터는 없으며 updatedAt으로 거른다.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [DRAFT, SUBMITTED, APPROVED, REJECTED] }
+      responses:
+        '200':
+          description: 견적 목록(각 항목에 opportunityName 포함)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/PartnerQuote'
+                        - type: object
+                          required: [opportunityName]
+                          properties:
+                            opportunityName: { type: string }
+                  total: { type: integer, minimum: 0 }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/partner/quotes/{id}:
@@ -1229,11 +1301,12 @@ components:
         status: { type: string, enum: [SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, CONFLICT] }
         conflictReason: { type: [string, 'null'], maxLength: 1000 }
         protectionUntil: { type: [string, 'null'], format: date }
-        duplicateCandidateCount: { type: integer, minimum: 0 }
+        duplicateCandidateCount: { type: [integer, 'null'], minimum: 0, description: 회사 전체 기준 중복 후보 수. 매니저·관리자에게만 값이 있고 그 외 역할은 null }
         protectedConflictCount:
-          type: integer
+          type: [integer, 'null']
           minimum: 0
-          description: 다른 등록자의 보호 중(APPROVED·CONVERTED, protectionUntil ≥ 오늘) 건 중 같은 고객이면서 제품이 같거나 한쪽이 비어 있는 건 수
+          description: 다른 등록자의 보호 중(APPROVED·CONVERTED, protectionUntil ≥ 오늘) 건 중 같은 고객이면서 제품이 같거나 한쪽이 비어 있는 건 수. 매니저·관리자에게만 값이 있고 그 외 역할은 null
+        opportunityStage: { type: [string, 'null'], description: 전환된 Opportunity의 현재 단계(전환 전 null). 금액 등 다른 Opportunity 정보는 포함하지 않는다 }
         version: { type: integer, minimum: 1 }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
@@ -1284,6 +1357,23 @@ components:
         acceptBy: { type: string, format: date-time }
         acceptedAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
+    MyPartnerLeadAssignment:
+      allOf:
+        - $ref: '#/components/schemas/PartnerLeadAssignment'
+        - type: object
+          required: [prospectName, leadStatus]
+          properties:
+            prospectName: { type: string }
+            leadStatus: { type: string }
+    ManagedPartnerLeadAssignment:
+      allOf:
+        - $ref: '#/components/schemas/MyPartnerLeadAssignment'
+        - type: object
+          required: [leadVersion]
+          properties:
+            leadOwnerId: { type: [string, 'null'] }
+            leadVersion: { type: integer, minimum: 1 }
+            declineReason: { type: [string, 'null'] }
     AssignPartnerLead:
       type: object
       required: [assigneeId, acceptBy]
