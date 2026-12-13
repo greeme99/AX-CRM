@@ -881,16 +881,14 @@ paths:
       operationId: listAccountHierarchy
       parameters:
         - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: CRM 거래처 계층 overlay
           content:
             application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/AccountHierarchy' } }
+              schema: { $ref: '#/components/schemas/AccountHierarchyPage' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/accounts/hierarchy/{id}:
@@ -1616,6 +1614,14 @@ components:
         countryCode: { type: [string, 'null'], maxLength: 2 }
         salesOrgCode: { type: [string, 'null'], maxLength: 32 }
         businessUnitCode: { type: [string, 'null'], maxLength: 32 }
+    AccountHierarchyPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AccountHierarchy' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     Account360:
       type: object
       required: [account]
