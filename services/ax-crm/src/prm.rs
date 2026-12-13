@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     auth::Actor,
-    db::{amount, audit, currency, event, new_id, one_of, opt_text, text, version},
+    db::{amount, audit, camel, currency, event, new_id, one_of, opt_text, text, version},
     fx, policy,
     problem::{problem, ApiResult, Body},
     sales::{conflict, find, find_scoped, out, page, require_customer_scope, status_filter, Q},
@@ -110,8 +110,20 @@ fn scope(actor: &Actor, input: &DealRegistrationInput) -> ApiResult<()> {
 /// ponytail: 제품군 기준은 MDM 제품군 계약 이후 product_id 비교를 대체한다.
 const PROTECTED_OVERLAP: &str = "d2.company_code=t.company_code and d2.id<>t.id and d2.submitted_by<>t.submitted_by and d2.status in ('APPROVED','CONVERTED') and d2.protection_until >= current_date and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name)) and (t.product_id is null or d2.product_id is null or d2.product_id=t.product_id)";
 
+/// 중복 후보 수·선점 충돌 수는 다른 파트너의 등록 여부를 드러내므로 매니저·관리자에게만 보인다.
+fn redact(actor: &Actor, mut row: Value) -> Value {
+    if !manager(actor) {
+        if let Some(map) = row.as_object_mut() {
+            map.insert("duplicate_candidate_count".into(), Value::Null);
+            map.insert("protected_conflict_count".into(), Value::Null);
+        }
+    }
+    row
+}
+
+/// 전환된 Opportunity는 단계만 덧붙인다(파트너가 ERP 주문 인계 가능 여부를 알 수 있게, 금액 등은 노출하지 않음).
 fn row() -> String {
-    format!("to_jsonb(t) || jsonb_build_object('duplicate_candidate_count', (select count(*) from crm.partner_deal_registrations d2 where d2.company_code=t.company_code and d2.id<>t.id and d2.status in ('SUBMITTED','UNDER_REVIEW','APPROVED') and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name)))) || jsonb_build_object('protected_conflict_count', (select count(*) from crm.partner_deal_registrations d2 where {PROTECTED_OVERLAP}))")
+    format!("to_jsonb(t) || jsonb_build_object('duplicate_candidate_count', (select count(*) from crm.partner_deal_registrations d2 where d2.company_code=t.company_code and d2.id<>t.id and d2.status in ('SUBMITTED','UNDER_REVIEW','APPROVED') and ((t.erp_customer_id is not null and d2.erp_customer_id=t.erp_customer_id) or lower(d2.prospect_name)=lower(t.prospect_name)))) || jsonb_build_object('protected_conflict_count', (select count(*) from crm.partner_deal_registrations d2 where {PROTECTED_OVERLAP})) || jsonb_build_object('opportunity_stage', (select o.stage from crm.opportunities o where o.id=t.opportunity_id and o.company_code=t.company_code))")
 }
 
 pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
@@ -148,7 +160,7 @@ pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Respons
         .await?;
     out(
         StatusCode::OK,
-        json!({"items": items, "page": page_no, "size": size, "total": total}),
+        json!({"items": camel(Value::Array(items.into_iter().map(|row| redact(&actor, row)).collect())), "page": page_no, "size": size, "total": total}),
     )
 }
 
@@ -192,7 +204,7 @@ pub async fn create(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    out(StatusCode::CREATED, result)
+    out(StatusCode::CREATED, redact(&actor, result))
 }
 
 #[derive(Deserialize)]
@@ -210,6 +222,11 @@ impl DealReview {
         match self.decision.as_str() {
             "APPROVE" if self.protection_until.is_none() => Err(problem(400, "Invalid request")
                 .detail("protectionUntil is required when approving")),
+            // 보호기간 만료 판정(current_date)과 같은 UTC 날짜 기준으로 과거 날짜를 거부한다.
+            "APPROVE" if self.protection_until < Some(Utc::now().date_naive()) => {
+                Err(problem(400, "Invalid request")
+                    .detail("protectionUntil must not be in the past"))
+            }
             "REJECT" | "CONFLICT" if self.reason.as_deref().is_none_or(|v| v.trim().is_empty()) => {
                 Err(problem(400, "Invalid request")
                     .detail("reason is required when rejecting or marking conflict"))
@@ -261,8 +278,12 @@ pub async fn review(
         _ => "CONFLICT",
     };
     let mut tx = a.pool.begin().await?;
-    // ponytail: 겹치는 두 건을 동시에 승인하는 경합은 막지 않는다. 필요해지면 고객 단위 advisory lock을 추가한다.
     if status == "APPROVED" {
+        // 겹침 판정이 고객 ID 또는 이름이라 고객 단위 키로는 빠짐없이 묶을 수 없어, 회사 단위로 승인을 직렬화한다.
+        sqlx::query("select pg_advisory_xact_lock(hashtext('crm.partner-deal-approve:' || $1))")
+            .bind(&actor.company_code)
+            .execute(&mut *tx)
+            .await?;
         let overlapped: bool = sqlx::query_scalar(&format!("select exists (select 1 from crm.partner_deal_registrations t join crm.partner_deal_registrations d2 on {PROTECTED_OVERLAP} where t.id=$1 and t.company_code=$2)"))
             .bind(id).bind(&actor.company_code).fetch_one(&mut *tx).await?;
         if overlapped {
@@ -372,7 +393,7 @@ pub async fn convert(
     tx.commit().await?;
     out(
         StatusCode::OK,
-        json!({"dealRegistration": deal, "opportunity": opportunity}),
+        json!({"dealRegistration": redact(&actor, deal), "opportunity": opportunity}),
     )
 }
 
@@ -497,41 +518,58 @@ pub async fn accept_lead_assignment(
     out(StatusCode::OK, assignment)
 }
 
+/// 매니저용 배정 현황: Lead 데이터 범위(영업조직·사업부, admin은 전사) 안의 배정 전체(최근 200건).
+/// 거절 사유는 배정 테이블에 없어 같은 배정자가 배정 이후 남긴 거절 감사 로그에서 가져온다.
+pub async fn managed_lead_assignments(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+    actor.require(DISTRIBUTION_MANAGERS)?;
+    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) || jsonb_build_object('status', case when t.status='ASSIGNED' and t.accept_by<=now() then 'EXPIRED' else t.status end, 'prospect_name', l.prospect_name, 'lead_status', l.status, 'lead_owner_id', l.owner_id, 'lead_version', l.version, 'decline_reason', case when t.status='DECLINED' then (select g.reason from crm.audit_logs g where g.company_code=t.company_code and g.resource='Lead' and g.resource_id=t.lead_id::text and g.action='PARTNER_LEAD_DECLINED' and g.actor_id=t.assigned_to and g.created_at>=t.created_at order by g.created_at limit 1) end) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where t.company_code=$1 and ($2 or l.sales_org_code = any($3) or l.business_unit_code = any($4)) order by t.created_at desc limit 200")
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
+        .fetch_all(&a.pool).await?;
+    out(StatusCode::OK, camel(Value::Array(items)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeadDeclineInput {
+    reason: String,
+}
+
+/// 본인에게 배정된 미수락 건을 거절한다. Lead 담당자는 배정한 매니저로 되돌려 바로 재배정할 수 있게 한다.
 pub async fn decline_lead_assignment(
     State(a): State<App>,
     actor: Actor,
     axum::extract::Path((lead_id, assignment_id)): axum::extract::Path<(Uuid, Uuid)>,
+    Body(input): Body<LeadDeclineInput>,
 ) -> ApiResult<Response> {
-    actor.require(&[
-        "crm:partner-sales",
-        "crm:sales-representative",
-        "crm:sales-manager",
-        "crm:admin",
-    ])?;
+    actor.require(DEAL_READERS)?;
+    text("reason", &input.reason, 1, 1000)?;
     let mut tx = a.pool.begin().await?;
     sqlx::query("update crm.partner_lead_assignments set status='EXPIRED' where company_code=$1 and lead_id=$2 and status='ASSIGNED' and accept_by<=now()")
         .bind(&actor.company_code).bind(lead_id).execute(&mut *tx).await?;
-    let updated = sqlx::query("update crm.partner_lead_assignments set status='DECLINED' where id=$1 and lead_id=$2 and company_code=$3 and assigned_to=$4 and status='ASSIGNED' and accept_by>now()")
-        .bind(assignment_id).bind(lead_id).bind(&actor.company_code).bind(&actor.actor_id).execute(&mut *tx).await?;
-    if updated.rows_affected() != 1 {
+    let assigned_by: Option<String> = sqlx::query_scalar("update crm.partner_lead_assignments set status='DECLINED' where id=$1 and lead_id=$2 and company_code=$3 and assigned_to=$4 and status='ASSIGNED' and accept_by>now() returning assigned_by")
+        .bind(assignment_id).bind(lead_id).bind(&actor.company_code).bind(&actor.actor_id).fetch_optional(&mut *tx).await?;
+    let Some(assigned_by) = assigned_by else {
         return Err(problem(409, "Lead assignment cannot be declined"));
-    }
-    audit(
-        &mut *tx,
-        &actor,
-        "PARTNER_LEAD_DECLINED",
-        "Lead",
-        lead_id,
-        None,
-    )
-    .await?;
+    };
+    sqlx::query("update crm.leads set owner_id=$3,version=version+1,updated_at=now() where id=$1 and company_code=$2")
+        .bind(lead_id).bind(&actor.company_code).bind(&assigned_by).execute(&mut *tx).await?;
+    audit(&mut *tx, &actor, "PARTNER_LEAD_DECLINED", "Lead", lead_id, Some(&input.reason)).await?;
     event(&mut *tx, "com.ax.crm.partner.lead.assignment.declined.v1", json!({
-        "assignmentId": assignment_id, "leadId": lead_id, "companyCode": actor.company_code, "declinedBy": actor.actor_id,
+        "assignmentId": assignment_id, "leadId": lead_id, "companyCode": actor.company_code,
+        "declinedBy": actor.actor_id, "reason": input.reason, "ownerRestoredTo": assigned_by,
     })).await?;
     let assignment: Value = sqlx::query_scalar("select to_jsonb(t) from crm.partner_lead_assignments t where t.id=$1 and t.company_code=$2")
         .bind(assignment_id).bind(&actor.company_code).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     out(StatusCode::OK, assignment)
+}
+
+/// 본인에게 배정된 파트너 Lead 목록. 수락 기한이 지난 미수락 건은 EXPIRED로 보여준다(저장 값은 재배정 시 갱신).
+pub async fn my_lead_assignments(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+    actor.require(DEAL_READERS)?;
+    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) || jsonb_build_object('status', case when t.status='ASSIGNED' and t.accept_by<=now() then 'EXPIRED' else t.status end, 'prospect_name', l.prospect_name, 'lead_status', l.status) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where t.company_code=$1 and t.assigned_to=$2 order by t.created_at desc limit 200")
+        .bind(&actor.company_code).bind(&actor.actor_id).fetch_all(&a.pool).await?;
+    out(StatusCode::OK, camel(Value::Array(items)))
 }
 
 #[derive(Deserialize)]
@@ -719,6 +757,22 @@ pub async fn list_quotes(
         StatusCode::OK,
         json!({"items": items, "page": page_no, "size": size, "total": total}),
     )
+}
+
+/// 상태별 견적 목록(최근 수정순 200건). 기존 quote_access와 같게 Opportunity가 데이터 범위 안이고,
+/// 매니저가 아니면 본인 소유 Opportunity의 견적만 보인다.
+/// ponytail: 기간 필터 없이 최근 200건. 알림 기간(예: 7일)은 호출자가 updatedAt으로 거른다.
+pub async fn list_quotes_by_status(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
+    actor.require(DEAL_READERS)?;
+    let status = q.get("status").cloned();
+    if let Some(v) = &status {
+        one_of("status", v, &["DRAFT", "SUBMITTED", "APPROVED", "REJECTED"])?;
+    }
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select {} || jsonb_build_object('opportunity_name', o.name) from crm.partner_quotes q join crm.opportunities o on o.id=q.opportunity_id and o.company_code=q.company_code where q.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) and ($5 or o.owner_id=$6) and ($7::text is null or q.status=$7) order by q.updated_at desc limit 200", quote_row()))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
+        .bind(manager(&actor)).bind(&actor.actor_id).bind(status)
+        .fetch_all(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": items, "total": items.len()}))
 }
 
 pub async fn get_quote(
@@ -1168,6 +1222,18 @@ mod tests {
         assert!(can_review_deal(&admin, Some("KR02"), None));
         let scoped_partner = actor("p2", &["crm:partner-sales"], &["KR02"]);
         assert!(!can_review_deal(&scoped_partner, Some("KR02"), None));
+    }
+
+    #[test]
+    fn review_rejects_past_protection() {
+        let review = |protection_until| DealReview {
+            decision: "APPROVE".into(),
+            reason: None,
+            protection_until,
+        };
+        let today = Utc::now().date_naive();
+        assert!(review(Some(today)).validate().is_ok());
+        assert!(review(today.pred_opt()).validate().is_err());
     }
 
     #[test]

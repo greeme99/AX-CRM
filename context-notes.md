@@ -163,3 +163,89 @@
 - `portal/crm.html`·`crm-app.js`에 [환율] 메뉴(기준정보 > 환율 관리)를 추가했다. 전 역할 조회, `crm:admin`만 등록·수정 버튼이 보이며 `PUT /api/v1/exchange-rates/{currency}/{rateDate}`를 호출한다.
 - Opportunity 목록에 환율·환율일·KRW 환산 열을 추가했다. Opportunity 등록·Lead 전환에서 환율 미등록 422가 나면 관리자 등록을 요청하는 한국어 안내로 바꿔 보여준다.
 - 검증: `node --check`(ES module) 통과, HTML 파싱 통과, 화면이 쓰는 API 필드·422 제목이 e2e 검증값과 일치함을 대조했다. 실 로그인 화면 확인은 로컬 Keycloak(T4·T5) 부재로 미실행.
+
+## 2026-12-12 PRM 정확성 보정
+
+- Deal Registration `review` APPROVE는 `protectionUntil`이 오늘(UTC)보다 과거면 400으로 거부한다. 이에 따라 e2e의 "만료된 보호" 시나리오는 "과거 보호기간 승인 400"으로 바꿨다(만료 판정 SQL은 변경 없음).
+- `duplicateCandidateCount`는 다른 파트너 등록 여부를 드러내므로 매니저·관리자에게만 값을 주고 그 외 역할은 null로 응답한다(목록·등록·전환).
+- 겹침 판정이 고객 ID 또는 이름이라 고객 단위 키로 묶을 수 없어, APPROVE를 회사 단위 `pg_advisory_xact_lock`으로 직렬화해 동시 승인 경합을 막았다.
+- Deal 목록 항목이 snake_case로 나가던 문제를 고쳤다(`camel`이 중첩 배열을 변환하지 않음). 견적 목록·이력·라인과 전환 응답의 중첩 객체에도 같은 문제가 남아 있다(후속).
+- 검증: e2e 102/102(수정 전 3건 실패), `cargo test` 37/37, clippy `-D warnings`, `prm.rs` rustfmt check 통과. 동시 승인 경합은 e2e로 재현하지 않았다.
+
+## 2026-12-12 응답 중첩 객체 camelCase
+
+- `db::camel`이 최상위 키만 바꿔 견적 라인, 견적 목록·이력, 리드 배정(`assignment`·`lead`), Deal 전환, Account 360(`account`·`hierarchy`) 응답의 안쪽 키가 snake_case로 나갔다. 포털 Account 360 요약(`customerCode` 등)이 빈칸으로 보이던 원인이다.
+- `camel`을 중첩 객체·배열까지 재귀 변환하도록 바꿨다. 응답에 실리는 JSONB 값(인사이트 `inputReferences`, 거래처 `roles`)의 snake_case 키도 camelCase가 된다.
+- 검증: e2e 106/106(신규 3건 수정 전 실패), `cargo test` 37/37, clippy `-D warnings` 통과.
+
+## 2026-12-12 포털 로컬 검증 환경과 포털 결함 수정
+
+- `tests/e2e/jwks.py`에 로컬 전용 OIDC 흐름(`/auth` 사용자 선택, `/token`, `/userinfo`, CORS)을 추가하고, `tests/e2e/portal-local.sh`로 일회성 Postgres·임시 OIDC·서비스를 띄워 포털을 로그인 상태로 확인할 수 있게 했다. 로컬 Keycloak(8081)은 `crm:*` 역할·범위 클레임이 없어(R2·R3 미완료) 이 용도로 쓰지 않았다.
+- 실제 화면 확인 결과: 환율 화면(관리자만 등록 버튼), EUR 환율 미등록 안내, 관리자 환율 등록 후 EUR Opportunity KRW 환산(100 × 1450.25 = 145025.0000), Account 360 거래처 요약·계층·타임라인이 정상 표시됨.
+- 확인 중 발견한 기존 포털 결함을 고쳤다. ① Lead·Opportunity·담당자 등록 폼에 영업 조직 코드가 없어 범위 권한 도입 후 범위를 가진 사용자는 등록이 항상 403이었다 → 입력란 추가 ② 고객 정보 탭이 배열을 반환하는 `/contacts`를 `page.items`로 읽어 화면 전체가 오류였다 → 배열로 처리.
+- 검증: e2e 106/106(임시 OIDC 변경 회귀), `node --check`, 위 화면 확인. 좁은 창(800px)에서 카드가 좁게 그려지는 레이아웃과 등록 대화상자 좌상단 배치는 기존 동작으로 손대지 않았다.
+
+## 2026-12-13 PRM 포털 화면
+
+- 결정: `protectedConflictCount`(선점 충돌 수)는 다른 파트너의 보호 여부를 드러내므로 `duplicateCandidateCount`와 같이 매니저·관리자에게만 값을 주고 그 외 역할은 null. 파트너 화면은 별도 페이지가 아니라 `crm.html`의 [파트너] 메뉴로 둔다.
+- 파트너가 자기 배정을 볼 API가 없어 `GET /api/v1/partner/lead-assignments`(호출자 배정, 최근 200건, 기한 지난 미수락 건은 EXPIRED로 표시)를 추가했다.
+- 포털 [파트너] 메뉴: Deal 등록·목록(매니저는 중복 후보·선점 충돌 열과 심사, 선점 충돌이 있으면 판정은 반려·충돌만), 승인 건 Opportunity 전환, 전환 건 견적(작성·제출·이력, 매니저 승인·반려, 승인 견적 ERP 주문 인계), 내 Lead 배정 수락. Lead 화면에 매니저용 [파트너 배정]을 추가했다. 파트너 전용 사용자는 [파트너] 메뉴로 시작한다.
+- 견적 작성은 품목 1줄·품목 ID 직접 입력(ERP 품목 API 연동 전 단순화).
+- 검증: e2e 116/116(신규 10건), `cargo test` 37/37, clippy `-D warnings`, `node --check`, 로컬 포털에서 p1(등록·전환·견적 작성·제출·이력), pmgr(충돌 열·심사 판정 제한·견적 승인·Lead 배정), p2(배정 수락) 화면 확인. ERP 주문 인계는 Opportunity가 WON이 아니면 서버가 막는 것을 확인했고 한국어 안내를 붙였다(안내 문구 자체는 화면 재확인 안 함).
+- 미해결: 포털 시각 표시는 UTC 기준(기존 `fmt` 동작).
+
+## 2026-12-13 PRM 동시 승인 검증
+
+- e2e에 겹치는 두 파트너 등록(p1 `Race N`, p2 `race N`)을 매니저가 병렬로 APPROVE하는 시나리오를 5회 추가했다. 기대값은 매회 200 1건·409 1건.
+- 결과: 회사 단위 `pg_advisory_xact_lock` 적용 상태에서 121/121 통과. 잠금 쿼리를 임시로 제거한 변이 실행에서는 5회 중 4회가 이중 승인(200 200)되어 테스트가 경합을 잡아냄을 확인했고, 코드는 원복했다(서버 코드 변경 없음).
+- 한계: 경합 재현은 타이밍에 의존해 잠금이 없어도 일부 회차는 통과할 수 있다(5회 반복으로 보완).
+
+## 2026-12-13 포털 시각 현지 시간 표시
+
+- 포털 `fmt`가 서버 UTC ISO 시각을 잘라서 그대로 보여, 수락 기한 18:00(KST) 입력이 09:00으로 보였다. 브라우저 현지 시각(`YYYY-MM-DD HH:mm`)으로 변환해 보여주도록 바꿨다. 날짜만 있는 값과 해석할 수 없는 값은 그대로 둔다. 서버 저장·응답은 UTC 그대로다.
+- 검증: `node --check`, Node(Asia/Seoul)에서 `2026-12-20T09:00:00Z` → `2026-12-20 18:00` 확인, 로컬 포털에서 p2 Lead 배정의 수락 기한·수락 시각이 KST로 표시됨을 확인.
+
+## 2026-12-13 포털 견적 초안 수정·여러 품목
+
+- 견적 작성·수정 대화상자에서 품목을 한 줄에 '품목ID, 수량, 단가'로 여러 줄 입력한다(쉼표·공백 구분, 형식이 틀리면 몇 번째 줄인지 안내). 작성과 수정이 같은 입력을 쓰고, 수정은 기존 품목·통화·메모를 채워서 연다.
+- [수정] 버튼은 서버 `update_quote`와 같은 조건(DRAFT·REJECTED, 또는 APPROVED이면서 ERP 주문 REJECTED)에서만 보인다. 서버 변경 없음.
+- 품목은 MDM 프로젝션에 활성 상태로 있어야 저장된다(서버 422). 품목 검색·단가 자동 채움은 ERP 품목·단가 API 연동 후 과제.
+- 검증: `node --check`, 품목 파싱 단위 확인, 로컬 포털에서 p1이 Deal 전환 → 2품목 견적 작성(3501.5) → 수정(6501.5) → 제출, 형식 오류 안내와 제출 후 [수정] 숨김을 확인했다. 두 번째 품목은 MDM 품목 이벤트로 로컬 DB에만 추가했다.
+
+## 2026-12-13 파트너 Lead 배정 거절
+
+- 결정: 거절하면 Lead 담당자(owner)를 배정한 매니저(`assigned_by`)로 되돌려 바로 재배정할 수 있게 한다.
+- `POST /api/v1/partner/leads/{leadId}/assignments/{assignmentId}/decline`(사유 필수, 1~1000자). 호출자 본인에게 배정된 수락 기한 내 ASSIGNED 건만 DECLINED로 바꾸고 그 외는 409. Lead version이 올라가며, 감사 로그 `PARTNER_LEAD_DECLINED`(사유 포함)와 이벤트 `com.ax.crm.partner.lead.assignment.declined.v1`(사유·복귀 담당자 포함)을 남긴다. 배정 테이블에 사유 컬럼은 추가하지 않았다(감사 로그·이벤트에 보관).
+- 포털 [내 Lead 배정]의 ASSIGNED 건에 [거절](사유 입력)을 추가했다.
+- 검증: e2e 134/134(신규 13건: 사유 없음 400, 다른 파트너 409, 거절 200·DECLINED, 재거절·거절 후 수락 409, 담당자 매니저 복귀, 내 배정 목록 DECLINED, 재배정 201), `cargo test` 37/37, clippy `-D warnings`, `node --check`, 로컬 포털에서 p2 거절 확인.
+
+## 2026-12-13 포털 알림 (파트너·매니저)
+
+- 기존 알림은 서비스 요청·고객 클레임을 함께 불러와 하나라도 실패하면(파트너는 권한 없음) 알림 전체가 비었다. 목록별로 따로 불러와(`Promise.allSettled`) 실패한 목록만 건너뛴다.
+- 추가 알림: 파트너 등 PRM 역할 사용자는 수락 기한 24시간 이내 미수락 Lead 배정, 매니저·관리자는 심사 대기(SUBMITTED·UNDER_REVIEW) Deal. 둘 다 [파트너] 메뉴로 연결된다. 서버 변경 없음.
+- 검증: `node --check`, 로컬 포털에서 p2(수락 기한 임박 배정 1건, 알림 패널 표시)와 pmgr(심사 대기 Deal 6건) 알림을 확인했다. 서비스 요청·클레임 알림은 코드 경로만 유지했고 이번에 화면 재확인은 하지 않았다.
+
+## 2026-12-13 매니저 Lead 배정 현황
+
+- 결정: 기존 "내 배정" API는 그대로 두고 매니저 전용 `GET /api/v1/partner/lead-assignments/managed`를 신설했다.
+- 매니저·관리자만 호출 가능. Lead의 영업조직·사업부가 호출자 데이터 범위 안인 배정 전체(최근 200건, 관리자는 전사). 기한 지난 미수락 건은 EXPIRED로 표시하고, Lead 담당자·Lead version·거절 사유를 함께 준다. 거절 사유는 배정 테이블에 없어 같은 파트너가 그 배정 이후 남긴 첫 거절 감사 로그에서 가져온다(스키마 변경 없음).
+- 포털 [파트너] 메뉴에 매니저용 "배정 현황" 카드를 추가했다. Lead별 최신 배정이 EXPIRED·DECLINED이면 [재배정]을 보여준다.
+- e2e 범위 검증을 위해 KR02 범위 매니저 토큰 `pmgr2`를 `jwks.py`에 추가했다(로컬 포털 사용자 목록에도 보인다).
+- 검증: e2e 143/143(신규 9건: 파트너 403, 거절 사유·재배정 후 담당자, 수락 건, 범위 밖 매니저 미노출, 관리자 전사), `cargo test` 37/37, clippy `-D warnings`, `node --check`, 로컬 포털에서 pmgr 카드·거절 사유(배정별)·재배정 확인.
+
+## 2026-12-13 상태별 견적 목록·견적 알림
+
+- `GET /api/v1/partner/quotes?status=`(DRAFT·SUBMITTED·APPROVED·REJECTED, 생략 시 전체, 최근 수정순 200건)를 추가했다. 접근 규칙은 기존 `quote_access`와 같다: Opportunity가 호출자 데이터 범위 안이어야 하고, 매니저·관리자가 아니면 본인 소유 Opportunity의 견적만. 항목에 `opportunityName`을 더한다. 기간 필터는 두지 않았다(호출자가 `updatedAt`으로 거름).
+- 포털 알림: 매니저·관리자는 승인 대기(SUBMITTED) 견적, 매니저가 아닌 PRM 사용자는 최근 7일 안에 승인·반려된 본인 견적(결정: 7일, 읽음 처리 없음). 승인 후 ERP 인계 등으로 `updatedAt`이 바뀌면 7일이 다시 계산된다.
+- 검증: e2e 159/159(신규 16건: 잘못된 status 400, 매니저·소유자 조회, 다른 파트너·범위 밖 매니저 미노출, 승인 후 APPROVED 목록, 전체 조회), `cargo test` 37/37, clippy `-D warnings`, `node --check`, 로컬 포털에서 pmgr 승인 대기 알림과 rep 승인 결과 알림 확인. e2e 첫 실행의 1건 실패는 앞 시나리오가 Opportunity 이름을 바꾼 데 따른 기대값 오류여서 기대값을 고쳤다.
+
+## 2026-12-13 Deal 목록 Opportunity 단계
+
+- 파트너는 Opportunity를 조회할 수 없어 ERP 주문 인계(WON 필요)가 막힌 이유를 알 수 없었다. Deal Registration 목록 항목에 전환된 Opportunity의 현재 단계 `opportunityStage`(전환 전 null)를 추가했다. 금액·확률 등 다른 Opportunity 정보는 넣지 않았다.
+- 포털 Deal 목록에 "Opportunity 단계" 열을 추가했다.
+- 검증: e2e 167/167(신규 8건: 전환 전 null, 전환 후 OPEN, 매니저 단계 변경 후 DISCOVERY 반영), `cargo test` 37/37, clippy `-D warnings`, `node --check`, 로컬 포털 p1 Deal 목록에서 열·값 확인. 첫 e2e 실행의 2건 실패는 테스트가 OPEN→PROPOSAL로 바로 바꾸려 한 것(전이 규칙상 OPEN→DISCOVERY 먼저)이어서 테스트를 고쳤다.
+
+## 2026-12-13 매니저 견적 승인 대기 카드
+
+- 매니저가 Deal마다 견적 패널을 열지 않고 승인할 수 있게 [파트너] 메뉴에 "견적 승인 대기" 카드를 추가했다(`GET /partner/quotes?status=SUBMITTED`). 카드에서 바로 승인(메모)·반려(사유 필수)한다. 매니저·관리자에게만 보인다. 서버 변경 없음.
+- 검증: `node --check`, 로컬 포털에서 rep가 제출한 견적 2건을 pmgr가 카드에서 승인·반려하고 처리 후 목록이 비는 것을 확인했다(제출 견적은 로컬 테스트 DB에만 API로 생성).
