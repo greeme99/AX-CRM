@@ -152,3 +152,6 @@
 - Contact 목록에 공통 검색어 `q`를 추가했다. 이름·이메일에 대해 와일드카드 없는 대소문자 무시 부분 일치를 사용하며, 기존 동의 상태·선호 채널·고객/데이터 범위·페이지네이션을 유지한다.
 - CRM 개발 진척 리포트 v0.1.0을 추가했다. G0~G4·PRM·Customer 360·Service/Claim·AI Mock의 현재 상태와 `CRM 솔루션 개발 참조.md`의 Salesforce Manufacturing Cloud·Dynamics 365·세일즈포인트·리캐치 capability 기준을 비교한다.
 - 리포트 버전 비교 기능으로 JSON 스냅샷의 지표·capability 상태 변경을 Markdown으로 생성한다. 최초 기준선은 `docs/reports/snapshots/crm-progress-v0.1.0.json`이며 `tools/compare_crm_report_versions.py`가 후속 버전 비교를 담당한다.
+- 제조·장기 공급/Forecast 첫 수직 증분을 추가했다. 영업이 월별 품목 수량 전망을 `DRAFT`로 등록·조회하고, 소유자 또는 영업관리자가 `If-Match-Version`으로 `SUBMITTED` 전환할 수 있다.
+- Forecast 제출은 `com.ax.crm.sales-forecast.submitted.v1` CloudEvent를 Transactional Outbox에 기록한다. CRM은 영업 입력과 제출 경계만 소유하고 확정 수요예측 원장은 SCM이 소유한다.
+- Forecast 입력은 월 초일·양수 수량·ACTIVE MDM 품목·회사/JWT 데이터 범위를 검증한다. 표준가격·재고·ATP·확정 계획 계산은 다음 SCM/ERP 연계 증분으로 남겼다.
