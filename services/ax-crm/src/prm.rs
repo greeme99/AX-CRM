@@ -776,16 +776,21 @@ pub async fn list_quotes(
 pub async fn list_quotes_by_status(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
     let status = status_filter(&q.0, QUOTE_STATUSES)?;
+    let order_status = q
+        .0
+        .get("orderStatus")
+        .map(|value| one_of("orderStatus", value, QUOTE_ORDER_STATUSES).map(|_| value.clone()))
+        .transpose()?;
     let (page_no, size) = page(&q.0);
     let offset = (page_no - 1) * size;
-    let filter = "q.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) and ($5 or o.owner_id=$6) and ($7::text is null or q.status=$7)";
+    let filter = "q.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) and ($5 or o.owner_id=$6) and ($7::text is null or q.status=$7) and ($8::text is null or q.order_status=$8)";
     let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_quotes q join crm.opportunities o on o.id=q.opportunity_id and o.company_code=q.company_code where {filter}"))
         .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
-        .bind(manager(&actor)).bind(&actor.actor_id).bind(&status).fetch_one(&a.pool).await?;
-    let sql = format!("select {} || jsonb_build_object('opportunity_name', o.name) from crm.partner_quotes q join crm.opportunities o on o.id=q.opportunity_id and o.company_code=q.company_code where {filter} order by q.updated_at desc limit $8 offset $9", quote_row());
+        .bind(manager(&actor)).bind(&actor.actor_id).bind(&status).bind(&order_status).fetch_one(&a.pool).await?;
+    let sql = format!("select {} || jsonb_build_object('opportunity_name', o.name) from crm.partner_quotes q join crm.opportunities o on o.id=q.opportunity_id and o.company_code=q.company_code where {filter} order by q.updated_at desc limit $9 offset $10", quote_row());
     let items: Vec<Value> = sqlx::query_scalar(&sql)
         .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
-        .bind(manager(&actor)).bind(&actor.actor_id).bind(&status).bind(size).bind(offset)
+        .bind(manager(&actor)).bind(&actor.actor_id).bind(&status).bind(&order_status).bind(size).bind(offset)
         .fetch_all(&a.pool).await?;
     out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
 }
