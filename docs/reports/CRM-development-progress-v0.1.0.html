@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AX-CRM 개발 진척 및 벤치마킹 현황 v0.1.0</title>
+  <style>
+    :root { --navy:#12243b; --blue:#2f6fed; --ink:#172334; --muted:#4b5d73; --line:#dbe3ee; --paper:#f6f8fb; --green:#08633f; --amber:#854d0e; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font:14px/1.6 "Segoe UI", "Malgun Gothic", sans-serif; }
+    header { color:#fff; background:linear-gradient(120deg,#10233d,#1c4775); padding:34px 6vw 30px; }
+    header p { margin:6px 0 0; color:#d7e7fa; }
+    main { max-width:1360px; margin:0 auto; padding:28px 6vw 56px; }
+    h1,h2,h3 { margin:0 0 12px; line-height:1.25; } h1 { font-size:30px; } h2 { margin-top:34px; font-size:21px; } h3 { font-size:16px; }
+    .meta,.card,.panel { background:#fff; border:1px solid var(--line); border-radius:12px; box-shadow:0 4px 18px #10233d0d; }
+    .meta { display:flex; flex-wrap:wrap; gap:18px 36px; padding:14px 18px; margin-bottom:20px; } .meta b { display:block; color:var(--muted); font-size:11px; text-transform:uppercase; }
+    .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; } .card { padding:17px; } .card .value { font-size:27px; font-weight:700; color:var(--blue); } .card small { color:var(--muted); }
+    .panel { padding:18px; margin-top:16px; overflow:auto; } table { width:100%; border-collapse:collapse; min-width:760px; } th,td { padding:10px 11px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; } th { color:var(--muted); background:#f8fafc; font-size:12px; } tr:last-child td { border-bottom:0; }
+    .pill { display:inline-block; padding:2px 9px; border-radius:99px; background:#e8f0ff; color:#2058bd; font-size:12px; font-weight:600; } .pill.green { background:#e6f7ef; color:var(--green); } .pill.amber { background:#fff2dc; color:var(--amber); }
+    .note { padding:13px 15px; border-left:4px solid var(--blue); background:#eef5ff; margin:14px 0; } .muted { color:var(--muted); }
+    .compare { display:grid; grid-template-columns:1fr 1fr; gap:14px; } .compare label { display:block; font-weight:600; } input[type=file] { width:100%; margin-top:7px; padding:9px; border:1px solid var(--line); border-radius:7px; background:#fff; } button { margin-top:12px; border:0; border-radius:7px; padding:9px 14px; background:var(--blue); color:#fff; font-weight:600; cursor:pointer; } button:hover { filter:brightness(.92); }
+    pre { white-space:pre-wrap; margin:14px 0 0; padding:14px; border-radius:8px; background:#101b2a; color:#dbeafe; overflow:auto; } footer { color:var(--muted); margin-top:28px; font-size:12px; }
+    @media (max-width:700px) { h1 { font-size:24px; } .compare { grid-template-columns:1fr; } main { padding-left:4vw; padding-right:4vw; } }
+  </style>
+</head>
+<body>
+  <header><h1>AX-CRM 개발 진척 및 벤치마킹 현황</h1><p>v0.1.0 · 2026-12-14 · Draft</p></header>
+  <main>
+    <section class="meta">
+      <div><b>문서 ID</b>AXCRM-RPT-PROGRESS-001</div><div><b>기준 커밋</b><code>3f06be5</code></div><div><b>근거</b>저장소 코드·OpenAPI·PRD·자동시험</div><div><b>운영 판정</b><span class="pill amber">G4 미착수</span></div>
+    </section>
+
+    <section class="cards">
+      <div class="card"><small>OpenAPI paths</small><div class="value">50</div></div><div class="card"><small>Operations</small><div class="value">63</div></div><div class="card"><small>Schemas</small><div class="value">70</div></div><div class="card"><small>Rust tests</small><div class="value">38</div><span class="pill green">통과</span></div><div class="card"><small>G3</small><div class="value">Mock/Shadow</div></div>
+    </section>
+
+    <h2>개발 단계 현황</h2>
+    <div class="panel"><table><thead><tr><th>단계</th><th>현재 구현</th><th>남은 검증·인수 조건</th><th>상태</th></tr></thead><tbody>
+      <tr><td>G0</td><td>소유권·상태전이·RBAC·OpenAPI/Event·E2E 후보·ADR-018</td><td>개인정보·역할 정책 및 ERP/QMS 운영 계약 Governance Debt</td><td><span class="pill green">완료·조건부</span></td></tr>
+      <tr><td>G1</td><td>Rust API, OIDC 경계, RFC 9457, 멱등성, 감사, Outbox/Inbox, Health</td><td>실 Keycloak·운영 DB·플랫폼 관통 검증</td><td><span class="pill green">구현</span></td></tr>
+      <tr><td>G2</td><td>Sales·PRM·Service·Claim·Customer 360·AI Mock</td><td>멀티 파이프라인·영업일보·PRM KPI·실 QMS 계약</td><td><span class="pill green">구현·부분</span></td></tr>
+      <tr><td>G3</td><td>Shadow Outbox/Inbox, Archive, 재처리·DLQ 분류</td><td>실 Broker/Adapter, 운영 SLO, 장애 복구, Pilot</td><td><span class="pill amber">Mock/Shadow</span></td></tr>
+      <tr><td>G4</td><td>Gate 6 증적 미착수</td><td>E2E·보안·감사·멱등·Rollback·운영 승인</td><td><span class="pill amber">미착수</span></td></tr>
+    </tbody></table></div>
+
+    <h2>벤치마킹 모델 대비 구현 현황</h2>
+    <p class="muted">비교 기준은 저장소의 <code>doc/CRM 솔루션 개발 참조.md</code>다. 동일 부하·가격·운영환경의 성능 비교가 아닌 capability 설계 참고용 정성 비교다.</p>
+    <div class="panel"><table><thead><tr><th>Capability</th><th>Salesforce Manufacturing</th><th>Dynamics 365</th><th>세일즈포인트</th><th>리캐치</th><th>AX-CRM 현재</th><th>차이·다음 우선순위</th></tr></thead><tbody>
+      <tr><td>제조·장기 공급/Forecast</td><td>●●●</td><td>●●○</td><td>●●○</td><td>●○○</td><td>●○○ 단일 STANDARD</td><td>멀티 파이프라인·물량 전망 Phase 2/3</td></tr>
+      <tr><td>계층형 Account·RBAC</td><td>●●○</td><td>●●●</td><td>●●○</td><td>●○○</td><td>●●○ overlay·JWT 범위</td><td>실 Keycloak 관통 검증</td></tr>
+      <tr><td>견적·품목·수주 경계</td><td>●●○</td><td>●●○</td><td>●●●</td><td>●○○</td><td>●●○ Quote·FX·Handoff</td><td>실 ERP 원장·Adapter 계약</td></tr>
+      <tr><td>파트너·Lead Distribution</td><td>●●●</td><td>●●○</td><td>●●○</td><td>●●●</td><td>●●○ PRM·배정·Quote</td><td>파트너 목표·MDF·리베이트 Phase 4</td></tr>
+      <tr><td>활동·Timeline·360</td><td>●●○</td><td>●●○</td><td>●●○</td><td>●●●</td><td>●●○ Interaction·Timeline</td><td>브라우저 UAT·대시보드</td></tr>
+      <tr><td>AI·분석 보조</td><td>●●○</td><td>●●○</td><td>●○○</td><td>●○○</td><td>●○○ AI Mock</td><td>근거·권한·유보 평가</td></tr>
+      <tr><td>연계·운영 성숙도</td><td>●●●</td><td>●●●</td><td>●●○</td><td>●●○</td><td>●○○ Mock/Shadow</td><td>실 Broker·Adapter·SLO·DR</td></tr>
+    </tbody></table></div>
+
+    <h2>버전 비교</h2>
+    <div class="panel"><p class="muted">두 CRM progress JSON 스냅샷을 선택하면 지표와 capability 상태의 추가·삭제·변경을 브라우저에서 비교합니다.</p><div class="compare"><div><label for="before">이전 버전 JSON</label><input id="before" type="file" accept="application/json"></div><div><label for="after">이후 버전 JSON</label><input id="after" type="file" accept="application/json"></div></div><button id="compare" type="button">버전 비교 실행</button><pre id="result" aria-live="polite">JSON 파일 두 개를 선택하세요.</pre></div>
+
+    <div class="note"><b>해석 주의.</b> 현재 구현은 운영 준비 완료나 상용 제품 대비 우위를 의미하지 않는다. 실 Broker·ERP/QMS Adapter·운영 DB Migration·제한 사용자 Pilot·Gate 6 승인 전까지는 Mock/Shadow 단계로 판정한다.</div>
+    <footer>Generated from AX-CRM repository evidence. Previous report versions remain immutable. Report source: docs/reports/CRM-development-progress-v0.1.0.md.</footer>
+  </main>
+  <script>
+    const readJson = file => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => { try { resolve(JSON.parse(r.result)); } catch (e) { reject(e); } }; r.onerror = reject; r.readAsText(file, 'utf-8'); });
+    const esc = value => String(value).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+    document.getElementById('compare').addEventListener('click', async () => {
+      const before = document.getElementById('before').files[0], after = document.getElementById('after').files[0], result = document.getElementById('result');
+      if (!before || !after) { result.textContent = '이전 버전과 이후 버전 JSON을 모두 선택하세요.'; return; }
+      try {
+        const [a, b] = await Promise.all([readJson(before), readJson(after)]), rows = [], keys = new Set([...Object.keys(a.metrics || {}), ...Object.keys(b.metrics || {})]);
+        for (const key of [...keys].sort()) { const old = a.metrics?.[key] ?? '-', current = b.metrics?.[key] ?? '-'; rows.push(`${key}: ${JSON.stringify(old)} -> ${JSON.stringify(current)}`); }
+        const amap = Object.fromEntries((a.capabilities || []).map(x => [x.id, x])), bmap = Object.fromEntries((b.capabilities || []).map(x => [x.id, b.capabilities.find(y => y.id === x.id)]));
+        const ids = new Set([...Object.keys(amap), ...Object.keys(bmap)]); rows.push('', 'Capability:');
+        for (const id of [...ids].sort()) rows.push(`${id}: ${amap[id]?.status || 'added'} -> ${bmap[id]?.status || 'removed'}`);
+        result.innerHTML = esc(`# ${a.report_version} -> ${b.report_version}\n\n${rows.join('\n')}`);
+      } catch (error) { result.textContent = `비교 실패: ${error.message}`; }
+    });
+  </script>
+</body>
+</html>
