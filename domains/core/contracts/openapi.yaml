@@ -861,14 +861,15 @@ paths:
     get:
       tags: [Customer360]
       operationId: getAccountTimeline
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: 원본 시스템별 Customer 360 Timeline
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/TimelineEntry' }
+              schema: { $ref: '#/components/schemas/TimelinePage' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/accounts/{erpCustomerId}:
@@ -1938,6 +1939,14 @@ components:
         sourceVersion: { type: [integer, 'null'] }
         occurredAt: { type: string, format: date-time }
         summary: { type: string }
+    TimelinePage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/TimelineEntry' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     Insight:
       type: object
       required: [id, companyCode, insightType, subjectType, subjectId, status, modelVersion, generatedAt, version]
