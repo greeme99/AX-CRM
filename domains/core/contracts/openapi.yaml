@@ -728,6 +728,7 @@ paths:
       operationId: listContacts
       parameters:
         - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/SearchQuery'
         - name: consentStatus
           in: query
           schema: { type: string, enum: [UNKNOWN, GRANTED, WITHDRAWN] }
