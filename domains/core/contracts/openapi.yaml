@@ -620,6 +620,7 @@ paths:
       parameters:
         - { name: pipelineType, in: query, schema: { type: string, enum: [STANDARD, OEM_PART, CHANNEL, PROCUREMENT] } }
         - { name: status, in: query, schema: { type: string, enum: [DRAFT, SUBMITTED, SUPERSEDED] } }
+        - { name: scmStatus, in: query, schema: { type: string, enum: [PENDING, PUBLISHED, REJECTED] } }
         - $ref: '#/components/parameters/ErpCustomerIdQuery'
         - $ref: '#/components/parameters/ItemIdQuery'
         - $ref: '#/components/parameters/PageQuery'
@@ -1880,7 +1881,7 @@ components:
         total: { type: integer }
     SalesForecast:
       type: object
-      required: [id, companyCode, pipelineType, erpCustomerId, itemId, forecastMonth, quantity, uom, status, ownerId, version]
+      required: [id, companyCode, pipelineType, erpCustomerId, itemId, forecastMonth, quantity, uom, status, scmStatus, sopStatus, ownerId, version]
       properties:
         id: { type: string, format: uuid }
         companyCode: { type: string }
@@ -1895,6 +1896,12 @@ components:
         salesOrgCode: { type: [string, 'null'], maxLength: 32 }
         businessUnitCode: { type: [string, 'null'], maxLength: 32 }
         status: { type: string, enum: [DRAFT, SUBMITTED, SUPERSEDED] }
+        scmStatus: { type: string, enum: [PENDING, PUBLISHED, REJECTED] }
+        scmForecastId: { type: [string, 'null'], maxLength: 100 }
+        sopStatus: { type: string, enum: [PENDING, APPROVED, REJECTED] }
+        sopReferenceId: { type: [string, 'null'], maxLength: 100 }
+        scmReason: { type: [string, 'null'], maxLength: 2000 }
+        scmUpdatedAt: { type: [string, 'null'], format: date-time }
         ownerId: { type: string }
         version: { type: integer, minimum: 1 }
         submittedAt: { type: [string, 'null'], format: date-time }

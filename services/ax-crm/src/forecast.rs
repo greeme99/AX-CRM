@@ -15,6 +15,7 @@ use crate::{
 
 const PIPELINES: &[&str] = &["STANDARD", "OEM_PART", "CHANNEL", "PROCUREMENT"];
 const STATUSES: &[&str] = &["DRAFT", "SUBMITTED", "SUPERSEDED"];
+const SCM_STATUSES: &[&str] = &["PENDING", "PUBLISHED", "REJECTED"];
 const ROW: &str = "to_jsonb(t) || jsonb_build_object('quantity', t.quantity::text)";
 
 #[derive(Deserialize)]
@@ -68,17 +69,18 @@ async fn item_exists(a: &App, actor: &Actor, item: Uuid) -> ApiResult<()> {
 pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.read()?;
     let status = status_filter(&q, STATUSES)?;
+    let scm_status = q.get("scmStatus").map(|v| one_of("scmStatus", v, SCM_STATUSES).map(|_| v.clone())).transpose()?;
     let customer = uuid_filter(&q, "erpCustomerId")?;
     let item = uuid_filter(&q, "itemId")?;
     let pipeline = q.get("pipelineType").map(|v| one_of("pipelineType", v, PIPELINES).map(|_| v.clone())).transpose()?;
     let (page_no, size) = page(&q);
-    let filter = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4)))) and ($5::text is null or status=$5) and ($6::text is null or pipeline_type=$6) and ($7::uuid is null or erp_customer_id=$7) and ($8::uuid is null or item_id=$8)";
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select {ROW} from crm.sales_forecasts t where {filter} order by forecast_month desc, updated_at desc limit $9 offset $10"))
+    let filter = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4)))) and ($5::text is null or status=$5) and ($6::text is null or scm_status=$6) and ($7::text is null or pipeline_type=$7) and ($8::uuid is null or erp_customer_id=$8) and ($9::uuid is null or item_id=$9)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select {ROW} from crm.sales_forecasts t where {filter} order by forecast_month desc, updated_at desc limit $10 offset $11"))
         .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
-        .bind(&status).bind(&pipeline).bind(customer).bind(item).bind(size).bind((page_no - 1) * size).fetch_all(&a.pool).await?;
+        .bind(&status).bind(&scm_status).bind(&pipeline).bind(customer).bind(item).bind(size).bind((page_no - 1) * size).fetch_all(&a.pool).await?;
     let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.sales_forecasts t where {filter}"))
         .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
-        .bind(&status).bind(&pipeline).bind(customer).bind(item).fetch_one(&a.pool).await?;
+        .bind(&status).bind(&scm_status).bind(&pipeline).bind(customer).bind(item).fetch_one(&a.pool).await?;
     out(StatusCode::OK, json!({"items": camel(Value::Array(items)), "page": page_no, "size": size, "total": total}))
 }
 
