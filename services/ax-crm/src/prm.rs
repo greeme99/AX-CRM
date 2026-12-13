@@ -771,20 +771,23 @@ pub async fn list_quotes(
     )
 }
 
-/// 상태별 견적 목록(최근 수정순 200건). 기존 quote_access와 같게 Opportunity가 데이터 범위 안이고,
+/// 상태별 견적 목록. 기존 quote_access와 같게 Opportunity가 데이터 범위 안이고,
 /// 매니저가 아니면 본인 소유 Opportunity의 견적만 보인다.
-/// ponytail: 기간 필터 없이 최근 200건. 알림 기간(예: 7일)은 호출자가 updatedAt으로 거른다.
 pub async fn list_quotes_by_status(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
-    let status = q.get("status").cloned();
-    if let Some(v) = &status {
-        one_of("status", v, &["DRAFT", "SUBMITTED", "APPROVED", "REJECTED"])?;
-    }
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select {} || jsonb_build_object('opportunity_name', o.name) from crm.partner_quotes q join crm.opportunities o on o.id=q.opportunity_id and o.company_code=q.company_code where q.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) and ($5 or o.owner_id=$6) and ($7::text is null or q.status=$7) order by q.updated_at desc limit 200", quote_row()))
+    let status = status_filter(&q.0, QUOTE_STATUSES)?;
+    let (page_no, size) = page(&q.0);
+    let offset = (page_no - 1) * size;
+    let filter = "q.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) and ($5 or o.owner_id=$6) and ($7::text is null or q.status=$7)";
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_quotes q join crm.opportunities o on o.id=q.opportunity_id and o.company_code=q.company_code where {filter}"))
         .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
-        .bind(manager(&actor)).bind(&actor.actor_id).bind(status)
+        .bind(manager(&actor)).bind(&actor.actor_id).bind(&status).fetch_one(&a.pool).await?;
+    let sql = format!("select {} || jsonb_build_object('opportunity_name', o.name) from crm.partner_quotes q join crm.opportunities o on o.id=q.opportunity_id and o.company_code=q.company_code where {filter} order by q.updated_at desc limit $8 offset $9", quote_row());
+    let items: Vec<Value> = sqlx::query_scalar(&sql)
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
+        .bind(manager(&actor)).bind(&actor.actor_id).bind(&status).bind(size).bind(offset)
         .fetch_all(&a.pool).await?;
-    out(StatusCode::OK, json!({"items": items, "total": items.len()}))
+    out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
 }
 
 pub async fn get_quote(
