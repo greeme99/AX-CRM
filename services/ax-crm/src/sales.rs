@@ -43,6 +43,18 @@ pub fn uuid_filter(q: &HashMap<String, String>, key: &str) -> ApiResult<Option<U
     q.get(key).map(|v| Uuid::parse_str(v).map_err(|_| problem(400, "Invalid request").detail(format!("{key} must be a UUID")))).transpose()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_applies_defaults_and_bounds() {
+        assert_eq!(page(&HashMap::new()), (1, 50));
+        assert_eq!(page(&HashMap::from([(String::from("page"), String::from("2")), (String::from("size"), String::from("100"))])), (2, 100));
+        assert_eq!(page(&HashMap::from([(String::from("page"), String::from("0")), (String::from("size"), String::from("101"))])), (1, 100));
+    }
+}
+
 /// 회사 경계 안의 단건 조회. 없으면 404.
 pub async fn find(ex: impl PgExecutor<'_>, expr: &str, table: &str, label: &str, id: Uuid, company: &str) -> ApiResult<Value> {
     sqlx::query_scalar::<_, Value>(&format!("select {expr} from crm.{table} t where id=$1 and company_code=$2"))
@@ -551,9 +563,14 @@ pub async fn list_interactions(State(a): State<App>, actor: Actor, q: Q) -> ApiR
     actor.read()?;
     let contact = uuid_filter(&q, "contactId")?;
     let customer = uuid_filter(&q, "erpCustomerId")?;
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.interactions t where company_code=$1 and ($2::uuid is null or contact_id=$2) and ($3::uuid is null or erp_customer_id=$3) order by occurred_at desc limit 100")
-        .bind(&actor.company_code).bind(contact).bind(customer).fetch_all(&a.pool).await?;
-    out(StatusCode::OK, Value::Array(items))
+    let (page_no, size) = page(&q);
+    let offset = (page_no - 1) * size;
+    let filter = "company_code=$1 and ($2::uuid is null or contact_id=$2) and ($3::uuid is null or erp_customer_id=$3)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(interactions) from crm.interactions where {filter} order by occurred_at desc limit $4 offset $5"))
+        .bind(&actor.company_code).bind(contact).bind(customer).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.interactions where {filter}"))
+        .bind(&actor.company_code).bind(contact).bind(customer).fetch_one(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
 }
 
 pub async fn create_interaction(State(a): State<App>, actor: Actor, Body(d): Body<InteractionInput>) -> ApiResult<Response> {

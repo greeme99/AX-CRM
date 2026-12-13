@@ -11,7 +11,7 @@ use crate::{
     db::{amount, audit, camel, currency, event, new_id, one_of, opt_text, text, version},
     fx, policy,
     problem::{problem, ApiResult, Body},
-    sales::{conflict, find, find_scoped, out, page, require_customer_scope, Q},
+    sales::{conflict, find, find_scoped, out, page, require_customer_scope, status_filter, Q},
     App,
 };
 
@@ -38,6 +38,18 @@ const QUOTE_WRITERS: &[&str] = &[
 ];
 const QUOTE_REVIEWERS: &[&str] = &["crm:sales-manager", "crm:admin"];
 const QUOTE_DECISIONS: &[&str] = &["APPROVE", "REJECT"];
+const QUOTE_STATUSES: &[&str] = &["DRAFT", "SUBMITTED", "APPROVED", "REJECTED"];
+const QUOTE_ORDER_STATUSES: &[&str] = &["NOT_REQUESTED", "PENDING", "ACCEPTED", "REJECTED"];
+const QUOTE_HISTORY_ACTIONS: &[&str] = &[
+    "PARTNER_QUOTE_DRAFT_CREATED",
+    "PARTNER_QUOTE_DRAFT_UPDATED",
+    "PARTNER_QUOTE_SUBMITTED",
+    "PARTNER_QUOTE_APPROVED",
+    "PARTNER_QUOTE_REJECTED",
+    "ERP_HANDOFF_REQUESTED_FROM_QUOTE",
+];
+const ASSIGNMENT_STATUSES: &[&str] = &["ASSIGNED", "ACCEPTED", "DECLINED", "EXPIRED"];
+const DEAL_STATUSES: &[&str] = &["SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED", "CONFLICT", "CONVERTED"];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -116,10 +128,11 @@ fn row() -> String {
 
 pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
+    let status = status_filter(&q.0, DEAL_STATUSES)?;
     let (page_no, size) = page(&q);
     let offset = (page_no - 1) * size;
     // 본인 등록분 또는 can_review_deal 규칙(범위 내 매니저, 전사는 admin·executive만).
-    let filter = "t.company_code=$1 and (t.submitted_by=$2 or ($3 and ($4 or t.sales_org_code = any($5) or t.business_unit_code = any($6))))";
+    let filter = "t.company_code=$1 and (t.submitted_by=$2 or ($3 and ($4 or t.sales_org_code = any($5) or t.business_unit_code = any($6)))) and ($7 is null or t.status=$7)";
     let total: i64 = sqlx::query_scalar(&format!(
         "select count(*) from crm.partner_deal_registrations t where {filter}"
     ))
@@ -129,9 +142,10 @@ pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Respons
     .bind(actor.unrestricted_scope())
     .bind(&actor.sales_org_codes)
     .bind(&actor.business_unit_codes)
+    .bind(&status)
     .fetch_one(&a.pool)
     .await?;
-    let sql = format!("select {} from crm.partner_deal_registrations t where {filter} order by t.created_at desc limit $7 offset $8", row());
+    let sql = format!("select {} from crm.partner_deal_registrations t where {filter} order by t.created_at desc limit $8 offset $9", row());
     let items = sqlx::query_scalar::<_, Value>(&sql)
         .bind(&actor.company_code)
         .bind(&actor.actor_id)
@@ -139,6 +153,7 @@ pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Respons
         .bind(actor.unrestricted_scope())
         .bind(&actor.sales_org_codes)
         .bind(&actor.business_unit_codes)
+        .bind(&status)
         .bind(size)
         .bind(offset)
         .fetch_all(&a.pool)
@@ -442,6 +457,30 @@ pub async fn assign_lead(
     )
 }
 
+pub async fn list_lead_assignments(
+    State(a): State<App>,
+    actor: Actor,
+    axum::extract::Path(lead_id): axum::extract::Path<Uuid>,
+    q: Q,
+) -> ApiResult<Response> {
+    actor.require(DEAL_READERS)?;
+    find_scoped(&a.pool, "to_jsonb(t)", "leads", "Lead", lead_id, &actor).await?;
+    sqlx::query("update crm.partner_lead_assignments set status='EXPIRED' where company_code=$1 and lead_id=$2 and status='ASSIGNED' and accept_by<=now()")
+        .bind(&actor.company_code).bind(lead_id).execute(&a.pool).await?;
+    let status = status_filter(&q.0, ASSIGNMENT_STATUSES)?;
+    let (page_no, size) = page(&q.0);
+    let offset = (page_no - 1) * size;
+    let manager_scope = manager(&actor);
+    let filter = "company_code=$1 and lead_id=$2 and ($3 or assigned_to=$4) and ($5 is null or status=$5)";
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_lead_assignments where {filter}"))
+        .bind(&actor.company_code).bind(lead_id).bind(manager_scope).bind(&actor.actor_id).bind(&status)
+        .fetch_one(&a.pool).await?;
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from crm.partner_lead_assignments t where {filter} order by t.created_at desc limit $6 offset $7"))
+        .bind(&actor.company_code).bind(lead_id).bind(manager_scope).bind(&actor.actor_id).bind(&status).bind(size).bind(offset)
+        .fetch_all(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
+}
+
 pub async fn accept_lead_assignment(
     State(a): State<App>,
     actor: Actor,
@@ -454,6 +493,8 @@ pub async fn accept_lead_assignment(
         "crm:admin",
     ])?;
     let mut tx = a.pool.begin().await?;
+    sqlx::query("update crm.partner_lead_assignments set status='EXPIRED' where company_code=$1 and lead_id=$2 and status='ASSIGNED' and accept_by<=now()")
+        .bind(&actor.company_code).bind(lead_id).execute(&mut *tx).await?;
     let updated = sqlx::query("update crm.partner_lead_assignments set status='ACCEPTED',accepted_at=now() where id=$1 and lead_id=$2 and company_code=$3 and assigned_to=$4 and status='ASSIGNED' and accept_by>now()")
         .bind(assignment_id).bind(lead_id).bind(&actor.company_code).bind(&actor.actor_id).execute(&mut *tx).await?;
     if updated.rows_affected() != 1 {
@@ -503,6 +544,8 @@ pub async fn decline_lead_assignment(
     actor.require(DEAL_READERS)?;
     text("reason", &input.reason, 1, 1000)?;
     let mut tx = a.pool.begin().await?;
+    sqlx::query("update crm.partner_lead_assignments set status='EXPIRED' where company_code=$1 and lead_id=$2 and status='ASSIGNED' and accept_by<=now()")
+        .bind(&actor.company_code).bind(lead_id).execute(&mut *tx).await?;
     let assigned_by: Option<String> = sqlx::query_scalar("update crm.partner_lead_assignments set status='DECLINED' where id=$1 and lead_id=$2 and company_code=$3 and assigned_to=$4 and status='ASSIGNED' and accept_by>now() returning assigned_by")
         .bind(assignment_id).bind(lead_id).bind(&actor.company_code).bind(&actor.actor_id).fetch_optional(&mut *tx).await?;
     let Some(assigned_by) = assigned_by else {
@@ -684,6 +727,7 @@ pub async fn list_quotes(
     State(a): State<App>,
     actor: Actor,
     axum::extract::Path(opportunity_id): axum::extract::Path<Uuid>,
+    q: Q,
 ) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
     let opportunity = find_scoped(
@@ -696,11 +740,22 @@ pub async fn list_quotes(
     )
     .await?;
     quote_access(&actor, &opportunity)?;
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select {} from crm.partner_quotes q where q.company_code=$1 and q.opportunity_id=$2 order by q.created_at desc", quote_row()))
-        .bind(&actor.company_code).bind(opportunity_id).fetch_all(&a.pool).await?;
+    let status = status_filter(&q.0, QUOTE_STATUSES)?;
+    let order_status = q
+        .0
+        .get("orderStatus")
+        .map(|value| one_of("orderStatus", value, QUOTE_ORDER_STATUSES).map(|_| value.clone()))
+        .transpose()?;
+    let (page_no, size) = page(&q.0);
+    let offset = (page_no - 1) * size;
+    let filter = "q.company_code=$1 and q.opportunity_id=$2 and ($3 is null or q.status=$3) and ($4 is null or q.order_status=$4)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select {} from crm.partner_quotes q where {filter} order by q.created_at desc limit $5 offset $6", quote_row()))
+        .bind(&actor.company_code).bind(opportunity_id).bind(&status).bind(&order_status).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_quotes q where {filter}"))
+        .bind(&actor.company_code).bind(opportunity_id).bind(&status).bind(&order_status).fetch_one(&a.pool).await?;
     out(
         StatusCode::OK,
-        json!({"items": items, "total": items.len()}),
+        json!({"items": items, "page": page_no, "size": size, "total": total}),
     )
 }
 
@@ -760,6 +815,7 @@ pub async fn quote_history(
     State(a): State<App>,
     actor: Actor,
     axum::extract::Path(id): axum::extract::Path<Uuid>,
+    q: Q,
 ) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
     let opportunity_id: Uuid = sqlx::query_scalar(
@@ -780,16 +836,34 @@ pub async fn quote_history(
     )
     .await?;
     quote_access(&actor, &opportunity)?;
+    let action = q
+        .0
+        .get("action")
+        .map(|value| one_of("action", value, QUOTE_HISTORY_ACTIONS).map(|_| value.clone()))
+        .transpose()?;
+    let (page_no, size) = page(&q.0);
+    let offset = (page_no - 1) * size;
     let items: Vec<Value> = sqlx::query_scalar(
-        "select to_jsonb(t) from crm.audit_logs t where t.company_code=$1 and t.resource='PartnerQuote' and t.resource_id=$2 order by t.created_at desc limit 100",
+        "select to_jsonb(t) from crm.audit_logs t where t.company_code=$1 and t.resource='PartnerQuote' and t.resource_id=$2 and ($3 is null or t.action=$3) order by t.created_at desc limit $4 offset $5",
     )
     .bind(&actor.company_code)
     .bind(id.to_string())
+    .bind(&action)
+    .bind(size)
+    .bind(offset)
     .fetch_all(&a.pool)
+    .await?;
+    let total: i64 = sqlx::query_scalar(
+        "select count(*) from crm.audit_logs where company_code=$1 and resource='PartnerQuote' and resource_id=$2 and ($3 is null or action=$3)",
+    )
+    .bind(&actor.company_code)
+    .bind(id.to_string())
+    .bind(&action)
+    .fetch_one(&a.pool)
     .await?;
     out(
         StatusCode::OK,
-        json!({"items": items, "total": items.len()}),
+        json!({"items": items, "page": page_no, "size": size, "total": total}),
     )
 }
 

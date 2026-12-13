@@ -124,4 +124,18 @@
 - ERP Projection 문자열 필드의 OpenAPI 길이를 DB와 맞췄다. 식별자·거절 코드는 100자, 거절 사유는 2,000자이며 nullable 필드는 값이 있을 때만 길이 제약을 적용한다.
 - Lead 전환·Opportunity 생성·수정 입력의 통화 패턴도 공통 `currency()` 정책에 맞춰 `[A-Za-z]{3}`으로 통일했다. 응답 통화는 정규화된 대문자 값을 유지한다.
 - Opportunity 응답의 통화 필드에도 `^[A-Z]{3}$` 패턴을 명시해 정규화된 응답 계약을 완성했다.
+- PRM Quote 목록에 공통 페이지네이션을 적용했다. `page`·`size`를 받아 최대 100건 단위로 조회하고 `page`·`size`·`total`을 응답한다.
+- PRM Quote 감사 이력에도 동일한 페이지네이션을 적용했다. 고정 100건 조회를 제거하고 `page`·`size`·`total`을 응답한다.
+- PRM Lead 배정 조회 `GET /api/v1/partner/leads/{leadId}/assignments`를 추가했다. 관리자·영업관리자는 범위 내 전체 배정을 보고, 파트너는 자신의 배정만 페이지 단위로 조회한다.
+- PRM Lead 배정은 목록 조회·수락 시점에도 수락 기한이 지난 `ASSIGNED` 행을 `EXPIRED`로 닫는다. 재배정 시 정리하던 기존 규칙과 상태 관찰 시점을 일치시켰다.
+- PRM 파트너가 자신의 유효한 Lead 배정을 `POST /api/v1/partner/leads/{leadId}/assignments/{assignmentId}/decline`으로 거절할 수 있게 했다. 거절도 감사 로그와 CloudEvent를 남기며, 만료·타인 배정·이미 처리된 배정은 409로 차단한다.
+- PRM Lead 배정 목록에 `status` 필터를 추가했다. `ASSIGNED`·`ACCEPTED`·`DECLINED`·`EXPIRED`만 허용하며 기존 회사·권한·페이지네이션 경계를 유지한다.
+- PRM Deal Registration 목록에도 `status` 필터를 추가했다. `SUBMITTED`·`UNDER_REVIEW`·`APPROVED`·`REJECTED`·`CONFLICT`·`CONVERTED`만 허용하며 기존 등록자·매니저 범위를 유지한다.
+- PRM Quote 목록에도 `status` 필터를 추가했다. `DRAFT`·`SUBMITTED`·`APPROVED`·`REJECTED`만 허용하며 기존 Opportunity 접근 범위와 페이지네이션을 유지한다.
+- PRM Quote 목록에 ERP 주문 상태 `orderStatus` 필터도 추가했다. `NOT_REQUESTED`·`PENDING`·`ACCEPTED`·`REJECTED`만 허용하며 Quote 상태 필터와 함께 조합할 수 있다.
+- PRM Quote 감사 이력에 `action` 필터를 추가했다. Quote 생성·수정·제출·승인·거절과 ERP Handoff 요청 동작만 허용하며 기존 Quote 접근 범위와 페이지네이션을 유지한다.
+- Service Request 목록에 공통 페이지네이션을 적용했다. 기존 상태·ERP 고객 필터와 데이터 범위를 유지하면서 `items`·`page`·`size`·`total`을 반환하고 고정 100건 제한을 제거했다.
+- Customer Claim 목록에도 공통 페이지네이션을 적용했다. 기존 상태·ERP 고객 필터와 데이터 범위를 유지하면서 `items`·`page`·`size`·`total`을 반환하고 고정 100건 제한을 제거했다.
+- AI Insight 목록에도 공통 페이지네이션을 적용했다. 기존 상태 필터와 회사 범위를 유지하면서 `items`·`page`·`size`·`total`을 반환하고 고정 100건 제한을 제거했다.
+- Interaction 목록에도 공통 페이지네이션을 적용했다. 기존 Contact·ERP 고객 필터와 회사 범위를 유지하면서 `items`·`page`·`size`·`total`을 반환하고 고정 100건 제한을 제거했다.
 - main의 환율 입력 계약(`ExchangeRateInput.rateToKrw`) 패턴도 YAML 이중 escape를 제거해 `[0-9]`·`[.]` 형식으로 통일했다. `1350.25` 같은 유효 환율이 계약 정규식에서 매칭된다.

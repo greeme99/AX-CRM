@@ -71,6 +71,9 @@ paths:
       parameters:
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
+        - name: status
+          in: query
+          schema: { type: string, enum: [SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, CONFLICT, CONVERTED] }
       responses:
         '200':
           description: 파트너 Deal Registration 목록
@@ -246,6 +249,30 @@ paths:
               schema: { $ref: '#/components/schemas/PartnerLeadAssignment' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/partner/leads/{leadId}/assignments:
+    parameters:
+      - name: leadId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [PartnerLeadDistribution]
+      operationId: listPartnerLeadAssignments
+      description: 조회 시 수락 기한이 지난 미수락 배정은 EXPIRED로 닫힌다.
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+        - name: status
+          in: query
+          schema: { type: string, enum: [ASSIGNED, ACCEPTED, DECLINED, EXPIRED] }
+      responses:
+        '200':
+          description: Lead 배정 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerLeadAssignmentPage' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/partner/opportunities/{opportunityId}/quotes:
     parameters:
       - name: opportunityId
@@ -255,6 +282,15 @@ paths:
     get:
       tags: [PartnerQuotes]
       operationId: listPartnerQuotes
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+        - name: status
+          in: query
+          schema: { type: string, enum: [DRAFT, SUBMITTED, APPROVED, REJECTED] }
+        - name: orderStatus
+          in: query
+          schema: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
       responses:
         '200':
           description: Opportunity의 Quote 초안 목록
@@ -366,6 +402,12 @@ paths:
     get:
       tags: [PartnerQuotes]
       operationId: listPartnerQuoteHistory
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+        - name: action
+          in: query
+          schema: { type: string, enum: [PARTNER_QUOTE_DRAFT_CREATED, PARTNER_QUOTE_DRAFT_UPDATED, PARTNER_QUOTE_SUBMITTED, PARTNER_QUOTE_APPROVED, PARTNER_QUOTE_REJECTED, ERP_HANDOFF_REQUESTED_FROM_QUOTE] }
       responses:
         '200':
           description: Quote 상태·수정·검토·Handoff 감사 이력
@@ -751,14 +793,14 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ContactIdQuery'
         - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: Interaction 목록
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Interaction' }
+              schema: { $ref: '#/components/schemas/InteractionPage' }
         default: { $ref: '#/components/responses/Problem' }
     post:
       tags: [Interactions]
@@ -909,14 +951,14 @@ paths:
       parameters:
         - $ref: '#/components/parameters/StatusQuery'
         - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: Service Request 목록
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/ServiceRequest' }
+              schema: { $ref: '#/components/schemas/ServiceRequestPage' }
         default: { $ref: '#/components/responses/Problem' }
     post:
       tags: [ServiceRequests]
@@ -1040,14 +1082,14 @@ paths:
       parameters:
         - $ref: '#/components/parameters/StatusQuery'
         - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: Customer Claim 목록
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/CustomerClaim' }
+              schema: { $ref: '#/components/schemas/CustomerClaimPage' }
         default: { $ref: '#/components/responses/Problem' }
     post:
       tags: [CustomerClaims]
@@ -1126,14 +1168,14 @@ paths:
       operationId: listInsights
       parameters:
         - $ref: '#/components/parameters/StatusQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: 검토할 AI Insight 목록
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Insight' }
+              schema: { $ref: '#/components/schemas/InsightPage' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/insights/{id}/accept:
@@ -1346,6 +1388,14 @@ components:
       properties:
         assignment: { $ref: '#/components/schemas/PartnerLeadAssignment' }
         lead: { $ref: '#/components/schemas/Lead' }
+    PartnerLeadAssignmentPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/PartnerLeadAssignment' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     PartnerQuoteLine:
       type: object
       required: [id, quoteId, lineNo, itemId, quantity, unitPrice, createdAt]
@@ -1413,15 +1463,19 @@ components:
         note: { type: string, maxLength: 500 }
     PartnerQuotePage:
       type: object
-      required: [items, total]
+      required: [items, page, size, total]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/PartnerQuote' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
         total: { type: integer }
     PartnerQuoteHistoryPage:
       type: object
-      required: [items, total]
+      required: [items, page, size, total]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/AuditLog' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
         total: { type: integer }
     AuditLog:
       type: object
@@ -1725,6 +1779,14 @@ components:
         subject: { type: string, minLength: 1, maxLength: 200 }
         content: { type: string, maxLength: 10000 }
         occurredAt: { type: string, format: date-time }
+    InteractionPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Interaction' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     ServiceRequest:
       type: object
       required: [id, companyCode, erpCustomerId, title, priority, status, queue, responseDueAt, resolutionDueAt, version]
@@ -1743,6 +1805,14 @@ components:
         resolutionDueAt: { type: string, format: date-time }
         resolutionCode: { type: [string, 'null'] }
         version: { type: integer }
+    ServiceRequestPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ServiceRequest' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     CreateServiceRequest:
       type: object
       required: [erpCustomerId, title, description, priority]
@@ -1786,6 +1856,14 @@ components:
         qmsCaseId: { type: [string, 'null'], format: uuid }
         customerCommunicationStatus: { type: string, enum: [PENDING, IN_PROGRESS, READY, SENT] }
         version: { type: integer }
+    CustomerClaimPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/CustomerClaim' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     CreateCustomerClaim:
       type: object
       required: [erpCustomerId, title, description, severity]
@@ -1870,6 +1948,14 @@ components:
         generatedAt: { type: string, format: date-time }
         reviewedBy: { type: [string, 'null'] }
         version: { type: integer }
+    InsightPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Insight' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     RejectInsight:
       type: object
       required: [reason]

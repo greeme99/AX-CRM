@@ -14,7 +14,7 @@ use crate::{
     db::{audit, event, new_id, one_of, opt_text, text, version, INSIGHT_ROW, ROW},
     policy,
     problem::{problem, ApiResult, Body},
-    sales::{conflict, find, find_customer_scoped, find_scoped, out, require_customer_scope, s, status_filter, uuid_filter, Q},
+    sales::{conflict, find, find_customer_scoped, find_scoped, out, page, require_customer_scope, s, status_filter, uuid_filter, Q},
     App,
 };
 
@@ -37,9 +37,14 @@ pub async fn list_requests(State(a): State<App>, actor: Actor, q: Q) -> ApiResul
     actor.read()?;
     let status = status_filter(&q, SR_STATUS)?;
     let customer = uuid_filter(&q, "erpCustomerId")?;
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.service_requests t where company_code=$1 and ($2 or exists (select 1 from crm.account_hierarchy h where h.company_code=t.company_code and h.erp_customer_id=t.erp_customer_id and (h.sales_org_code = any($3) or h.business_unit_code = any($4)))) and ($5::text is null or status::text=$5) and ($6::uuid is null or erp_customer_id=$6) order by priority desc, created_at asc limit 100")
-        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).fetch_all(&a.pool).await?;
-    out(StatusCode::OK, Value::Array(items))
+    let (page_no, size) = page(&q);
+    let offset = (page_no - 1) * size;
+    let filter = "company_code=$1 and ($2 or exists (select 1 from crm.account_hierarchy h where h.company_code=service_requests.company_code and h.erp_customer_id=service_requests.erp_customer_id and (h.sales_org_code = any($3) or h.business_unit_code = any($4)))) and ($5::text is null or status::text=$5) and ($6::uuid is null or erp_customer_id=$6)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(service_requests) from crm.service_requests where {filter} order by priority desc, created_at asc limit $7 offset $8"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.service_requests where {filter}"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).fetch_one(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
 }
 
 pub async fn get_request(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
@@ -182,9 +187,14 @@ pub async fn list_claims(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<
     actor.read()?;
     let status = status_filter(&q, CLAIM_STATUS)?;
     let customer = uuid_filter(&q, "erpCustomerId")?;
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.customer_claims t where company_code=$1 and ($2 or exists (select 1 from crm.account_hierarchy h where h.company_code=t.company_code and h.erp_customer_id=t.erp_customer_id and (h.sales_org_code = any($3) or h.business_unit_code = any($4)))) and ($5::text is null or status::text=$5) and ($6::uuid is null or erp_customer_id=$6) order by created_at desc limit 100")
-        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).fetch_all(&a.pool).await?;
-    out(StatusCode::OK, Value::Array(items))
+    let (page_no, size) = page(&q);
+    let offset = (page_no - 1) * size;
+    let filter = "company_code=$1 and ($2 or exists (select 1 from crm.account_hierarchy h where h.company_code=customer_claims.company_code and h.erp_customer_id=customer_claims.erp_customer_id and (h.sales_org_code = any($3) or h.business_unit_code = any($4)))) and ($5::text is null or status::text=$5) and ($6::uuid is null or erp_customer_id=$6)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(customer_claims) from crm.customer_claims where {filter} order by created_at desc limit $7 offset $8"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.customer_claims where {filter}"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).fetch_one(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
 }
 
 pub async fn get_claim(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
@@ -274,9 +284,14 @@ pub async fn close_claim(State(a): State<App>, actor: Actor, Path(id): Path<Uuid
 pub async fn list_insights(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.read()?;
     let status = status_filter(&q, INSIGHT_STATUS)?;
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select {INSIGHT_ROW} from crm.insights t where company_code=$1 and ($2::text is null or status::text=$2) order by generated_at desc limit 100"))
-        .bind(&actor.company_code).bind(&status).fetch_all(&a.pool).await?;
-    out(StatusCode::OK, Value::Array(items))
+    let (page_no, size) = page(&q);
+    let offset = (page_no - 1) * size;
+    let filter = "company_code=$1 and ($2::text is null or status::text=$2)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select {INSIGHT_ROW} from crm.insights t where {filter} order by generated_at desc limit $3 offset $4"))
+        .bind(&actor.company_code).bind(&status).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.insights where {filter}"))
+        .bind(&actor.company_code).bind(&status).fetch_one(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
 }
 
 #[derive(Deserialize)]
