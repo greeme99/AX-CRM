@@ -607,11 +607,16 @@ pub async fn create_interaction(State(a): State<App>, actor: Actor, Body(d): Bod
     out(StatusCode::CREATED, row)
 }
 
-pub async fn timeline(State(a): State<App>, actor: Actor, Path(customer): Path<Uuid>) -> ApiResult<Response> {
+pub async fn timeline(State(a): State<App>, actor: Actor, Path(customer): Path<Uuid>, q: Q) -> ApiResult<Response> {
     actor.read()?;
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.timeline_entries t where company_code=$1 and erp_customer_id=$2 and ($3 or exists (select 1 from crm.account_hierarchy h where h.company_code=t.company_code and h.erp_customer_id=t.erp_customer_id and (h.sales_org_code = any($4) or h.business_unit_code = any($5)))) order by occurred_at desc limit 200")
-        .bind(&actor.company_code).bind(customer).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).fetch_all(&a.pool).await?;
-    out(StatusCode::OK, Value::Array(items))
+    let (page_no, size) = page(&q);
+    let offset = (page_no - 1) * size;
+    let filter = "company_code=$1 and erp_customer_id=$2 and ($3 or exists (select 1 from crm.account_hierarchy h where h.company_code=timeline_entries.company_code and h.erp_customer_id=timeline_entries.erp_customer_id and (h.sales_org_code = any($4) or h.business_unit_code = any($5))))";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(timeline_entries) from crm.timeline_entries where {filter} order by occurred_at desc limit $6 offset $7"))
+        .bind(&actor.company_code).bind(customer).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.timeline_entries where {filter}"))
+        .bind(&actor.company_code).bind(customer).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).fetch_one(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
 }
 
 // ---------- 조회용 Projection (ERP 고객·MDM 품목) ----------
