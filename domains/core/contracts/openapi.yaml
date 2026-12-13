@@ -345,6 +345,10 @@ paths:
           in: query
           required: false
           schema: { type: string, enum: [DRAFT, SUBMITTED, APPROVED, REJECTED] }
+        - name: orderStatus
+          in: query
+          required: false
+          schema: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
       responses:
