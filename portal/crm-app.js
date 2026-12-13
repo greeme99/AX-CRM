@@ -118,7 +118,7 @@ const views = {
   } },
 
   contacts: { menu: '고객 정보', async draw() {
-    const contacts = await api('/contacts?size=100');
+    const { items: contacts } = await api('/contacts?size=100'); // 페이지 응답(e5b30bf)
     const timeline = el('div', {});
     const showAccount = async (r) => {
       const [account, items] = await Promise.all([api(`/accounts/${r.erpCustomerId}`), api(`/accounts/${r.erpCustomerId}/timeline`)]);
