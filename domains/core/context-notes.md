@@ -142,3 +142,4 @@
 - Customer 360 Timeline 목록에도 공통 페이지네이션을 적용했다. 기존 고객·회사·데이터 범위를 유지하면서 `TimelinePage`의 `items`·`page`·`size`·`total`을 반환하고 고정 200건 제한을 제거했다.
 - main의 환율 입력 계약(`ExchangeRateInput.rateToKrw`) 패턴도 YAML 이중 escape를 제거해 `[0-9]`·`[.]` 형식으로 통일했다. `1350.25` 같은 유효 환율이 계약 정규식에서 매칭된다.
 - PRM Lead 배정의 내 배정·관리 배정 목록에도 공통 페이지네이션을 적용했다. 기존 권한·회사·Lead 데이터 범위와 만료 상태 표현을 유지하면서 `items`·`page`·`size`·`total`을 반환하고 고정 200건 제한을 제거했다.
+- Exchange Rate 목록에도 공통 페이지네이션을 적용했다. 기존 회사·통화 필터와 통화·일자 정렬을 유지하면서 `ExchangeRatePage`의 `items`·`page`·`size`·`total`을 반환하고 고정 500건 제한을 제거했다. Outbox 재처리 batch 제한은 운영 배치 경계이므로 변경하지 않았다.
