@@ -44,6 +44,16 @@ fn opt<'a>(d: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
 fn opt_max<'a>(d: &'a Map<String, Value>, key: &str, max: usize) -> Option<&'a str> {
     d.get(key).and_then(Value::as_str).filter(|v| !v.is_empty() && v.len() <= max)
 }
+fn decimal_text<'a>(d: &'a Map<String, Value>, key: &str) -> ApiResult<&'a str> {
+    let value = req(d, key)?;
+    let (integer, fraction) = value.split_once('.').map_or((value, None), |(i, f)| (i, Some(f)));
+    let digits = |part: &str, max: usize| !part.is_empty() && part.len() <= max && part.bytes().all(|b| b.is_ascii_digit());
+    if digits(integer, 14) && fraction.is_none_or(|part| digits(part, 4)) && value.chars().any(|c| c != '0' && c != '.') {
+        Ok(value)
+    } else {
+        Err(bad(key))
+    }
+}
 fn validate_handoff_completion(status: &str, external_id: Option<&str>, reason: Option<&str>) -> ApiResult<()> {
     match status {
         "ACCEPTED" if external_id.is_none_or(|v| v.trim().is_empty()) => Err(bad("externalId")),
@@ -144,6 +154,16 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
             for line in line_ids(d) { reference(tx, c, "ERP", "SalesOrderLine", &line, customer).await?; }
             let label = if c.ev.kind.ends_with("confirmed.v1") { "수주 확정" } else { "수주 취소" };
             timeline(tx, c, customer, "ERP", order, &format!("{label}: {}", opt(d, "orderNo").unwrap_or(order))).await?;
+            if c.ev.kind.ends_with("confirmed.v1") {
+                if let Some(forecast_id) = opt(d, "forecastId") {
+                    let forecast: Uuid = forecast_id.parse().map_err(|_| problem(400, "Invalid event payload").detail("forecastId must be UUID"))?;
+                    let quantity = decimal_text(d, "actualQuantity")?;
+                    let changed = sqlx::query("update crm.sales_forecasts set actual_quantity=$2::numeric,actual_order_id=$3,actual_updated_at=$4 where id=$1 and company_code=$5")
+                        .bind(forecast).bind(quantity).bind(order).bind(c.time).bind(c.company)
+                        .execute(&mut **tx).await?;
+                    if changed.rows_affected() != 1 { return Err(problem(404, "Sales forecast not found")); }
+                }
+            }
         }
         "com.ax.erp.shipment-instruction.issued.v1" => {
             let customer = correlated(tx, c.company, "SalesOrder", req(d, "salesOrderId")?).await?.ok_or_else(|| problem(409, "Sales Order correlation missing"))?;
@@ -504,6 +524,16 @@ mod tests {
         let mut payload = Map::new();
         payload.insert("reason".into(), Value::String("x".repeat(200)));
         assert_eq!(opt_max(&payload, "reason", 2000).map(str::len), Some(200));
+    }
+
+    #[test]
+    fn actual_quantity_requires_positive_decimal_text() {
+        let valid = json!({"actualQuantity": "12.5000"});
+        assert_eq!(decimal_text(valid.as_object().unwrap(), "actualQuantity").unwrap(), "12.5000");
+        for value in ["0", "0.0000", "12.12345", "12x"] {
+            let payload = json!({"actualQuantity": value});
+            assert!(decimal_text(payload.as_object().unwrap(), "actualQuantity").is_err());
+        }
     }
 
     /// 모의 수신자: 경로 끝 숫자를 상태 코드로 돌려주고, 시크릿 헤더가 다르면 401을 준다.
