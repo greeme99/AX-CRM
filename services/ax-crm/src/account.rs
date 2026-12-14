@@ -72,6 +72,27 @@ pub async fn get(State(a): State<App>, actor: Actor, axum::extract::Path(custome
     row.map(|v| out(StatusCode::OK, camel(v))).unwrap_or_else(|| Err(problem(404, "Account not found")))
 }
 
+pub async fn descendants(State(a): State<App>, actor: Actor, Path(customer): Path<Uuid>, q: Q) -> ApiResult<Response> {
+    actor.read()?;
+    let (page_no, size) = page(&q.0);
+    let scope = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4))))";
+    let tree = format!("with recursive tree as (select t.* from crm.account_hierarchy t where {scope} and erp_customer_id=$5 union all select child.* from crm.account_hierarchy child join tree parent on child.company_code=parent.company_code and child.parent_erp_customer_id=parent.erp_customer_id) select to_jsonb(t) from tree t where t.erp_customer_id<>$5 order by t.erp_customer_id limit $6 offset $7");
+    let rows: Vec<Value> = sqlx::query_scalar(&tree)
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).bind(size).bind((page_no - 1) * size)
+        .fetch_all(&a.pool).await?;
+    let count_sql = format!("with recursive tree as (select t.* from crm.account_hierarchy t where {scope} and erp_customer_id=$5 union all select child.* from crm.account_hierarchy child join tree parent on child.company_code=parent.company_code and child.parent_erp_customer_id=parent.erp_customer_id) select count(*) from tree t where t.erp_customer_id<>$5");
+    let total: i64 = sqlx::query_scalar(&count_sql)
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer)
+        .fetch_one(&a.pool).await?;
+    if total == 0 {
+        let root_exists: bool = sqlx::query_scalar(&format!("select exists(select 1 from crm.account_hierarchy where {scope} and erp_customer_id=$5)"))
+            .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer)
+            .fetch_one(&a.pool).await?;
+        if !root_exists { return Err(problem(404, "Account hierarchy not found")); }
+    }
+    out(StatusCode::OK, json!({"items": camel(Value::Array(rows)), "page": page_no, "size": size, "total": total}))
+}
+
 pub async fn create(State(a): State<App>, actor: Actor, Body(d): Body<HierarchyInput>) -> ApiResult<Response> {
     actor.require(&["crm:admin"])?;
     d.check()?;

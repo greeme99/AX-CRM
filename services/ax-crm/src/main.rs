@@ -105,6 +105,7 @@ fn api(app: App) -> Router {
         .route("/accounts/:customer", get(account::get))
         .route("/accounts/hierarchy", get(account::list).post(account::create))
         .route("/accounts/hierarchy/:id", patch(account::update))
+        .route("/accounts/hierarchy/:customer/descendants", get(account::descendants))
         .route("/leads", get(s::list_leads).post(s::create_lead))
         .route("/leads/:id", get(s::get_lead).patch(s::update_lead))
         .route("/leads/:id/qualify", post(s::qualify_lead))
