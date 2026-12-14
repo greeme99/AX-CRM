@@ -1075,6 +1075,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AccountHierarchy' }
         default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/accounts/hierarchy/{customer}/descendants:
+    parameters:
+      - $ref: '#/components/parameters/ErpCustomerId'
+    get:
+      tags: [Accounts]
+      operationId: listAccountDescendants
+      description: 호출자 데이터 범위 안에서 지정 거래처의 하위 계층을 재귀 조회한다.
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: 하위 거래처 계층 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountHierarchyPage' }
+        default: { $ref: '#/components/responses/Problem' }
     post:
       tags: [Customer360]
       operationId: createAccountHierarchy
