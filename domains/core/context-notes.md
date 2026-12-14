@@ -164,6 +164,7 @@
 - WMS Goods Issue 이벤트에도 선택적 `forecastId`·`actualQuantity` 상관정보를 지원한다. 출하 수량·출하 문서 ID·반영 시각을 수주 실적과 분리해 Projection하며, 기존 Shipment Instruction 상관·Customer Timeline 처리는 유지한다.
 - 계층형 Account 고도화의 첫 증분으로 `GET /api/v1/accounts/hierarchy/{customer}/descendants`를 추가했다. 재귀 하위 계층 조회에도 회사·JWT 데이터 범위를 적용하고, 범위 밖 상위 거래처는 404로 숨긴다.
 - Account 계층 생성·수정 시 ERP 고객 Projection과 부모 계층의 존재를 검증한다. 존재하지 않는 외부 고객·부모를 참조하는 고아 계층을 404로 차단하며, ERP/MDM 원본은 변경하지 않는다.
+- Account 부모 연결 검증에도 JWT 영업조직·사업부 범위를 적용한다. 호출자 범위 밖 부모를 회사 내부 ID만으로 연결할 수 없으며, 전사 관리자만 예외적으로 전 범위를 연결한다.
 - CRM 포털에 월별 물량 전망 메뉴를 연결했다. Forecast 등록·제출·제출 행의 Revision 생성·전체 이력 조회를 기존 API와 If-Match-Version 흐름으로 사용할 수 있다.
 - Forecast 화면에 ERP 수주 실적 Projection과 전망 대비 차이를 표시했다. 개별 Forecast의 실적 수량과 월별 집계의 전망·실적·차이를 조회하며, CRM이 ERP 실적 원장을 수정하지 않는 경계를 유지한다.
 - Opportunity 단계별 파이프라인 요약 API(`GET /api/v1/dashboards/pipeline`)를 추가했다. 회사·JWT 데이터 범위를 적용하고 CRM 원장만 집계하며 ERP 실적은 포함하지 않는다. `cargo test` 40건 통과로 검증했다.
