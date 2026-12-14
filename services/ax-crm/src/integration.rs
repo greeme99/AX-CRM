@@ -179,6 +179,14 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
             let customer = correlated(tx, c.company, "ShipmentInstructionLine", req(d, "refId")?).await?.ok_or_else(|| problem(409, "Shipment Instruction correlation missing"))?;
             let issue = req(d, "id")?;
             timeline(tx, c, customer, "WMS", issue, &format!("Goods Issue 기록: {issue}")).await?;
+            if let Some(forecast_id) = opt(d, "forecastId") {
+                let forecast: Uuid = forecast_id.parse().map_err(|_| problem(400, "Invalid event payload").detail("forecastId must be UUID"))?;
+                let quantity = decimal_text(d, "actualQuantity")?;
+                let changed = sqlx::query("update crm.sales_forecasts set shipped_quantity=$2::numeric,shipment_id=$3,shipped_updated_at=$4 where id=$1 and company_code=$5")
+                    .bind(forecast).bind(quantity).bind(issue).bind(c.time).bind(c.company)
+                    .execute(&mut **tx).await?;
+                if changed.rows_affected() != 1 { return Err(problem(404, "Sales forecast not found")); }
+            }
         }
         "com.ax.erp.crm-handoff.completed.v1" => {
             let correlation = uuid(d, "correlationId")?;
