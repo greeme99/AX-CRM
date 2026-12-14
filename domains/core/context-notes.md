@@ -160,5 +160,8 @@
 - Forecast 월별 집계 API를 추가했다. 월·파이프라인·SCM 상태·거래처·품목 범위로 수량과 원장 건수를 조회하며, 합계는 CRM Forecast 원장 기준의 읽기 결과이고 SCM 확정 계획을 대체하지 않는다.
 - Forecast revision 증분을 추가했다. 제출 완료 행은 `SUPERSEDED`로 보존하고 `supersedesId`로 새 `DRAFT`를 연결한다. 재제출은 새 행에서 다시 수행하며 기존 제출 행을 직접 수정하지 않는다.
 - Forecast revision 전체 이력 조회를 추가했다. 이전·후속 revision을 재귀적으로 읽고 회사·JWT 데이터 범위를 적용하며, 이력 행을 수정하지 않는다.
+- ERP 수주 확정 이벤트에 선택적 `forecastId`·`actualQuantity` 상관정보가 있으면 Forecast의 실적 수량·수주 ID·반영 시각을 Projection하고, 집계 API에 Forecast 대비 실적·차이를 제공한다. 상관정보가 없는 기존 ERP 이벤트 처리는 변경하지 않는다.
+- CRM 포털에 월별 물량 전망 메뉴를 연결했다. Forecast 등록·제출·제출 행의 Revision 생성·전체 이력 조회를 기존 API와 If-Match-Version 흐름으로 사용할 수 있다.
+- Forecast 화면에 ERP 수주 실적 Projection과 전망 대비 차이를 표시했다. 개별 Forecast의 실적 수량과 월별 집계의 전망·실적·차이를 조회하며, CRM이 ERP 실적 원장을 수정하지 않는 경계를 유지한다.
 - Opportunity 단계별 파이프라인 요약 API(`GET /api/v1/dashboards/pipeline`)를 추가했다. 회사·JWT 데이터 범위를 적용하고 CRM 원장만 집계하며 ERP 실적은 포함하지 않는다. `cargo test` 40건 통과로 검증했다.
 - 영업 분석 화면이 파이프라인 요약 API를 사용하도록 연결했다. 최근 100건 임시 집계 대신 전체 데이터 범위의 진행 중·수주 KPI와 단계별 요약을 표시하며, 페이지네이션이 적용된 Contact·Service Request·Customer Claim·Insight 응답도 `items` 배열로 렌더링한다.
