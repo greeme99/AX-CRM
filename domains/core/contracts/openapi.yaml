@@ -1999,6 +1999,9 @@ components:
         sopReferenceId: { type: [string, 'null'], maxLength: 100 }
         scmReason: { type: [string, 'null'], maxLength: 2000 }
         scmUpdatedAt: { type: [string, 'null'], format: date-time }
+        actualQuantity: { type: [string, 'null'], pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+        actualOrderId: { type: [string, 'null'], maxLength: 100 }
+        actualUpdatedAt: { type: [string, 'null'], format: date-time }
         ownerId: { type: string }
         version: { type: integer, minimum: 1 }
         supersedesId: { type: [string, 'null'], format: uuid }
@@ -2037,13 +2040,15 @@ components:
           items: { $ref: '#/components/schemas/SalesForecastSummary' }
     SalesForecastSummary:
       type: object
-      required: [forecastMonth, pipelineType, scmStatus, uom, quantity, recordCount]
+      required: [forecastMonth, pipelineType, scmStatus, uom, quantity, actualQuantity, varianceQuantity, recordCount]
       properties:
         forecastMonth: { type: string, format: date }
         pipelineType: { type: string, enum: [STANDARD, OEM_PART, CHANNEL, PROCUREMENT] }
         scmStatus: { type: string, enum: [PENDING, PUBLISHED, REJECTED] }
         uom: { type: string }
         quantity: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+        actualQuantity: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+        varianceQuantity: { type: string, pattern: '^-?[0-9]{1,18}([.][0-9]{1,4})?$' }
         recordCount: { type: integer, minimum: 1 }
     SalesForecastRevisionPage:
       type: object
