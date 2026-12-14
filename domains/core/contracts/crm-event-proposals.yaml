@@ -44,6 +44,9 @@ consumedEvents:
   - type: com.ax.scm.sop.approved.v1
     status: OWNER_CONTRACT_REQUIRED
     use: Forecast에 연결된 S&OP 승인 상태·외부 참조 ID Projection.
+  - type: com.ax.erp.sales-order.confirmed.v1
+    status: REGISTERED_OPTIONAL_CORRELATION
+    use: forecastId·actualQuantity가 있을 때 Forecast 대비 ERP 수주 실적 Projection.
 
 proposedEvents:
   - type: com.ax.crm.lead.qualified.v1
