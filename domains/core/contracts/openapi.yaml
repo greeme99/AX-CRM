@@ -17,6 +17,7 @@ tags:
   - name: ServiceRequests
   - name: CustomerClaims
   - name: Insights
+  - name: Dashboards
   - name: PartnerDealRegistrations
   - name: PartnerLeadDistribution
   - name: PartnerQuotes
@@ -702,6 +703,29 @@ paths:
               schema: { $ref: '#/components/schemas/SalesForecast' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/sales-forecasts/{id}/supersede:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [SalesForecasts]
+      operationId: supersedeSalesForecast
+      description: 제출 완료 Forecast를 불변 보존하고 새 DRAFT revision을 생성한다.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSalesForecast' }
+      responses:
+        '201':
+          description: 새 Forecast 초안
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecast' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/opportunities:
     get:
       tags: [Opportunities]
@@ -718,6 +742,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/OpportunityPage' }
         default: { $ref: '#/components/responses/Problem' }
+
     post:
       tags: [Opportunities]
       operationId: createOpportunity
@@ -734,6 +759,19 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Opportunity' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/dashboards/pipeline:
+    get:
+      tags: [Dashboards]
+      operationId: getPipelineDashboard
+      description: 회사·JWT 데이터 범위 안의 CRM Opportunity 단계별 파이프라인 요약. ERP 실적은 포함하지 않는다.
+      responses:
+        '200':
+          description: 파이프라인 요약
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PipelineDashboard' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/opportunities/{id}:
@@ -1899,6 +1937,30 @@ components:
         page: { type: integer }
         size: { type: integer }
         total: { type: integer }
+    PipelineDashboard:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PipelineDashboardItem' }
+        total: { $ref: '#/components/schemas/PipelineDashboardTotal' }
+    PipelineDashboardItem:
+      type: object
+      required: [stage, status, opportunityCount, expectedAmount, weightedAmount]
+      properties:
+        stage: { type: string, enum: [OPEN, DISCOVERY, PROPOSAL, NEGOTIATION, WON, LOST] }
+        status: { type: string, enum: [OPEN, WON, LOST] }
+        opportunityCount: { type: integer, minimum: 0 }
+        expectedAmount: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+        weightedAmount: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+    PipelineDashboardTotal:
+      type: object
+      required: [opportunityCount, expectedAmount, weightedAmount]
+      properties:
+        opportunityCount: { type: integer, minimum: 0 }
+        expectedAmount: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+        weightedAmount: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
     SalesForecast:
       type: object
       required: [id, companyCode, pipelineType, erpCustomerId, itemId, forecastMonth, quantity, uom, status, scmStatus, sopStatus, ownerId, version]
@@ -1924,6 +1986,7 @@ components:
         scmUpdatedAt: { type: [string, 'null'], format: date-time }
         ownerId: { type: string }
         version: { type: integer, minimum: 1 }
+        supersedesId: { type: [string, 'null'], format: uuid }
         submittedAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
