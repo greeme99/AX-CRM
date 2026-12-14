@@ -167,6 +167,37 @@ pub async fn submit(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h:
     out(StatusCode::OK, row)
 }
 
+pub async fn supersede(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap, Body(d): Body<ForecastInput>) -> ApiResult<Response> {
+    actor.require(SALES)?;
+    check_input(&d)?;
+    require_scope(&actor, &d)?;
+    item_exists(&a, &actor, d.item_id).await?;
+    if let Some(opportunity) = d.opportunity_id {
+        find_scoped(&a.pool, "to_jsonb(t)", "opportunities", "Opportunity", opportunity, &actor).await?;
+    }
+    let current = find_scoped(&a.pool, ROW, "sales_forecasts", "Sales forecast", id, &actor).await?;
+    if !actor.has_role("crm:sales-manager") && current.get("owner_id").and_then(Value::as_str) != Some(&actor.actor_id) {
+        return Err(problem(403, "Forbidden").detail("forecast owner or sales manager role is required"));
+    }
+    let v = version(&h)?;
+    let new_id = new_id();
+    let mut tx = a.pool.begin().await?;
+    let changed = sqlx::query("update crm.sales_forecasts set status='SUPERSEDED',version=version+1,updated_at=now() where id=$1 and company_code=$2 and status='SUBMITTED' and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).execute(&mut *tx).await?;
+    if changed.rows_affected() != 1 {
+        return Err(problem(409, "Only a submitted forecast can be superseded"));
+    }
+    sqlx::query("insert into crm.sales_forecasts(id,company_code,pipeline_type,erp_customer_id,item_id,opportunity_id,forecast_month,quantity,uom,notes,sales_org_code,business_unit_code,owner_id,supersedes_id) values($1,$2,$3,$4,$5,$6,$7::date,$8::numeric,$9,$10,$11,$12,$13,$14)")
+        .bind(new_id).bind(&actor.company_code).bind(&d.pipeline_type).bind(d.erp_customer_id).bind(d.item_id).bind(d.opportunity_id)
+        .bind(&d.forecast_month).bind(&d.quantity).bind(&d.uom).bind(&d.notes).bind(&d.sales_org_code).bind(&d.business_unit_code).bind(&actor.actor_id).bind(id)
+        .execute(&mut *tx).await?;
+    audit(&mut *tx, &actor, "SALES_FORECAST_SUPERSEDED", "SalesForecast", id, d.notes.as_deref()).await?;
+    audit(&mut *tx, &actor, "SALES_FORECAST_REVISION_CREATED", "SalesForecast", new_id, Some("supersedes submitted forecast")).await?;
+    let row = find_scoped(&mut *tx, ROW, "sales_forecasts", "Sales forecast", new_id, &actor).await?;
+    tx.commit().await?;
+    out(StatusCode::CREATED, row)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
