@@ -103,8 +103,8 @@ pub async fn create(State(a): State<App>, actor: Actor, Body(d): Body<HierarchyI
         .bind(&actor.company_code).bind(d.erp_customer_id).fetch_one(&a.pool).await?;
     if !customer_exists { return Err(problem(404, "ERP customer projection not found")); }
     if let Some(parent) = d.parent_erp_customer_id {
-        let parent_exists: bool = sqlx::query_scalar("select exists(select 1 from crm.account_hierarchy where company_code=$1 and erp_customer_id=$2)")
-            .bind(&actor.company_code).bind(parent).fetch_one(&a.pool).await?;
+        let parent_exists: bool = sqlx::query_scalar("select exists(select 1 from crm.account_hierarchy where company_code=$1 and erp_customer_id=$2 and ($3 or (sales_org_code = any($4) or business_unit_code = any($5))))")
+            .bind(&actor.company_code).bind(parent).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).fetch_one(&a.pool).await?;
         if !parent_exists { return Err(problem(404, "Parent account hierarchy not found")); }
         let cycle: bool = sqlx::query_scalar("with recursive ancestors(id) as (select erp_customer_id from crm.account_hierarchy where company_code=$1 and erp_customer_id=$2 union all select h.parent_erp_customer_id from crm.account_hierarchy h join ancestors a on h.erp_customer_id=a.id where h.company_code=$1 and h.parent_erp_customer_id is not null) select exists(select 1 from ancestors where id=$3)")
             .bind(&actor.company_code).bind(parent).bind(d.erp_customer_id).fetch_one(&a.pool).await?;
@@ -129,8 +129,8 @@ pub async fn update(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h:
         return Err(problem(403, "Forbidden").detail("sales or business data scope is required"));
     }
     if let Some(parent) = parent {
-        let parent_exists: bool = sqlx::query_scalar("select exists(select 1 from crm.account_hierarchy where company_code=$1 and erp_customer_id=$2)")
-            .bind(&actor.company_code).bind(parent).fetch_one(&a.pool).await?;
+        let parent_exists: bool = sqlx::query_scalar("select exists(select 1 from crm.account_hierarchy where company_code=$1 and erp_customer_id=$2 and ($3 or (sales_org_code = any($4) or business_unit_code = any($5))))")
+            .bind(&actor.company_code).bind(parent).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).fetch_one(&a.pool).await?;
         if !parent_exists { return Err(problem(404, "Parent account hierarchy not found")); }
         let cycle: bool = sqlx::query_scalar("with recursive ancestors(id) as (select erp_customer_id from crm.account_hierarchy where company_code=$1 and erp_customer_id=$2 union all select h.parent_erp_customer_id from crm.account_hierarchy h join ancestors a on h.erp_customer_id=a.id where h.company_code=$1 and h.parent_erp_customer_id is not null) select exists(select 1 from ancestors where id=$3)")
             .bind(&actor.company_code).bind(parent).bind(customer).fetch_one(&a.pool).await?;
