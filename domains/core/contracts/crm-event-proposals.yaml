@@ -47,6 +47,9 @@ consumedEvents:
   - type: com.ax.erp.sales-order.confirmed.v1
     status: REGISTERED_OPTIONAL_CORRELATION
     use: forecastId·actualQuantity가 있을 때 Forecast 대비 ERP 수주 실적 Projection.
+  - type: com.ax.wms.goods-issue.recorded.v1
+    status: REGISTERED_OPTIONAL_CORRELATION
+    use: forecastId·actualQuantity가 있을 때 Forecast 대비 WMS 출하 실적 Projection.
 
 proposedEvents:
   - type: com.ax.crm.lead.qualified.v1
