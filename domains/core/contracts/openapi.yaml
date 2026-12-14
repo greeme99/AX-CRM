@@ -703,6 +703,21 @@ paths:
               schema: { $ref: '#/components/schemas/SalesForecast' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/sales-forecasts/{id}/revisions:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [SalesForecasts]
+      operationId: listSalesForecastRevisions
+      description: Forecast revision 전체 이력. 제출된 행은 불변이며 supersedesId로 연결된다.
+      responses:
+        '200':
+          description: Forecast revision 이력
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecastRevisionPage' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/sales-forecasts/{id}/supersede:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -2030,6 +2045,11 @@ components:
         uom: { type: string }
         quantity: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
         recordCount: { type: integer, minimum: 1 }
+    SalesForecastRevisionPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SalesForecast' } }
     ExternalHandoff:
       type: object
       required: [id, opportunityId, handoffType, status, correlationId, requestedAt]
