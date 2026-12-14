@@ -122,6 +122,17 @@ pub async fn get(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> Ap
     out(StatusCode::OK, find_scoped(&a.pool, ROW, "sales_forecasts", "Sales forecast", id, &actor).await?)
 }
 
+pub async fn revisions(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    actor.read()?;
+    let rows: Vec<Value> = sqlx::query_scalar(&format!("with recursive family as (select t.* from crm.sales_forecasts t where t.id=$1 and t.company_code=$2 and ($3 or (cardinality($4::text[]) > 0 and (t.sales_org_code = any($4) or t.business_unit_code = any($5)))) union select parent.* from crm.sales_forecasts parent join family child on child.supersedes_id=parent.id where parent.company_code=$2 union select child.* from crm.sales_forecasts child join family parent on child.supersedes_id=parent.id where child.company_code=$2) select {ROW} from family t order by t.created_at asc"))
+        .bind(id).bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
+        .fetch_all(&a.pool).await?;
+    if rows.is_empty() {
+        return Err(problem(404, "Sales forecast not found"));
+    }
+    out(StatusCode::OK, json!({"items": camel(Value::Array(rows))}))
+}
+
 pub async fn create(State(a): State<App>, actor: Actor, Body(d): Body<ForecastInput>) -> ApiResult<Response> {
     actor.require(SALES)?;
     check_input(&d)?;

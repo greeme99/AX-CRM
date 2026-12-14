@@ -113,6 +113,7 @@ fn api(app: App) -> Router {
         .route("/exchange-rates/:currency/:rateDate", put(fx::put))
         .route("/sales-forecasts", get(forecast::list).post(forecast::create))
         .route("/sales-forecasts/summary", get(forecast::summary))
+        .route("/sales-forecasts/:id/revisions", get(forecast::revisions))
         .route("/sales-forecasts/:id", get(forecast::get))
         .route("/sales-forecasts/:id/supersede", post(forecast::supersede))
         .route("/sales-forecasts/:id/submit", post(forecast::submit))
