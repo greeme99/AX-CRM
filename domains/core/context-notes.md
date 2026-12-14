@@ -158,3 +158,6 @@
 - SCM 회신 증분을 추가했다. `com.ax.scm.demand-forecast.published.v1`와 `com.ax.scm.sop.approved.v1`를 CloudEvent 멱등 소비해 `sales_forecasts`의 SCM 처리·S&OP 상태와 외부 참조 ID를 읽기 Projection한다.
 - Forecast 목록은 `scmStatus` 필터를 제공한다. SCM 확정 계산·S&OP 원장·재고/ATP는 CRM에서 생성하거나 수정하지 않으며, 두 이벤트의 최종 payload는 SCM Owner 승인 전까지 `OWNER_CONTRACT_REQUIRED`로 유지한다.
 - Forecast 월별 집계 API를 추가했다. 월·파이프라인·SCM 상태·거래처·품목 범위로 수량과 원장 건수를 조회하며, 합계는 CRM Forecast 원장 기준의 읽기 결과이고 SCM 확정 계획을 대체하지 않는다.
+- Forecast revision 증분을 추가했다. 제출 완료 행은 `SUPERSEDED`로 보존하고 `supersedesId`로 새 `DRAFT`를 연결한다. 재제출은 새 행에서 다시 수행하며 기존 제출 행을 직접 수정하지 않는다.
+- Opportunity 단계별 파이프라인 요약 API(`GET /api/v1/dashboards/pipeline`)를 추가했다. 회사·JWT 데이터 범위를 적용하고 CRM 원장만 집계하며 ERP 실적은 포함하지 않는다. `cargo test` 40건 통과로 검증했다.
+- 영업 분석 화면이 파이프라인 요약 API를 사용하도록 연결했다. 최근 100건 임시 집계 대신 전체 데이터 범위의 진행 중·수주 KPI와 단계별 요약을 표시하며, 페이지네이션이 적용된 Contact·Service Request·Customer Claim·Insight 응답도 `items` 배열로 렌더링한다.
