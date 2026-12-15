@@ -481,6 +481,22 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ExternalHandoff' }
         default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/handoffs:
+    get:
+      tags: [PartnerQuotes]
+      operationId: listPartnerHandoffs
+      parameters:
+        - $ref: '#/components/parameters/StatusQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: ERP Handoff 운영 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExternalHandoffPage' }
+        default: { $ref: '#/components/responses/Problem' }
   /api/v1/leads:
     get:
       tags: [Leads]
@@ -2111,6 +2127,14 @@ components:
         lastError: { type: [string, 'null'], maxLength: 2000 }
         requestedAt: { type: string, format: date-time }
         completedAt: { type: [string, 'null'], format: date-time }
+    ExternalHandoffPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ExternalHandoff' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     Interaction:
       type: object
       required: [id, companyCode, channel, subject, occurredAt, createdBy]

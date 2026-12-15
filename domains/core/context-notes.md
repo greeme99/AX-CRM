@@ -167,6 +167,7 @@
 - Account 부모 연결 검증에도 JWT 영업조직·사업부 범위를 적용한다. 호출자 범위 밖 부모를 회사 내부 ID만으로 연결할 수 없으며, 전사 관리자만 예외적으로 전 범위를 연결한다.
 - CRM 포털에 월별 물량 전망 메뉴를 연결했다. Forecast 등록·제출·제출 행의 Revision 생성·전체 이력 조회를 기존 API와 If-Match-Version 흐름으로 사용할 수 있다.
 - ERP Handoff 운영 조회 증분을 추가했다. 승인 Quote Handoff 결과를 `GET /api/v1/partner/handoffs/{correlationId}`로 재조회할 수 있으며, 회사·JWT 영업조직/사업부 범위를 적용한다. CRM은 ERP의 가격·재고·여신 검증 원장을 복제하지 않고 상태·외부 주문 ID·시도 횟수·최종 오류만 Projection한다.
+- ERP Handoff 운영 목록을 추가했다. `GET /api/v1/partner/handoffs`에서 `PENDING`·`ACCEPTED`·`REJECTED` 상태와 공통 페이지네이션을 사용할 수 있으며, Opportunity의 영업조직·사업부 범위를 통해 데이터 범위를 적용한다. CRM은 목록 조회만 제공하고 ERP 재처리 실행은 소유하지 않는다.
 - Forecast 화면에 ERP 수주 실적 Projection과 전망 대비 차이를 표시했다. 개별 Forecast의 실적 수량과 월별 집계의 전망·실적·차이를 조회하며, CRM이 ERP 실적 원장을 수정하지 않는 경계를 유지한다.
 - Forecast 화면에 WMS 출하 실적 Projection도 표시했다. 개별·월별 집계에서 수주 실적과 출하 실적을 분리해 확인하며, 출하 원장은 WMS 소유로 유지한다.
 - Forecast 목록·월별 집계에 기간·파이프라인·SCM 상태 필터를 연결했다. 동일한 필터를 상세 목록과 집계에 함께 적용해 조회 범위를 일치시킨다.
