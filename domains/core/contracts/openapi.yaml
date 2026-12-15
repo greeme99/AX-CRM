@@ -2119,6 +2119,8 @@ components:
         opportunityId: { type: string, format: uuid }
         companyCode: { type: string }
         quoteId: { type: [string, 'null'], format: uuid }
+        quoteStatus: { type: [string, 'null'], enum: [DRAFT, SUBMITTED, APPROVED, REJECTED, null] }
+        orderStatus: { type: [string, 'null'], enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED, null] }
         handoffType: { type: string, enum: [QUOTATION, SALES_ORDER] }
         status: { type: string, enum: [PENDING, ACCEPTED, REJECTED] }
         correlationId: { type: string, format: uuid }
