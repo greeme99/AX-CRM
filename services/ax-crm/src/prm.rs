@@ -1294,6 +1294,8 @@ pub async fn get_handoff_by_correlation(
             'companyCode', h.company_code,
             'opportunityId', h.opportunity_id,
             'quoteId', h.quote_id,
+            'quoteStatus', q.status::text,
+            'orderStatus', q.order_status::text,
             'handoffType', h.handoff_type::text,
             'status', h.status::text,
             'correlationId', h.correlation_id,
@@ -1305,6 +1307,7 @@ pub async fn get_handoff_by_correlation(
         )
         from crm.external_handoffs h
         join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code
+        left join crm.partner_quotes q on q.id=h.quote_id and q.company_code=h.company_code
         where h.correlation_id=$1
           and h.company_code=$2
           and ($3 or (cardinality($4::text[]) > 0 and (o.sales_org_code = any($4) or o.business_unit_code = any($5))))",
@@ -1327,9 +1330,9 @@ pub async fn list_handoffs(State(a): State<App>, actor: Actor, q: Q) -> ApiResul
     let (page_no, size) = page(&q);
     let offset = (page_no - 1) * size;
     let scope = "h.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) and ($5::text is null or h.status::text=$5)";
-    let row = "jsonb_build_object('id',h.id,'companyCode',h.company_code,'opportunityId',h.opportunity_id,'quoteId',h.quote_id,'handoffType',h.handoff_type::text,'status',h.status::text,'correlationId',h.correlation_id,'externalId',h.external_id,'attemptCount',h.attempt_count,'lastError',h.last_error,'requestedAt',h.requested_at,'completedAt',h.completed_at)";
+    let row = "jsonb_build_object('id',h.id,'companyCode',h.company_code,'opportunityId',h.opportunity_id,'quoteId',h.quote_id,'quoteStatus',q.status::text,'orderStatus',q.order_status::text,'handoffType',h.handoff_type::text,'status',h.status::text,'correlationId',h.correlation_id,'externalId',h.external_id,'attemptCount',h.attempt_count,'lastError',h.last_error,'requestedAt',h.requested_at,'completedAt',h.completed_at)";
     let items: Vec<Value> = sqlx::query_scalar(&format!(
-        "select {row} from crm.external_handoffs h join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code where {scope} order by h.requested_at desc limit $6 offset $7"
+        "select {row} from crm.external_handoffs h join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code left join crm.partner_quotes q on q.id=h.quote_id and q.company_code=h.company_code where {scope} order by h.requested_at desc limit $6 offset $7"
     ))
     .bind(&actor.company_code)
     .bind(actor.unrestricted_scope())
