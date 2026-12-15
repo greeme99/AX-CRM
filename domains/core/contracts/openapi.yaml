@@ -464,6 +464,23 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ExternalHandoff' }
         default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/handoffs/{correlationId}:
+    parameters:
+      - name: correlationId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [PartnerQuotes]
+      operationId: getPartnerHandoffByCorrelation
+      responses:
+        '200':
+          description: ERP Handoff 처리 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExternalHandoff' }
+        default: { $ref: '#/components/responses/Problem' }
   /api/v1/leads:
     get:
       tags: [Leads]
@@ -2083,11 +2100,16 @@ components:
       properties:
         id: { type: string, format: uuid }
         opportunityId: { type: string, format: uuid }
+        companyCode: { type: string }
+        quoteId: { type: [string, 'null'], format: uuid }
         handoffType: { type: string, enum: [QUOTATION, SALES_ORDER] }
         status: { type: string, enum: [PENDING, ACCEPTED, REJECTED] }
         correlationId: { type: string, format: uuid }
         externalId: { type: [string, 'null'], minLength: 1, maxLength: 100 }
+        attemptCount: { type: integer, minimum: 0 }
+        lastError: { type: [string, 'null'], maxLength: 2000 }
         requestedAt: { type: string, format: date-time }
+        completedAt: { type: [string, 'null'], format: date-time }
     Interaction:
       type: object
       required: [id, companyCode, channel, subject, occurredAt, createdBy]
