@@ -58,6 +58,7 @@ function ask(title, fields, onSubmit) {
 // ---------- 목록 화면 정의 ----------
 const PRIORITY = ['LOW', 'NORMAL', 'HIGH', 'CRITICAL'];
 const now = () => new Date().toISOString();
+let forecastFilters = {};
 
 function table(rows, columns, actions) {
   if (!rows.length) return el('p', { class: 'status-line' }, '등록된 데이터가 없습니다');
@@ -118,7 +119,9 @@ const views = {
   } },
 
   forecasts: { menu: '물량 전망', async draw() {
-    const [page, summary] = await Promise.all([api('/sales-forecasts?size=100'), api('/sales-forecasts/summary')]);
+    const query = new URLSearchParams(forecastFilters).toString();
+    const suffix = query ? `&${query}` : '';
+    const [page, summary] = await Promise.all([api(`/sales-forecasts?size=100${suffix}`), api(`/sales-forecasts/summary${query ? `?${query}` : ''}`)]);
     const history = el('div', {});
     const fields = (r = {}) => [
       { name: 'pipelineType', label: '파이프라인', options: ['STANDARD', 'OEM_PART', 'CHANNEL', 'PROCUREMENT'], value: r.pipelineType || 'STANDARD', required: true },
@@ -138,13 +141,19 @@ const views = {
         ['status', '상태'], ['forecastMonth', '전망 월'], ['quantity', '수량'], ['ownerId', '작성자'], ['updatedAt', '수정'],
       ], () => [])));
     };
+    const filter = () => ask('Forecast 조회 필터', [
+      { name: 'forecastMonthFrom', label: '시작 월', type: 'date', value: forecastFilters.forecastMonthFrom || '' },
+      { name: 'forecastMonthTo', label: '종료 월', type: 'date', value: forecastFilters.forecastMonthTo || '' },
+      { name: 'pipelineType', label: '파이프라인', options: ['', 'STANDARD', 'OEM_PART', 'CHANNEL', 'PROCUREMENT'], value: forecastFilters.pipelineType || '' },
+      { name: 'scmStatus', label: 'SCM 상태', options: ['', 'PENDING', 'PUBLISHED', 'REJECTED'], value: forecastFilters.scmStatus || '' },
+    ], (v) => { forecastFilters = v; });
     const list = card('월별 물량 전망', table(page.items, [
       ['forecastMonth', '전망 월'], ['pipelineType', '파이프라인'], ['erpCustomerId', '거래처'], ['itemId', '품목'], ['quantity', '전망 수량'], ['actualQuantity', '수주 실적'], ['shippedQuantity', '출하 실적'], ['uom', '단위'], ['status', '상태'], ['scmStatus', 'SCM 상태'],
     ], (r) => [
       ['이력', () => showHistory(r)],
       ...(r.status === 'DRAFT' ? [['제출', () => api(`/sales-forecasts/${r.id}/submit`, { method: 'POST', version: r.version })]] : []),
       ...(r.status === 'SUBMITTED' ? [['Revision', () => ask('제출 Forecast 대체', fields(r), (v) => api(`/sales-forecasts/${r.id}/supersede`, { method: 'POST', version: r.version, body: v }))]] : []),
-    ]), button('+ 물량 전망 등록', () => ask('물량 전망 등록', fields(), (v) => api('/sales-forecasts', { method: 'POST', body: v }))));
+    ]), button('조회 필터', filter), button('필터 초기화', () => { forecastFilters = {}; render(current); }), button('+ 물량 전망 등록', () => ask('물량 전망 등록', fields(), (v) => api('/sales-forecasts', { method: 'POST', body: v }))));
     const monthly = card('월별 Forecast·ERP 실적 집계', table(summary.items, [
       ['forecastMonth', '전망 월'], ['pipelineType', '파이프라인'], ['uom', '단위'], ['quantity', '전망 수량'], ['actualQuantity', '수주 실적'], ['shippedQuantity', '출하 실적'], ['varianceQuantity', '전망-수주 차이'], ['recordCount', '건수'],
     ], () => []));
