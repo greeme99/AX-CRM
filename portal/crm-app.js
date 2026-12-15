@@ -117,8 +117,43 @@ const views = {
     ], (v) => fxHint(api('/opportunities', { method: 'POST', body: v })))));
   } },
 
+  forecasts: { menu: '물량 전망', async draw() {
+    const [page, summary] = await Promise.all([api('/sales-forecasts?size=100'), api('/sales-forecasts/summary')]);
+    const history = el('div', {});
+    const fields = (r = {}) => [
+      { name: 'pipelineType', label: '파이프라인', options: ['STANDARD', 'OEM_PART', 'CHANNEL', 'PROCUREMENT'], value: r.pipelineType || 'STANDARD', required: true },
+      { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)', value: r.erpCustomerId || '', required: true },
+      { name: 'itemId', label: '품목 ID (UUID)', value: r.itemId || '', required: true },
+      { name: 'opportunityId', label: 'Opportunity ID (UUID)', value: r.opportunityId || '' },
+      { name: 'forecastMonth', label: '전망 월 (YYYY-MM-01)', value: r.forecastMonth || `${new Date().toISOString().slice(0, 7)}-01`, required: true },
+      { name: 'quantity', label: '수량', value: r.quantity || '', required: true },
+      { name: 'uom', label: '단위', value: r.uom || 'EA', required: true },
+      { name: 'salesOrgCode', label: '영업 조직 코드', value: r.salesOrgCode || '' },
+      { name: 'businessUnitCode', label: '사업부 코드', value: r.businessUnitCode || '' },
+      { name: 'notes', label: '메모', value: r.notes || '', multiline: true },
+    ];
+    const showHistory = async (r) => {
+      const result = await api(`/sales-forecasts/${r.id}/revisions`);
+      history.replaceChildren(card(`Forecast 이력 · ${fmt(r.itemId)}`, table(result.items, [
+        ['status', '상태'], ['forecastMonth', '전망 월'], ['quantity', '수량'], ['ownerId', '작성자'], ['updatedAt', '수정'],
+      ], () => [])));
+    };
+    const list = card('월별 물량 전망', table(page.items, [
+      ['forecastMonth', '전망 월'], ['pipelineType', '파이프라인'], ['erpCustomerId', '거래처'], ['itemId', '품목'], ['quantity', '전망 수량'], ['actualQuantity', '수주 실적'], ['shippedQuantity', '출하 실적'], ['uom', '단위'], ['status', '상태'], ['scmStatus', 'SCM 상태'],
+    ], (r) => [
+      ['이력', () => showHistory(r)],
+      ...(r.status === 'DRAFT' ? [['제출', () => api(`/sales-forecasts/${r.id}/submit`, { method: 'POST', version: r.version })]] : []),
+      ...(r.status === 'SUBMITTED' ? [['Revision', () => ask('제출 Forecast 대체', fields(r), (v) => api(`/sales-forecasts/${r.id}/supersede`, { method: 'POST', version: r.version, body: v }))]] : []),
+    ]), button('+ 물량 전망 등록', () => ask('물량 전망 등록', fields(), (v) => api('/sales-forecasts', { method: 'POST', body: v }))));
+    const monthly = card('월별 Forecast·ERP 실적 집계', table(summary.items, [
+      ['forecastMonth', '전망 월'], ['pipelineType', '파이프라인'], ['uom', '단위'], ['quantity', '전망 수량'], ['actualQuantity', '수주 실적'], ['shippedQuantity', '출하 실적'], ['varianceQuantity', '전망-수주 차이'], ['recordCount', '건수'],
+    ], () => []));
+    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, list, monthly, history);
+  } },
+
   contacts: { menu: '고객 정보', async draw() {
-    const contacts = await api('/contacts?size=100');
+    const contactsPage = await api('/contacts?size=100');
+    const contacts = contactsPage.items;
     const timeline = el('div', {});
     const showAccount = async (r) => {
       const [account, items] = await Promise.all([api(`/accounts/${r.erpCustomerId}`), api(`/accounts/${r.erpCustomerId}/timeline`)]);
@@ -171,7 +206,7 @@ const views = {
   } },
 
   requests: { menu: '서비스 요청', async draw() {
-    const items = await api('/service-requests');
+    const items = (await api('/service-requests?size=100')).items;
     return card('서비스 요청·SLA', table(items, [['title', '제목'], ['priority', '우선순위'], ['status', '상태'], ['assigneeId', '담당'], ['responseDueAt', '응답 기한'], ['resolutionDueAt', '해결 기한']], (r) => [
       ['배정', () => ask('서비스 요청 배정', [{ name: 'queue', label: '큐', required: true }, { name: 'assigneeId', label: '담당자 ID', required: true }],
         (v) => api(`/service-requests/${r.id}/assign`, { method: 'POST', version: r.version, body: v }))],
@@ -187,7 +222,7 @@ const views = {
   } },
 
   claims: { menu: '고객 클레임', async draw() {
-    const items = await api('/customer-claims');
+    const items = (await api('/customer-claims?size=100')).items;
     return card('고객 클레임·QMS 이관', table(items, [['title', '제목'], ['severity', '심각도'], ['status', '상태'], ['qmsCaseId', 'QMS 사례'], ['customerCommunicationStatus', '고객 회신']], (r) => [
       ['QMS 이관', async () => { await api(`/customer-claims/${r.id}/refer-to-qms`, { method: 'POST', version: r.version }); await render(current); say('QMS 이관 요청 완료'); }],
       ['종결', () => ask('클레임 종결', [{ name: 'customerResponse', label: '고객 회신 내용', multiline: true, required: true }],
@@ -200,19 +235,27 @@ const views = {
   } },
 
   analytics: { menu: '영업 분석', async draw() {
-    const [opps, requests, claims, insights] = await Promise.all([api('/opportunities?size=100'), api('/service-requests'), api('/customer-claims'), api('/insights')]);
-    const open = opps.items.filter((o) => o.status === 'OPEN');
+    const [pipeline, requestsPage, claimsPage, insightsPage] = await Promise.all([api('/dashboards/pipeline'), api('/service-requests?size=100'), api('/customer-claims?size=100'), api('/insights?size=100')]);
+    const requests = requestsPage.items;
+    const claims = claimsPage.items;
+    const insights = insightsPage.items;
+    const open = pipeline.items.filter((o) => o.status === 'OPEN');
+    const openCount = open.reduce((sum, row) => sum + Number(row.opportunityCount || 0), 0);
+    const wonCount = pipeline.items.filter((o) => o.stage === 'WON').reduce((sum, row) => sum + Number(row.opportunityCount || 0), 0);
     const kpi = (label, value, note) => el('div', { class: 'ep-kpi-card' }, el('span', {}, label), el('strong', {}, String(value)), el('small', {}, note));
     const kpis = el('div', { class: 'ep-kpi-grid' },
-      kpi('진행 중 기회', open.length, `전체 ${opps.total}건`),
-      kpi('수주(WON)', opps.items.filter((o) => o.stage === 'WON').length, '최근 100건 기준'),
+      kpi('진행 중 기회', openCount, `전체 ${pipeline.total.opportunityCount}건`),
+      kpi('수주(WON)', wonCount, 'CRM 전체 원장 기준'),
       kpi('미해결 서비스 요청', requests.filter((r) => !['RESOLVED', 'CLOSED'].includes(r.status)).length, 'SLA 관리 대상'),
       kpi('진행 중 클레임', claims.filter((c) => c.status !== 'CLOSED').length, 'QMS 연계 포함'));
+    const pipelineSummary = card('파이프라인 단계별 요약', table(pipeline.items, [
+      ['stage', '단계'], ['status', '상태'], ['opportunityCount', '기회 수'], ['expectedAmount', '예상 금액'], ['weightedAmount', '가중 금액'],
+    ], () => []));
     const proposals = card('AI 제안 검토 (사람 승인 필수)', table(insights, [['insightType', '유형'], ['content', '제안'], ['confidence', '신뢰도'], ['status', '상태']], (r) => r.status !== 'PROPOSED' ? [] : [
       ['수용', async () => { await api(`/insights/${r.id}/accept`, { method: 'POST', version: r.version }); await render(current); say('제안 수용 완료'); }],
       ['거절', () => ask('제안 거절', [{ name: 'reason', label: '거절 사유', required: true }], (v) => api(`/insights/${r.id}/reject`, { method: 'POST', version: r.version, body: v }))],
     ]));
-    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, kpis, proposals);
+    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, kpis, pipelineSummary, proposals);
   } },
 };
 
