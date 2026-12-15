@@ -2078,7 +2078,7 @@ components:
           items: { $ref: '#/components/schemas/SalesForecastSummary' }
     SalesForecastSummary:
       type: object
-      required: [forecastMonth, pipelineType, scmStatus, uom, quantity, actualQuantity, shippedQuantity, varianceQuantity, recordCount]
+      required: [forecastMonth, pipelineType, scmStatus, uom, quantity, actualQuantity, shippedQuantity, varianceQuantity, shipmentVarianceQuantity, recordCount]
       properties:
         forecastMonth: { type: string, format: date }
         pipelineType: { type: string, enum: [STANDARD, OEM_PART, CHANNEL, PROCUREMENT] }
@@ -2088,6 +2088,7 @@ components:
         actualQuantity: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
         shippedQuantity: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
         varianceQuantity: { type: string, pattern: '^-?[0-9]{1,18}([.][0-9]{1,4})?$' }
+        shipmentVarianceQuantity: { type: string, pattern: '^-?[0-9]{1,18}([.][0-9]{1,4})?$' }
         recordCount: { type: integer, minimum: 1 }
     SalesForecastRevisionPage:
       type: object

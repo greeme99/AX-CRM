@@ -155,7 +155,7 @@ const views = {
       ...(r.status === 'SUBMITTED' ? [['Revision', () => ask('제출 Forecast 대체', fields(r), (v) => api(`/sales-forecasts/${r.id}/supersede`, { method: 'POST', version: r.version, body: v }))]] : []),
     ]), button('조회 필터', filter), button('필터 초기화', () => { forecastFilters = {}; render(current); }), button('+ 물량 전망 등록', () => ask('물량 전망 등록', fields(), (v) => api('/sales-forecasts', { method: 'POST', body: v }))));
     const monthly = card('월별 Forecast·ERP 실적 집계', table(summary.items, [
-      ['forecastMonth', '전망 월'], ['pipelineType', '파이프라인'], ['uom', '단위'], ['quantity', '전망 수량'], ['actualQuantity', '수주 실적'], ['shippedQuantity', '출하 실적'], ['varianceQuantity', '전망-수주 차이'], ['recordCount', '건수'],
+      ['forecastMonth', '전망 월'], ['pipelineType', '파이프라인'], ['uom', '단위'], ['quantity', '전망 수량'], ['actualQuantity', '수주 실적'], ['shippedQuantity', '출하 실적'], ['varianceQuantity', '전망-수주 차이'], ['shipmentVarianceQuantity', '전망-출하 차이'], ['recordCount', '건수'],
     ], () => []));
     return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, list, monthly, history);
   } },

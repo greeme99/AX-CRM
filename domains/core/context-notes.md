@@ -170,5 +170,6 @@
 - Forecast 화면에 ERP 수주 실적 Projection과 전망 대비 차이를 표시했다. 개별 Forecast의 실적 수량과 월별 집계의 전망·실적·차이를 조회하며, CRM이 ERP 실적 원장을 수정하지 않는 경계를 유지한다.
 - Forecast 화면에 WMS 출하 실적 Projection도 표시했다. 개별·월별 집계에서 수주 실적과 출하 실적을 분리해 확인하며, 출하 원장은 WMS 소유로 유지한다.
 - Forecast 목록·월별 집계에 기간·파이프라인·SCM 상태 필터를 연결했다. 동일한 필터를 상세 목록과 집계에 함께 적용해 조회 범위를 일치시킨다.
+- Forecast 월별 집계에 출하 기준 차이(`shipmentVarianceQuantity`)를 추가했다. 수주 기준 차이와 출하 기준 차이를 분리해 영업 전망·수주·출하 간의 차이를 구분한다.
 - Opportunity 단계별 파이프라인 요약 API(`GET /api/v1/dashboards/pipeline`)를 추가했다. 회사·JWT 데이터 범위를 적용하고 CRM 원장만 집계하며 ERP 실적은 포함하지 않는다. `cargo test` 40건 통과로 검증했다.
 - 영업 분석 화면이 파이프라인 요약 API를 사용하도록 연결했다. 최근 100건 임시 집계 대신 전체 데이터 범위의 진행 중·수주 KPI와 단계별 요약을 표시하며, 페이지네이션이 적용된 Contact·Service Request·Customer Claim·Insight 응답도 `items` 배열로 렌더링한다.
