@@ -171,6 +171,7 @@
 - ERP Handoff 조회 응답에 연결 Quote 상태를 추가했다. `quoteStatus`와 `orderStatus`를 함께 반환해 ERP Handoff 상태와 CRM Quote 주문 Projection의 불일치를 운영자가 확인할 수 있으며, Quote가 없는 과거 Opportunity Handoff는 두 값을 null로 유지한다.
 - ERP Handoff 목록에 `quoteStatus`·`orderStatus` 필터를 추가했다. 기존 Handoff 상태 필터와 조합해 Quote 승인·주문 Projection 상태가 특정 조건인 건만 조회하며, 허용된 상태 집합 외 입력은 400으로 거부한다.
 - ERP Handoff 조회 응답에 `statusConsistent`를 추가했다. 연결 Quote가 있으면 Handoff 상태와 Quote `orderStatus`를 비교하고, Quote가 없는 과거 Handoff는 일관된 것으로 표시해 운영자가 불일치 건을 즉시 식별할 수 있다.
+- ERP Handoff 목록에 `consistency` 필터를 추가했다. `CONSISTENT`·`INCONSISTENT`로 `statusConsistent` 결과를 직접 필터링할 수 있으며, 기존 Handoff·Quote·주문 상태 필터와 조합한다.
 - Forecast 화면에 ERP 수주 실적 Projection과 전망 대비 차이를 표시했다. 개별 Forecast의 실적 수량과 월별 집계의 전망·실적·차이를 조회하며, CRM이 ERP 실적 원장을 수정하지 않는 경계를 유지한다.
 - Forecast 화면에 WMS 출하 실적 Projection도 표시했다. 개별·월별 집계에서 수주 실적과 출하 실적을 분리해 확인하며, 출하 원장은 WMS 소유로 유지한다.
 - Forecast 목록·월별 집계에 기간·파이프라인·SCM 상태 필터를 연결했다. 동일한 필터를 상세 목록과 집계에 함께 적용해 조회 범위를 일치시킨다.

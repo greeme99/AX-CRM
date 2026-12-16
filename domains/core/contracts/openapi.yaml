@@ -494,6 +494,9 @@ paths:
         - name: orderStatus
           in: query
           schema: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
+        - name: consistency
+          in: query
+          schema: { type: string, enum: [CONSISTENT, INCONSISTENT] }
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
       responses:
