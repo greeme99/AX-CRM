@@ -250,6 +250,7 @@ fn api(app: App) -> Router {
             "/partner/handoffs/:correlationId",
             get(prm::get_handoff_by_correlation),
         )
+        .route("/partner/handoffs/summary", get(prm::handoff_summary))
         .route("/partner/handoffs", get(prm::list_handoffs))
         .route("/internal/outbox/relay", post(i::relay))
         // 레이어는 아래에서 위로 감싼다: 인증(바깥) → 멱등성(안쪽, Actor 필요).

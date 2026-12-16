@@ -1326,6 +1326,32 @@ pub async fn get_handoff_by_correlation(
 }
 
 /// ERP Handoff 운영 상태를 범위·상태·페이지 단위로 조회한다.
+pub async fn handoff_summary(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+    actor.require(QUOTE_REVIEWERS)?;
+    let summary: Value = sqlx::query_scalar(
+        "select jsonb_build_object(
+            'total', count(*),
+            'pendingCount', count(*) filter (where h.status='PENDING'),
+            'acceptedCount', count(*) filter (where h.status='ACCEPTED'),
+            'rejectedCount', count(*) filter (where h.status='REJECTED'),
+            'inconsistentCount', count(*) filter (where q.id is not null and h.status::text<>q.order_status::text)
+        )
+        from crm.external_handoffs h
+        join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code
+        left join crm.partner_quotes q on q.id=h.quote_id and q.company_code=h.company_code
+        where h.company_code=$1
+          and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4))))",
+    )
+    .bind(&actor.company_code)
+    .bind(actor.unrestricted_scope())
+    .bind(&actor.sales_org_codes)
+    .bind(&actor.business_unit_codes)
+    .fetch_one(&a.pool)
+    .await?;
+    out(StatusCode::OK, summary)
+}
+
+/// ERP Handoff 운영 상태를 범위·상태·페이지 단위로 조회한다.
 pub async fn list_handoffs(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.require(QUOTE_REVIEWERS)?;
     let status = status_filter(&q.0, HANDOFF_STATUSES)?;
