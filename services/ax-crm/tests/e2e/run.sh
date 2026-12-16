@@ -208,5 +208,16 @@ check "quote by status approved" "$(call rep GET '/partner/quotes?status=APPROVE
 check "quote by status approved listed" "$(j "[i['status'] for i in d['items'] if i['id']=='$QB'][0]")" APPROVED
 check "quote by status all" "$(call rep GET /partner/quotes)" 200
 check "quote by status all count" "$(j "len([i for i in d['items'] if i['opportunityId']=='$FO']) >= 2")" True
+# PRM 지표: 매니저·관리자만, 데이터 범위 안 상태별 건수와 비율(분모 0이면 null)
+check "metrics partner 403" "$(call p1 GET /partner/metrics)" 403
+check "metrics pmgr" "$(call pmgr GET /partner/metrics)" 200
+check "metrics deal rates" "$(j "all(0 <= d['dealRegistrations'][k] <= 100 for k in ('approvalRate','conversionRate'))")" True
+check "metrics deal counts" "$(j "sum(i['count'] for i in d['dealRegistrations']['byStatus']) > 0")" True
+check "metrics lead rate" "$(j "0 <= d['leadAssignments']['acceptanceRate'] <= 100")" True
+check "metrics quote approved" "$(j "[i['count'] for i in d['quotes']['byStatus'] if i['status']=='APPROVED'][0] >= 1")" True
+check "metrics quote rate" "$(j "d['quotes']['approvalRate']")" 100.0
+check "metrics out of scope" "$(call pmgr2 GET /partner/metrics)" 200
+check "metrics out of scope empty" "$(j "(d['dealRegistrations']['byStatus'], d['dealRegistrations']['approvalRate'])")" "([], None)"
+check "metrics admin" "$(call admin GET /partner/metrics)" 200
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

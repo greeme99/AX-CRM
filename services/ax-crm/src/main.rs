@@ -212,6 +212,7 @@ fn api(app: App) -> Router {
             "/partner/deal-registrations/:id/convert",
             post(prm::convert),
         )
+        .route("/partner/metrics", get(prm::metrics))
         .route("/partner/lead-assignments", get(prm::my_lead_assignments))
         .route(
             "/partner/lead-assignments/managed",
