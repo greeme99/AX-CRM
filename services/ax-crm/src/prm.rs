@@ -43,6 +43,7 @@ const QUOTE_WRITERS: &[&str] = &[
 const QUOTE_REVIEWERS: &[&str] = &["crm:sales-manager", "crm:admin"];
 const QUOTE_DECISIONS: &[&str] = &["APPROVE", "REJECT"];
 const HANDOFF_STATUSES: &[&str] = &["PENDING", "ACCEPTED", "REJECTED"];
+const HANDOFF_CONSISTENCY: &[&str] = &["CONSISTENT", "INCONSISTENT"];
 const QUOTE_STATUSES: &[&str] = &["DRAFT", "SUBMITTED", "APPROVED", "REJECTED"];
 const QUOTE_ORDER_STATUSES: &[&str] = &["NOT_REQUESTED", "PENDING", "ACCEPTED", "REJECTED"];
 const QUOTE_HISTORY_ACTIONS: &[&str] = &[
@@ -1338,9 +1339,14 @@ pub async fn list_handoffs(State(a): State<App>, actor: Actor, q: Q) -> ApiResul
         .get("orderStatus")
         .map(|value| one_of("orderStatus", value, QUOTE_ORDER_STATUSES).map(|_| value.clone()))
         .transpose()?;
+    let consistency = q
+        .0
+        .get("consistency")
+        .map(|value| one_of("consistency", value, HANDOFF_CONSISTENCY).map(|_| value.clone()))
+        .transpose()?;
     let (page_no, size) = page(&q);
     let offset = (page_no - 1) * size;
-    let scope = "h.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) and ($5::text is null or h.status::text=$5) and ($6::text is null or q.status::text=$6) and ($7::text is null or q.order_status::text=$7)";
+    let scope = "h.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) and ($5::text is null or h.status::text=$5) and ($6::text is null or q.status::text=$6) and ($7::text is null or q.order_status::text=$7) and ($8::text is null or ($8='CONSISTENT' and (q.id is null or h.status::text=q.order_status::text)) or ($8='INCONSISTENT' and q.id is not null and h.status::text<>q.order_status::text))";
     let row = "jsonb_build_object('id',h.id,'companyCode',h.company_code,'opportunityId',h.opportunity_id,'quoteId',h.quote_id,'quoteStatus',q.status::text,'orderStatus',q.order_status::text,'statusConsistent',(q.id is null or h.status::text=q.order_status::text),'handoffType',h.handoff_type::text,'status',h.status::text,'correlationId',h.correlation_id,'externalId',h.external_id,'attemptCount',h.attempt_count,'lastError',h.last_error,'requestedAt',h.requested_at,'completedAt',h.completed_at)";
     let items: Vec<Value> = sqlx::query_scalar(&format!(
         "select {row} from crm.external_handoffs h join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code left join crm.partner_quotes q on q.id=h.quote_id and q.company_code=h.company_code where {scope} order by h.requested_at desc limit $8 offset $9"
@@ -1352,6 +1358,7 @@ pub async fn list_handoffs(State(a): State<App>, actor: Actor, q: Q) -> ApiResul
     .bind(&status)
     .bind(&quote_status)
     .bind(&order_status)
+    .bind(&consistency)
     .bind(size)
     .bind(offset)
     .fetch_all(&a.pool)
@@ -1366,6 +1373,7 @@ pub async fn list_handoffs(State(a): State<App>, actor: Actor, q: Q) -> ApiResul
     .bind(&status)
     .bind(&quote_status)
     .bind(&order_status)
+    .bind(&consistency)
     .fetch_one(&a.pool)
     .await?;
     out(
