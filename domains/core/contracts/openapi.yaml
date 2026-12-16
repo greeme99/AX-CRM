@@ -488,6 +488,12 @@ paths:
       operationId: listPartnerHandoffs
       parameters:
         - $ref: '#/components/parameters/StatusQuery'
+        - name: quoteStatus
+          in: query
+          schema: { type: string, enum: [DRAFT, SUBMITTED, APPROVED, REJECTED] }
+        - name: orderStatus
+          in: query
+          schema: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
       responses:
