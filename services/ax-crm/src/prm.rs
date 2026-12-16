@@ -1327,30 +1327,44 @@ pub async fn get_handoff_by_correlation(
 pub async fn list_handoffs(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.require(QUOTE_REVIEWERS)?;
     let status = status_filter(&q.0, HANDOFF_STATUSES)?;
+    let quote_status = q
+        .0
+        .get("quoteStatus")
+        .map(|value| one_of("quoteStatus", value, QUOTE_STATUSES).map(|_| value.clone()))
+        .transpose()?;
+    let order_status = q
+        .0
+        .get("orderStatus")
+        .map(|value| one_of("orderStatus", value, QUOTE_ORDER_STATUSES).map(|_| value.clone()))
+        .transpose()?;
     let (page_no, size) = page(&q);
     let offset = (page_no - 1) * size;
-    let scope = "h.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) and ($5::text is null or h.status::text=$5)";
+    let scope = "h.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) and ($5::text is null or h.status::text=$5) and ($6::text is null or q.status::text=$6) and ($7::text is null or q.order_status::text=$7)";
     let row = "jsonb_build_object('id',h.id,'companyCode',h.company_code,'opportunityId',h.opportunity_id,'quoteId',h.quote_id,'quoteStatus',q.status::text,'orderStatus',q.order_status::text,'handoffType',h.handoff_type::text,'status',h.status::text,'correlationId',h.correlation_id,'externalId',h.external_id,'attemptCount',h.attempt_count,'lastError',h.last_error,'requestedAt',h.requested_at,'completedAt',h.completed_at)";
     let items: Vec<Value> = sqlx::query_scalar(&format!(
-        "select {row} from crm.external_handoffs h join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code left join crm.partner_quotes q on q.id=h.quote_id and q.company_code=h.company_code where {scope} order by h.requested_at desc limit $6 offset $7"
+        "select {row} from crm.external_handoffs h join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code left join crm.partner_quotes q on q.id=h.quote_id and q.company_code=h.company_code where {scope} order by h.requested_at desc limit $8 offset $9"
     ))
     .bind(&actor.company_code)
     .bind(actor.unrestricted_scope())
     .bind(&actor.sales_org_codes)
     .bind(&actor.business_unit_codes)
     .bind(&status)
+    .bind(&quote_status)
+    .bind(&order_status)
     .bind(size)
     .bind(offset)
     .fetch_all(&a.pool)
     .await?;
     let total: i64 = sqlx::query_scalar(&format!(
-        "select count(*) from crm.external_handoffs h join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code where {scope}"
+        "select count(*) from crm.external_handoffs h join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code left join crm.partner_quotes q on q.id=h.quote_id and q.company_code=h.company_code where {scope}"
     ))
     .bind(&actor.company_code)
     .bind(actor.unrestricted_scope())
     .bind(&actor.sales_org_codes)
     .bind(&actor.business_unit_codes)
     .bind(&status)
+    .bind(&quote_status)
+    .bind(&order_status)
     .fetch_one(&a.pool)
     .await?;
     out(
