@@ -17,6 +17,7 @@ tags:
   - name: ServiceRequests
   - name: CustomerClaims
   - name: Insights
+  - name: Dashboards
   - name: PartnerDealRegistrations
   - name: PartnerLeadDistribution
   - name: PartnerQuotes
@@ -71,6 +72,9 @@ paths:
       parameters:
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
+        - name: status
+          in: query
+          schema: { type: string, enum: [ASSIGNED, ACCEPTED, DECLINED, EXPIRED] }
         - name: status
           in: query
           schema: { type: string, enum: [SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, CONFLICT, CONVERTED] }
@@ -178,30 +182,38 @@ paths:
     get:
       tags: [PartnerLeadDistribution]
       operationId: listMyPartnerLeadAssignments
-      description: 호출자에게 배정된 Lead 배정 목록(최근 200건). 수락 기한이 지난 미수락 건은 status EXPIRED로 보여준다.
+      description: 호출자에게 배정된 Lead 배정 목록. 수락 기한이 지난 미수락 건은 status EXPIRED로 보여준다.
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+        - name: status
+          in: query
+          schema: { type: string, enum: [ASSIGNED, ACCEPTED, DECLINED, EXPIRED] }
       responses:
         '200':
           description: 내 Lead 배정 목록
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/MyPartnerLeadAssignment' }
+              schema: { $ref: '#/components/schemas/MyPartnerLeadAssignmentPage' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/partner/lead-assignments/managed:
     get:
       tags: [PartnerLeadDistribution]
       operationId: listManagedPartnerLeadAssignments
-      description: 매니저·관리자용 배정 현황(최근 200건). Lead의 영업조직·사업부가 호출자 데이터 범위 안인 배정만 반환하며 관리자는 전사. 수락 기한이 지난 미수락 건은 status EXPIRED로 보여주고, 거절 건은 거절 감사 로그의 사유를 declineReason으로 준다.
+      description: 매니저·관리자용 배정 현황. Lead의 영업조직·사업부가 호출자 데이터 범위 안인 배정만 반환하며 관리자는 전사. 수락 기한이 지난 미수락 건은 status EXPIRED로 보여주고, 거절 건은 거절 감사 로그의 사유를 declineReason으로 준다.
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+        - name: status
+          in: query
+          schema: { type: string, enum: [ASSIGNED, ACCEPTED, DECLINED, EXPIRED] }
       responses:
         '200':
           description: 배정 현황
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/ManagedPartnerLeadAssignment' }
+              schema: { $ref: '#/components/schemas/ManagedPartnerLeadAssignmentPage' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/partner/leads/{id}/assign:
@@ -372,31 +384,24 @@ paths:
     get:
       tags: [PartnerQuotes]
       operationId: listPartnerQuotesByStatus
-      description: 상태별 견적 목록(최근 수정순 200건). Opportunity가 호출자 데이터 범위 안이어야 하며, 매니저·관리자가 아니면 본인 소유 Opportunity의 견적만 반환한다. 기간 필터는 없으며 updatedAt으로 거른다.
+      description: 상태별 견적 목록. Opportunity가 호출자 데이터 범위 안이어야 하며, 매니저·관리자가 아니면 본인 소유 Opportunity의 견적만 반환한다. 기간 필터는 없으며 updatedAt으로 거른다.
       parameters:
         - name: status
           in: query
           required: false
           schema: { type: string, enum: [DRAFT, SUBMITTED, APPROVED, REJECTED] }
+        - name: orderStatus
+          in: query
+          required: false
+          schema: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: 견적 목록(각 항목에 opportunityName 포함)
           content:
             application/json:
-              schema:
-                type: object
-                required: [items, total]
-                properties:
-                  items:
-                    type: array
-                    items:
-                      allOf:
-                        - $ref: '#/components/schemas/PartnerQuote'
-                        - type: object
-                          required: [opportunityName]
-                          properties:
-                            opportunityName: { type: string }
-                  total: { type: integer, minimum: 0 }
+              schema: { $ref: '#/components/schemas/PartnerQuoteListPage' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/partner/quotes/{id}:
@@ -493,6 +498,68 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ExternalHandoff' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/handoffs/{correlationId}:
+    parameters:
+      - name: correlationId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [PartnerQuotes]
+      operationId: getPartnerHandoffByCorrelation
+      responses:
+        '200':
+          description: ERP Handoff 처리 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExternalHandoff' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/partner/handoffs:
+    get:
+      tags: [PartnerQuotes]
+      operationId: listPartnerHandoffs
+      parameters:
+        - $ref: '#/components/parameters/StatusQuery'
+        - name: quoteStatus
+          in: query
+          schema: { type: string, enum: [DRAFT, SUBMITTED, APPROVED, REJECTED] }
+        - name: orderStatus
+          in: query
+          schema: { type: string, enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED] }
+        - name: consistency
+          in: query
+          schema: { type: string, enum: [CONSISTENT, INCONSISTENT] }
+        - name: opportunityId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: quoteId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: externalId
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: ERP Handoff 운영 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExternalHandoffPage' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/partner/handoffs/summary:
+    get:
+      tags: [PartnerQuotes]
+      operationId: getPartnerHandoffSummary
+      responses:
+        '200':
+          description: ERP Handoff 운영 요약
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExternalHandoffSummary' }
         default: { $ref: '#/components/responses/Problem' }
   /api/v1/leads:
     get:
@@ -607,19 +674,17 @@ paths:
     get:
       tags: [ExchangeRates]
       operationId: listExchangeRates
-      description: 회사의 일자별 KRW 환율 목록(통화·일자 내림차순, 최대 500건).
+      description: 회사의 일자별 KRW 환율 목록(통화·일자 내림차순).
       parameters:
         - { name: currency, in: query, required: false, schema: { type: string, pattern: '^[A-Za-z]{3}$' } }
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: 환율 목록
           content:
             application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/ExchangeRate' } }
+              schema: { $ref: '#/components/schemas/ExchangeRatePage' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/exchange-rates/{currency}/{rateDate}:
@@ -645,6 +710,134 @@ paths:
               schema: { $ref: '#/components/schemas/ExchangeRate' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /api/v1/sales-forecasts:
+    get:
+      tags: [SalesForecasts]
+      operationId: listSalesForecasts
+      description: 영업이 입력한 제조·장기 공급 물량 전망 목록. 확정 수요예측 원장은 SCM이 소유한다.
+      parameters:
+        - { name: pipelineType, in: query, schema: { type: string, enum: [STANDARD, OEM_PART, CHANNEL, PROCUREMENT] } }
+        - { name: status, in: query, schema: { type: string, enum: [DRAFT, SUBMITTED, SUPERSEDED] } }
+        - { name: scmStatus, in: query, schema: { type: string, enum: [PENDING, PUBLISHED, REJECTED] } }
+        - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/ItemIdQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: 영업 물량 전망 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecastPage' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [SalesForecasts]
+      operationId: createSalesForecast
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSalesForecast' }
+      responses:
+        '201':
+          description: 초안 물량 전망
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecast' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/sales-forecasts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [SalesForecasts]
+      operationId: getSalesForecast
+      responses:
+        '200':
+          description: 물량 전망 상세
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecast' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/sales-forecasts/summary:
+    get:
+      tags: [SalesForecasts]
+      operationId: summarizeSalesForecasts
+      description: Forecast 원장을 변경하지 않고 월·파이프라인·SCM 상태별 수량을 집계한다.
+      parameters:
+        - { name: forecastMonthFrom, in: query, schema: { type: string, format: date, pattern: '^\\d{4}-\\d{2}-01$' } }
+        - { name: forecastMonthTo, in: query, schema: { type: string, format: date, pattern: '^\\d{4}-\\d{2}-01$' } }
+        - { name: pipelineType, in: query, schema: { type: string, enum: [STANDARD, OEM_PART, CHANNEL, PROCUREMENT] } }
+        - { name: scmStatus, in: query, schema: { type: string, enum: [PENDING, PUBLISHED, REJECTED] } }
+        - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/ItemIdQuery'
+      responses:
+        '200':
+          description: Forecast 월별 집계
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecastSummaryPage' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/sales-forecasts/{id}/submit:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [SalesForecasts]
+      operationId: submitSalesForecast
+      description: 초안을 SCM 수요예측 입력으로 제출하고 CloudEvent를 Outbox에 기록한다.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      responses:
+        '200':
+          description: SCM 제출 완료 물량 전망
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecast' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/sales-forecasts/{id}/revisions:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [SalesForecasts]
+      operationId: listSalesForecastRevisions
+      description: Forecast revision 전체 이력. 제출된 행은 불변이며 supersedesId로 연결된다.
+      responses:
+        '200':
+          description: Forecast revision 이력
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecastRevisionPage' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/sales-forecasts/{id}/supersede:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [SalesForecasts]
+      operationId: supersedeSalesForecast
+      description: 제출 완료 Forecast를 불변 보존하고 새 DRAFT revision을 생성한다.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSalesForecast' }
+      responses:
+        '201':
+          description: 새 Forecast 초안
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesForecast' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /api/v1/opportunities:
     get:
       tags: [Opportunities]
@@ -661,6 +854,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/OpportunityPage' }
         default: { $ref: '#/components/responses/Problem' }
+
     post:
       tags: [Opportunities]
       operationId: createOpportunity
@@ -677,6 +871,19 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Opportunity' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/dashboards/pipeline:
+    get:
+      tags: [Dashboards]
+      operationId: getPipelineDashboard
+      description: 회사·JWT 데이터 범위 안의 CRM Opportunity 단계별 파이프라인 요약. ERP 실적은 포함하지 않는다.
+      responses:
+        '200':
+          description: 파이프라인 요약
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PipelineDashboard' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/opportunities/{id}:
@@ -761,6 +968,13 @@ paths:
       operationId: listContacts
       parameters:
         - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/SearchQuery'
+        - name: consentStatus
+          in: query
+          schema: { type: string, enum: [UNKNOWN, GRANTED, WITHDRAWN] }
+        - name: preferredChannel
+          in: query
+          schema: { type: string, enum: [EMAIL, PHONE, NONE] }
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
       responses:
@@ -896,14 +1110,15 @@ paths:
     get:
       tags: [Customer360]
       operationId: getAccountTimeline
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: 원본 시스템별 Customer 360 Timeline
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/TimelineEntry' }
+              schema: { $ref: '#/components/schemas/TimelinePage' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/accounts/{erpCustomerId}:
@@ -926,16 +1141,14 @@ paths:
       operationId: listAccountHierarchy
       parameters:
         - $ref: '#/components/parameters/ErpCustomerIdQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           description: CRM 거래처 계층 overlay
           content:
             application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/AccountHierarchy' } }
+              schema: { $ref: '#/components/schemas/AccountHierarchyPage' }
         default: { $ref: '#/components/responses/Problem' }
 
   /api/v1/accounts/hierarchy/{id}:
@@ -958,6 +1171,24 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AccountHierarchy' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/accounts/hierarchy/{customer}/descendants:
+    parameters:
+      - $ref: '#/components/parameters/ErpCustomerId'
+    get:
+      tags: [Accounts]
+      operationId: listAccountDescendants
+      description: 호출자 데이터 범위 안에서 지정 거래처의 하위 계층을 재귀 조회한다.
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: 하위 거래처 계층 목록
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountHierarchyPage' }
         default: { $ref: '#/components/responses/Problem' }
     post:
       tags: [Customer360]
@@ -1296,6 +1527,10 @@ components:
       name: erpCustomerId
       in: query
       schema: { type: string, format: uuid }
+    ItemIdQuery:
+      name: itemId
+      in: query
+      schema: { type: string, format: uuid }
     ContactIdQuery:
       name: contactId
       in: query
@@ -1417,6 +1652,22 @@ components:
             leadOwnerId: { type: [string, 'null'] }
             leadVersion: { type: integer, minimum: 1 }
             declineReason: { type: [string, 'null'] }
+    MyPartnerLeadAssignmentPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/MyPartnerLeadAssignment' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+    ManagedPartnerLeadAssignmentPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ManagedPartnerLeadAssignment' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     AssignPartnerLead:
       type: object
       required: [assigneeId, acceptBy]
@@ -1625,6 +1876,22 @@ components:
         page: { type: integer, minimum: 1 }
         size: { type: integer, minimum: 1, maximum: 100 }
         total: { type: integer, minimum: 0 }
+    PartnerQuoteListPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/PartnerQuote'
+              - type: object
+                required: [opportunityName]
+                properties:
+                  opportunityName: { type: string }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     AccountHierarchy:
       type: object
       required: [id, companyCode, erpCustomerId, level]
@@ -1637,6 +1904,14 @@ components:
         countryCode: { type: [string, 'null'], maxLength: 2 }
         salesOrgCode: { type: [string, 'null'], maxLength: 32 }
         businessUnitCode: { type: [string, 'null'], maxLength: 32 }
+    AccountHierarchyPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AccountHierarchy' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     Account360:
       type: object
       required: [account]
@@ -1716,6 +1991,14 @@ components:
         updatedBy: { type: string }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    ExchangeRatePage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ExchangeRate' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     ExchangeRateInput:
       type: object
       additionalProperties: false
@@ -1792,17 +2075,150 @@ components:
         page: { type: integer }
         size: { type: integer }
         total: { type: integer }
+    PipelineDashboard:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PipelineDashboardItem' }
+        total: { $ref: '#/components/schemas/PipelineDashboardTotal' }
+    PipelineDashboardItem:
+      type: object
+      required: [stage, status, opportunityCount, expectedAmount, weightedAmount]
+      properties:
+        stage: { type: string, enum: [OPEN, DISCOVERY, PROPOSAL, NEGOTIATION, WON, LOST] }
+        status: { type: string, enum: [OPEN, WON, LOST] }
+        opportunityCount: { type: integer, minimum: 0 }
+        expectedAmount: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+        weightedAmount: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+    PipelineDashboardTotal:
+      type: object
+      required: [opportunityCount, expectedAmount, weightedAmount]
+      properties:
+        opportunityCount: { type: integer, minimum: 0 }
+        expectedAmount: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+        weightedAmount: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+    SalesForecast:
+      type: object
+      required: [id, companyCode, pipelineType, erpCustomerId, itemId, forecastMonth, quantity, uom, status, scmStatus, sopStatus, ownerId, version]
+      properties:
+        id: { type: string, format: uuid }
+        companyCode: { type: string }
+        pipelineType: { type: string, enum: [STANDARD, OEM_PART, CHANNEL, PROCUREMENT] }
+        erpCustomerId: { type: string, format: uuid }
+        itemId: { type: string, format: uuid }
+        opportunityId: { type: [string, 'null'], format: uuid }
+        forecastMonth: { type: string, format: date, description: 월 초일(YYYY-MM-01) }
+        quantity: { type: string, pattern: '^[0-9]{1,14}([.][0-9]{1,4})?$' }
+        uom: { type: string, minLength: 1, maxLength: 20 }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+        salesOrgCode: { type: [string, 'null'], maxLength: 32 }
+        businessUnitCode: { type: [string, 'null'], maxLength: 32 }
+        status: { type: string, enum: [DRAFT, SUBMITTED, SUPERSEDED] }
+        scmStatus: { type: string, enum: [PENDING, PUBLISHED, REJECTED] }
+        scmForecastId: { type: [string, 'null'], maxLength: 100 }
+        sopStatus: { type: string, enum: [PENDING, APPROVED, REJECTED] }
+        sopReferenceId: { type: [string, 'null'], maxLength: 100 }
+        scmReason: { type: [string, 'null'], maxLength: 2000 }
+        scmUpdatedAt: { type: [string, 'null'], format: date-time }
+        actualQuantity: { type: [string, 'null'], pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+        actualOrderId: { type: [string, 'null'], maxLength: 100 }
+        actualUpdatedAt: { type: [string, 'null'], format: date-time }
+        shippedQuantity: { type: [string, 'null'], pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+        shipmentId: { type: [string, 'null'], maxLength: 100 }
+        shippedUpdatedAt: { type: [string, 'null'], format: date-time }
+        ownerId: { type: string }
+        version: { type: integer, minimum: 1 }
+        supersedesId: { type: [string, 'null'], format: uuid }
+        submittedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CreateSalesForecast:
+      type: object
+      additionalProperties: false
+      required: [pipelineType, erpCustomerId, itemId, forecastMonth, quantity, uom]
+      properties:
+        pipelineType: { type: string, enum: [STANDARD, OEM_PART, CHANNEL, PROCUREMENT] }
+        erpCustomerId: { type: string, format: uuid }
+        itemId: { type: string, format: uuid }
+        opportunityId: { type: string, format: uuid }
+        forecastMonth: { type: string, format: date, pattern: '^\\d{4}-\\d{2}-01$' }
+        quantity: { type: string, pattern: '^(?=.*[1-9])[0-9]{1,14}([.][0-9]{1,4})?$' }
+        uom: { type: string, minLength: 1, maxLength: 20 }
+        notes: { type: string, maxLength: 2000 }
+        salesOrgCode: { type: string, maxLength: 32 }
+        businessUnitCode: { type: string, maxLength: 32 }
+    SalesForecastPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SalesForecast' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+    SalesForecastSummaryPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SalesForecastSummary' }
+    SalesForecastSummary:
+      type: object
+      required: [forecastMonth, pipelineType, scmStatus, uom, quantity, actualQuantity, shippedQuantity, varianceQuantity, shipmentVarianceQuantity, recordCount]
+      properties:
+        forecastMonth: { type: string, format: date }
+        pipelineType: { type: string, enum: [STANDARD, OEM_PART, CHANNEL, PROCUREMENT] }
+        scmStatus: { type: string, enum: [PENDING, PUBLISHED, REJECTED] }
+        uom: { type: string }
+        quantity: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+        actualQuantity: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+        shippedQuantity: { type: string, pattern: '^[0-9]{1,18}([.][0-9]{1,4})?$' }
+        varianceQuantity: { type: string, pattern: '^-?[0-9]{1,18}([.][0-9]{1,4})?$' }
+        shipmentVarianceQuantity: { type: string, pattern: '^-?[0-9]{1,18}([.][0-9]{1,4})?$' }
+        recordCount: { type: integer, minimum: 1 }
+    SalesForecastRevisionPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SalesForecast' } }
     ExternalHandoff:
       type: object
       required: [id, opportunityId, handoffType, status, correlationId, requestedAt]
       properties:
         id: { type: string, format: uuid }
         opportunityId: { type: string, format: uuid }
+        companyCode: { type: string }
+        quoteId: { type: [string, 'null'], format: uuid }
+        quoteStatus: { type: [string, 'null'], enum: [DRAFT, SUBMITTED, APPROVED, REJECTED, null] }
+        orderStatus: { type: [string, 'null'], enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED, null] }
+        statusConsistent: { type: boolean, description: Handoff 상태와 Quote 주문 Projection 상태가 일치하는지 여부 }
         handoffType: { type: string, enum: [QUOTATION, SALES_ORDER] }
         status: { type: string, enum: [PENDING, ACCEPTED, REJECTED] }
         correlationId: { type: string, format: uuid }
         externalId: { type: [string, 'null'], minLength: 1, maxLength: 100 }
+        attemptCount: { type: integer, minimum: 0 }
+        lastError: { type: [string, 'null'], maxLength: 2000 }
         requestedAt: { type: string, format: date-time }
+        completedAt: { type: [string, 'null'], format: date-time }
+    ExternalHandoffPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ExternalHandoff' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+    ExternalHandoffSummary:
+      type: object
+      required: [total, pendingCount, acceptedCount, rejectedCount, inconsistentCount]
+      properties:
+        total: { type: integer, minimum: 0 }
+        pendingCount: { type: integer, minimum: 0 }
+        acceptedCount: { type: integer, minimum: 0 }
+        rejectedCount: { type: integer, minimum: 0 }
+        inconsistentCount: { type: integer, minimum: 0 }
     Interaction:
       type: object
       required: [id, companyCode, channel, subject, occurredAt, createdBy]
@@ -1981,6 +2397,14 @@ components:
         sourceVersion: { type: [integer, 'null'] }
         occurredAt: { type: string, format: date-time }
         summary: { type: string }
+    TimelinePage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/TimelineEntry' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
     Insight:
       type: object
       required: [id, companyCode, insightType, subjectType, subjectId, status, modelVersion, generatedAt, version]

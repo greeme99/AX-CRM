@@ -1,6 +1,6 @@
 // D4 환율표: CRM 관리자 일자별 KRW 환율 입력·조회와 저장 시점 환율 고정.
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::StatusCode,
     response::Response,
 };
@@ -8,14 +8,13 @@ use chrono::NaiveDate;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::PgConnection;
-use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::{
     auth::Actor,
     db::{audit, camel, currency, new_id},
     problem::{problem, ApiResult, Body},
-    sales::out,
+    sales::{out, page, Q},
     App,
 };
 
@@ -72,16 +71,18 @@ pub struct RateInput {
 pub async fn list(
     State(a): State<App>,
     actor: Actor,
-    Query(q): Query<HashMap<String, String>>,
+    q: Q,
 ) -> ApiResult<Response> {
     actor.read()?;
-    let cur = q.get("currency").map(|c| currency(c)).transpose()?;
-    let rows: Vec<Value> = sqlx::query_scalar(&format!("select {RATE_ROW} from crm.exchange_rates t where t.company_code=$1 and ($2::text is null or t.currency=$2) order by t.currency, t.rate_date desc limit 500"))
-        .bind(&actor.company_code)
-        .bind(cur)
-        .fetch_all(&a.pool)
-        .await?;
-    out(StatusCode::OK, json!({"items": camel(Value::Array(rows))}))
+    let cur = q.0.get("currency").map(|c| currency(c)).transpose()?;
+    let (page_no, size) = page(&q.0);
+    let offset = (page_no - 1) * size;
+    let filter = "t.company_code=$1 and ($2::text is null or t.currency=$2)";
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.exchange_rates t where {filter}"))
+        .bind(&actor.company_code).bind(&cur).fetch_one(&a.pool).await?;
+    let rows: Vec<Value> = sqlx::query_scalar(&format!("select {RATE_ROW} from crm.exchange_rates t where {filter} order by t.currency, t.rate_date desc limit $3 offset $4"))
+        .bind(&actor.company_code).bind(&cur).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": camel(Value::Array(rows)), "page": page_no, "size": size, "total": total}))
 }
 
 pub async fn put(

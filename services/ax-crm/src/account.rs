@@ -1,10 +1,10 @@
 // 거래처 계층 overlay API. ERP 거래처 원본은 수정하지 않는다.
-use axum::{extract::{Path, Query, State}, http::{HeaderMap, StatusCode}, response::Response};
+use axum::{extract::{Path, State}, http::{HeaderMap, StatusCode}, response::Response};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::{auth::Actor, db::{camel, new_id, opt_text, one_of, version}, problem::{problem, ApiResult, Body}, sales::out, App};
+use crate::{auth::Actor, db::{camel, new_id, opt_text, one_of, version}, problem::{problem, ApiResult, Body}, sales::{out, page, Q}, App};
 
 const LEVELS: &[&str] = &["GROUP", "HQ", "SUBSIDIARY", "DIVISION", "PLANT"];
 
@@ -50,12 +50,19 @@ impl HierarchyInput {
     }
 }
 
-pub async fn list(State(a): State<App>, actor: Actor, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.read()?;
-    let customer = q.get("erpCustomerId").map(|v| Uuid::parse_str(v).map_err(|_| problem(400, "Invalid request").detail("erpCustomerId must be a UUID"))).transpose()?;
-    let rows: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) from crm.account_hierarchy t where company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4)))) and ($5::uuid is null or erp_customer_id=$5) order by erp_customer_id")
-        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).fetch_all(&a.pool).await?;
-    out(StatusCode::OK, json!({"items": camel(Value::Array(rows))}))
+    let customer = q.0.get("erpCustomerId").map(|v| Uuid::parse_str(v).map_err(|_| problem(400, "Invalid request").detail("erpCustomerId must be a UUID"))).transpose()?;
+    let (page_no, size) = page(&q.0);
+    let offset = (page_no - 1) * size;
+    let filter = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4)))) and ($5::uuid is null or erp_customer_id=$5)";
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.account_hierarchy where {filter}"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer)
+        .fetch_one(&a.pool).await?;
+    let rows: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from crm.account_hierarchy t where {filter} order by erp_customer_id limit $6 offset $7"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).bind(size).bind(offset)
+        .fetch_all(&a.pool).await?;
+    out(StatusCode::OK, json!({"items": camel(Value::Array(rows)), "page": page_no, "size": size, "total": total}))
 }
 
 pub async fn get(State(a): State<App>, actor: Actor, axum::extract::Path(customer): axum::extract::Path<Uuid>) -> ApiResult<Response> {
@@ -65,13 +72,40 @@ pub async fn get(State(a): State<App>, actor: Actor, axum::extract::Path(custome
     row.map(|v| out(StatusCode::OK, camel(v))).unwrap_or_else(|| Err(problem(404, "Account not found")))
 }
 
+pub async fn descendants(State(a): State<App>, actor: Actor, Path(customer): Path<Uuid>, q: Q) -> ApiResult<Response> {
+    actor.read()?;
+    let (page_no, size) = page(&q.0);
+    let scope = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4))))";
+    let tree = format!("with recursive tree as (select t.* from crm.account_hierarchy t where {scope} and erp_customer_id=$5 union all select child.* from crm.account_hierarchy child join tree parent on child.company_code=parent.company_code and child.parent_erp_customer_id=parent.erp_customer_id) select to_jsonb(t) from tree t where t.erp_customer_id<>$5 order by t.erp_customer_id limit $6 offset $7");
+    let rows: Vec<Value> = sqlx::query_scalar(&tree)
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer).bind(size).bind((page_no - 1) * size)
+        .fetch_all(&a.pool).await?;
+    let count_sql = format!("with recursive tree as (select t.* from crm.account_hierarchy t where {scope} and erp_customer_id=$5 union all select child.* from crm.account_hierarchy child join tree parent on child.company_code=parent.company_code and child.parent_erp_customer_id=parent.erp_customer_id) select count(*) from tree t where t.erp_customer_id<>$5");
+    let total: i64 = sqlx::query_scalar(&count_sql)
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer)
+        .fetch_one(&a.pool).await?;
+    if total == 0 {
+        let root_exists: bool = sqlx::query_scalar(&format!("select exists(select 1 from crm.account_hierarchy where {scope} and erp_customer_id=$5)"))
+            .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(customer)
+            .fetch_one(&a.pool).await?;
+        if !root_exists { return Err(problem(404, "Account hierarchy not found")); }
+    }
+    out(StatusCode::OK, json!({"items": camel(Value::Array(rows)), "page": page_no, "size": size, "total": total}))
+}
+
 pub async fn create(State(a): State<App>, actor: Actor, Body(d): Body<HierarchyInput>) -> ApiResult<Response> {
     actor.require(&["crm:admin"])?;
     d.check()?;
     if !actor.has_data_scope(d.sales_org_code.as_deref(), d.business_unit_code.as_deref()) {
         return Err(problem(403, "Forbidden").detail("sales or business data scope is required"));
     }
+    let customer_exists: bool = sqlx::query_scalar("select exists(select 1 from crm.account_projections where company_code=$1 and erp_customer_id=$2)")
+        .bind(&actor.company_code).bind(d.erp_customer_id).fetch_one(&a.pool).await?;
+    if !customer_exists { return Err(problem(404, "ERP customer projection not found")); }
     if let Some(parent) = d.parent_erp_customer_id {
+        let parent_exists: bool = sqlx::query_scalar("select exists(select 1 from crm.account_hierarchy where company_code=$1 and erp_customer_id=$2 and ($3 or (sales_org_code = any($4) or business_unit_code = any($5))))")
+            .bind(&actor.company_code).bind(parent).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).fetch_one(&a.pool).await?;
+        if !parent_exists { return Err(problem(404, "Parent account hierarchy not found")); }
         let cycle: bool = sqlx::query_scalar("with recursive ancestors(id) as (select erp_customer_id from crm.account_hierarchy where company_code=$1 and erp_customer_id=$2 union all select h.parent_erp_customer_id from crm.account_hierarchy h join ancestors a on h.erp_customer_id=a.id where h.company_code=$1 and h.parent_erp_customer_id is not null) select exists(select 1 from ancestors where id=$3)")
             .bind(&actor.company_code).bind(parent).bind(d.erp_customer_id).fetch_one(&a.pool).await?;
         if cycle { return Err(problem(409, "Account hierarchy cycle")); }
@@ -95,6 +129,9 @@ pub async fn update(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h:
         return Err(problem(403, "Forbidden").detail("sales or business data scope is required"));
     }
     if let Some(parent) = parent {
+        let parent_exists: bool = sqlx::query_scalar("select exists(select 1 from crm.account_hierarchy where company_code=$1 and erp_customer_id=$2 and ($3 or (sales_org_code = any($4) or business_unit_code = any($5))))")
+            .bind(&actor.company_code).bind(parent).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).fetch_one(&a.pool).await?;
+        if !parent_exists { return Err(problem(404, "Parent account hierarchy not found")); }
         let cycle: bool = sqlx::query_scalar("with recursive ancestors(id) as (select erp_customer_id from crm.account_hierarchy where company_code=$1 and erp_customer_id=$2 union all select h.parent_erp_customer_id from crm.account_hierarchy h join ancestors a on h.erp_customer_id=a.id where h.company_code=$1 and h.parent_erp_customer_id is not null) select exists(select 1 from ancestors where id=$3)")
             .bind(&actor.company_code).bind(parent).bind(customer).fetch_one(&a.pool).await?;
         if cycle { return Err(problem(409, "Account hierarchy cycle")); }
@@ -125,5 +162,11 @@ mod tests {
     #[test]
     fn hierarchy_update_rejects_unknown_level() {
         assert!(HierarchyUpdate { parent_erp_customer_id: None, level: Some("UNKNOWN".into()), country_code: None, sales_org_code: None, business_unit_code: None }.check().is_err());
+    }
+
+    #[test]
+    fn hierarchy_input_requires_valid_level_before_reference_checks() {
+        assert!(input(None, "GROUP").check().is_ok());
+        assert!(input(None, "SITE").check().is_err());
     }
 }

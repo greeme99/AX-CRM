@@ -139,4 +139,45 @@
 - AI Insight 목록에도 공통 페이지네이션을 적용했다. 기존 상태 필터와 회사 범위를 유지하면서 `items`·`page`·`size`·`total`을 반환하고 고정 100건 제한을 제거했다.
 - Interaction 목록에도 공통 페이지네이션을 적용했다. 기존 Contact·ERP 고객 필터와 회사 범위를 유지하면서 `items`·`page`·`size`·`total`을 반환하고 고정 100건 제한을 제거했다.
 - Contact 목록 응답에도 페이지 메타데이터를 추가했다. 기존 페이지 범위·ERP 고객 필터·회사 및 데이터 범위를 유지하면서 `ContactPage`의 `items`·`page`·`size`·`total`을 반환한다.
+- Customer 360 Timeline 목록에도 공통 페이지네이션을 적용했다. 기존 고객·회사·데이터 범위를 유지하면서 `TimelinePage`의 `items`·`page`·`size`·`total`을 반환하고 고정 200건 제한을 제거했다.
 - main의 환율 입력 계약(`ExchangeRateInput.rateToKrw`) 패턴도 YAML 이중 escape를 제거해 `[0-9]`·`[.]` 형식으로 통일했다. `1350.25` 같은 유효 환율이 계약 정규식에서 매칭된다.
+- PRM Lead 배정의 내 배정·관리 배정 목록에도 공통 페이지네이션을 적용했다. 기존 권한·회사·Lead 데이터 범위와 만료 상태 표현을 유지하면서 `items`·`page`·`size`·`total`을 반환하고 고정 200건 제한을 제거했다.
+- Exchange Rate 목록에도 공통 페이지네이션을 적용했다. 기존 회사·통화 필터와 통화·일자 정렬을 유지하면서 `ExchangeRatePage`의 `items`·`page`·`size`·`total`을 반환하고 고정 500건 제한을 제거했다. Outbox 재처리 batch 제한은 운영 배치 경계이므로 변경하지 않았다.
+- PRM 전체 Quote 목록에도 공통 페이지네이션을 적용했다. 기존 상태 필터·Opportunity 데이터 범위·비매니저 소유권 제한과 수정일 정렬을 유지하면서 `PartnerQuoteListPage`의 `items`·`page`·`size`·`total`을 반환하고 고정 200건 제한을 제거했다.
+- Customer 360 거래처 계층 목록에도 공통 페이지네이션을 적용했다. 기존 ERP 고객 필터·회사 및 데이터 범위·거래처 ID 정렬을 유지하면서 `AccountHierarchyPage`의 `items`·`page`·`size`·`total`을 반환한다.
+- PRM 전체 Quote 목록에 ERP 주문 상태(`NOT_REQUESTED`·`PENDING`·`ACCEPTED`·`REJECTED`) 필터를 추가했다. Opportunity별 Quote 목록과 동일한 상태 집합을 사용하며 기존 Quote 상태·권한·데이터 범위·페이지네이션을 유지한다.
+- PRM Lead 배정의 내 배정·관리 배정 목록에도 `ASSIGNED`·`ACCEPTED`·`DECLINED`·`EXPIRED` 상태 필터를 추가했다. Lead별 배정 목록과 동일한 상태 집합·회사 경계·권한·페이지네이션을 유지한다.
+- Contact 목록에 개인정보 동의 상태(`UNKNOWN`·`GRANTED`·`WITHDRAWN`) 필터를 추가했다. 기존 고객·회사·데이터 범위와 페이지네이션을 유지하며, Contact 원본 데이터나 동의 변경 권한은 확장하지 않는다.
+- Contact 목록에 선호 채널(`EMAIL`·`PHONE`·`NONE`) 필터를 추가했다. 동의 상태 필터와 조합할 수 있으며 기존 고객·회사·데이터 범위와 페이지네이션을 유지한다.
+- Contact 목록에 공통 검색어 `q`를 추가했다. 이름·이메일에 대해 와일드카드 없는 대소문자 무시 부분 일치를 사용하며, 기존 동의 상태·선호 채널·고객/데이터 범위·페이지네이션을 유지한다.
+- CRM 개발 진척 리포트 v0.1.0을 추가했다. G0~G4·PRM·Customer 360·Service/Claim·AI Mock의 현재 상태와 `CRM 솔루션 개발 참조.md`의 Salesforce Manufacturing Cloud·Dynamics 365·세일즈포인트·리캐치 capability 기준을 비교한다.
+- 리포트 버전 비교 기능으로 JSON 스냅샷의 지표·capability 상태 변경을 Markdown으로 생성한다. 최초 기준선은 `docs/reports/snapshots/crm-progress-v0.1.0.json`이며 `tools/compare_crm_report_versions.py`가 후속 버전 비교를 담당한다.
+- 제조·장기 공급/Forecast 첫 수직 증분을 추가했다. 영업이 월별 품목 수량 전망을 `DRAFT`로 등록·조회하고, 소유자 또는 영업관리자가 `If-Match-Version`으로 `SUBMITTED` 전환할 수 있다.
+- Forecast 제출은 `com.ax.crm.sales-forecast.submitted.v1` CloudEvent를 Transactional Outbox에 기록한다. CRM은 영업 입력과 제출 경계만 소유하고 확정 수요예측 원장은 SCM이 소유한다.
+- Forecast 입력은 월 초일·양수 수량·ACTIVE MDM 품목·회사/JWT 데이터 범위를 검증한다. 표준가격·재고·ATP·확정 계획 계산은 다음 SCM/ERP 연계 증분으로 남겼다.
+- SCM 회신 증분을 추가했다. `com.ax.scm.demand-forecast.published.v1`와 `com.ax.scm.sop.approved.v1`를 CloudEvent 멱등 소비해 `sales_forecasts`의 SCM 처리·S&OP 상태와 외부 참조 ID를 읽기 Projection한다.
+- Forecast 목록은 `scmStatus` 필터를 제공한다. SCM 확정 계산·S&OP 원장·재고/ATP는 CRM에서 생성하거나 수정하지 않으며, 두 이벤트의 최종 payload는 SCM Owner 승인 전까지 `OWNER_CONTRACT_REQUIRED`로 유지한다.
+- Forecast 월별 집계 API를 추가했다. 월·파이프라인·SCM 상태·거래처·품목 범위로 수량과 원장 건수를 조회하며, 합계는 CRM Forecast 원장 기준의 읽기 결과이고 SCM 확정 계획을 대체하지 않는다.
+- Forecast revision 증분을 추가했다. 제출 완료 행은 `SUPERSEDED`로 보존하고 `supersedesId`로 새 `DRAFT`를 연결한다. 재제출은 새 행에서 다시 수행하며 기존 제출 행을 직접 수정하지 않는다.
+- Forecast revision 전체 이력 조회를 추가했다. 이전·후속 revision을 재귀적으로 읽고 회사·JWT 데이터 범위를 적용하며, 이력 행을 수정하지 않는다.
+- ERP 수주 확정 이벤트에 선택적 `forecastId`·`actualQuantity` 상관정보가 있으면 Forecast의 실적 수량·수주 ID·반영 시각을 Projection하고, 집계 API에 Forecast 대비 실적·차이를 제공한다. 상관정보가 없는 기존 ERP 이벤트 처리는 변경하지 않는다.
+- WMS Goods Issue 이벤트에도 선택적 `forecastId`·`actualQuantity` 상관정보를 지원한다. 출하 수량·출하 문서 ID·반영 시각을 수주 실적과 분리해 Projection하며, 기존 Shipment Instruction 상관·Customer Timeline 처리는 유지한다.
+- 계층형 Account 고도화의 첫 증분으로 `GET /api/v1/accounts/hierarchy/{customer}/descendants`를 추가했다. 재귀 하위 계층 조회에도 회사·JWT 데이터 범위를 적용하고, 범위 밖 상위 거래처는 404로 숨긴다.
+- Account 계층 생성·수정 시 ERP 고객 Projection과 부모 계층의 존재를 검증한다. 존재하지 않는 외부 고객·부모를 참조하는 고아 계층을 404로 차단하며, ERP/MDM 원본은 변경하지 않는다.
+- Account 부모 연결 검증에도 JWT 영업조직·사업부 범위를 적용한다. 호출자 범위 밖 부모를 회사 내부 ID만으로 연결할 수 없으며, 전사 관리자만 예외적으로 전 범위를 연결한다.
+- CRM 포털에 월별 물량 전망 메뉴를 연결했다. Forecast 등록·제출·제출 행의 Revision 생성·전체 이력 조회를 기존 API와 If-Match-Version 흐름으로 사용할 수 있다.
+- ERP Handoff 운영 조회 증분을 추가했다. 승인 Quote Handoff 결과를 `GET /api/v1/partner/handoffs/{correlationId}`로 재조회할 수 있으며, 회사·JWT 영업조직/사업부 범위를 적용한다. CRM은 ERP의 가격·재고·여신 검증 원장을 복제하지 않고 상태·외부 주문 ID·시도 횟수·최종 오류만 Projection한다.
+- ERP Handoff 운영 목록을 추가했다. `GET /api/v1/partner/handoffs`에서 `PENDING`·`ACCEPTED`·`REJECTED` 상태와 공통 페이지네이션을 사용할 수 있으며, Opportunity의 영업조직·사업부 범위를 통해 데이터 범위를 적용한다. CRM은 목록 조회만 제공하고 ERP 재처리 실행은 소유하지 않는다.
+- ERP Handoff 조회 응답에 연결 Quote 상태를 추가했다. `quoteStatus`와 `orderStatus`를 함께 반환해 ERP Handoff 상태와 CRM Quote 주문 Projection의 불일치를 운영자가 확인할 수 있으며, Quote가 없는 과거 Opportunity Handoff는 두 값을 null로 유지한다.
+- ERP Handoff 목록에 `quoteStatus`·`orderStatus` 필터를 추가했다. 기존 Handoff 상태 필터와 조합해 Quote 승인·주문 Projection 상태가 특정 조건인 건만 조회하며, 허용된 상태 집합 외 입력은 400으로 거부한다.
+- ERP Handoff 조회 응답에 `statusConsistent`를 추가했다. 연결 Quote가 있으면 Handoff 상태와 Quote `orderStatus`를 비교하고, Quote가 없는 과거 Handoff는 일관된 것으로 표시해 운영자가 불일치 건을 즉시 식별할 수 있다.
+- ERP Handoff 목록에 `consistency` 필터를 추가했다. `CONSISTENT`·`INCONSISTENT`로 `statusConsistent` 결과를 직접 필터링할 수 있으며, 기존 Handoff·Quote·주문 상태 필터와 조합한다.
+- ERP Handoff 요약 API `GET /api/v1/partner/handoffs/summary`를 추가했다. 회사·JWT 영업조직/사업부 범위 안에서 전체·PENDING·ACCEPTED·REJECTED·불일치 건수를 집계하며, 재처리 실행이나 ERP 원장 변경은 수행하지 않는다.
+- ERP Handoff 목록에 `opportunityId`·`quoteId` 식별 필터를 추가했다. 특정 CRM 거래 또는 Quote의 Handoff만 조회할 수 있으며, UUID 형식이 아닌 입력은 공통 RFC 9457 오류로 거부한다.
+- ERP Handoff 목록에 `externalId` exact 필터를 추가했다. ERP Sales Order 식별자로 Handoff를 재조회할 수 있으며, 최대 100자 입력 검증을 적용한다.
+- Forecast 화면에 ERP 수주 실적 Projection과 전망 대비 차이를 표시했다. 개별 Forecast의 실적 수량과 월별 집계의 전망·실적·차이를 조회하며, CRM이 ERP 실적 원장을 수정하지 않는 경계를 유지한다.
+- Forecast 화면에 WMS 출하 실적 Projection도 표시했다. 개별·월별 집계에서 수주 실적과 출하 실적을 분리해 확인하며, 출하 원장은 WMS 소유로 유지한다.
+- Forecast 목록·월별 집계에 기간·파이프라인·SCM 상태 필터를 연결했다. 동일한 필터를 상세 목록과 집계에 함께 적용해 조회 범위를 일치시킨다.
+- Forecast 월별 집계에 출하 기준 차이(`shipmentVarianceQuantity`)를 추가했다. 수주 기준 차이와 출하 기준 차이를 분리해 영업 전망·수주·출하 간의 차이를 구분한다.
+- Opportunity 단계별 파이프라인 요약 API(`GET /api/v1/dashboards/pipeline`)를 추가했다. 회사·JWT 데이터 범위를 적용하고 CRM 원장만 집계하며 ERP 실적은 포함하지 않는다. `cargo test` 40건 통과로 검증했다.
+- 영업 분석 화면이 파이프라인 요약 API를 사용하도록 연결했다. 최근 100건 임시 집계 대신 전체 데이터 범위의 진행 중·수주 KPI와 단계별 요약을 표시하며, 페이지네이션이 적용된 Contact·Service Request·Customer Claim·Insight 응답도 `items` 배열로 렌더링한다.

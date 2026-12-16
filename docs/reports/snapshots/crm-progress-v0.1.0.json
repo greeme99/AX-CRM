@@ -1,0 +1,31 @@
+{
+  "report_version": "v0.1.0",
+  "as_of": "2026-12-14",
+  "commit": "3f06be5",
+  "metrics": {
+    "openapi_paths": 50,
+    "openapi_operations": 63,
+    "openapi_schemas": 70,
+    "rust_tests_passed": 38,
+    "web_workbench": "implemented",
+    "gates": {
+      "G0": "complete",
+      "G1": "complete",
+      "G2": "implemented",
+      "G3": "mock-shadow",
+      "G4": "not-started"
+    }
+  },
+  "capabilities": [
+    {"id": "lead-opportunity", "name": "Lead·Opportunity·Interaction", "status": "implemented", "target": "phase-2", "evidence": "services/ax-crm/src/sales.rs"},
+    {"id": "account-360", "name": "Account 360·계층·Timeline", "status": "implemented", "target": "phase-1", "evidence": "services/ax-crm/src/account.rs; services/ax-crm/src/sales.rs"},
+    {"id": "prm", "name": "PRM Deal Registration·Lead Distribution·Quote", "status": "implemented", "target": "phase-2/3", "evidence": "services/ax-crm/src/prm.rs"},
+    {"id": "service-claim", "name": "Service Request·SLA·Customer Claim", "status": "implemented", "target": "phase-2", "evidence": "services/ax-crm/src/service.rs"},
+    {"id": "erp-handoff", "name": "ERP Sales Order Handoff·Projection", "status": "mock-shadow", "target": "phase-3", "evidence": "services/ax-crm/src/integration.rs; domains/core/erp-prm-support-requirements.md"},
+    {"id": "multicurrency", "name": "다통화·환율 고정", "status": "implemented", "target": "phase-3", "evidence": "services/ax-crm/src/fx.rs"},
+    {"id": "ai-insight", "name": "Human-in-the-loop AI Insight", "status": "mock", "target": "phase-2", "evidence": "services/ax-crm/src/service.rs"},
+    {"id": "real-adapter", "name": "실 Broker·ERP/QMS Adapter·Pilot", "status": "not-started", "target": "G4", "evidence": "domains/core/task-plan.md"},
+    {"id": "go-live", "name": "Gate 6·운영 DB Migration·Pilot", "status": "not-started", "target": "G4", "evidence": "domains/core/checklist.md"}
+  ]
+}
+

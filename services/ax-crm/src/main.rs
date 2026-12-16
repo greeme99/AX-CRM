@@ -1,13 +1,14 @@
 // AX-CRM Rust 서비스 진입점: 설정, 스키마 마이그레이션, API(4060)·포털(3003) 라우팅을 구성한다.
-mod auth;
 mod account;
+mod auth;
 mod db;
+mod forecast;
 mod fx;
 mod idempotency;
 mod integration;
 mod policy;
-mod problem;
 mod prm;
+mod problem;
 mod sales;
 mod service;
 
@@ -21,7 +22,9 @@ use axum::{
 };
 use serde_json::json;
 use sqlx::{postgres::PgPoolOptions, PgPool};
-use tower_http::{cors::CorsLayer, services::ServeDir, set_header::SetResponseHeaderLayer, trace::TraceLayer};
+use tower_http::{
+    cors::CorsLayer, services::ServeDir, set_header::SetResponseHeaderLayer, trace::TraceLayer,
+};
 
 pub struct Cfg {
     pub port: u16,
@@ -56,25 +59,49 @@ fn port(key: &str, default: u16) -> u16 {
 
 impl Cfg {
     fn from_env() -> Result<Self, String> {
-        let archive = match (var("ARCHIVE_URL"), var("ARCHIVE_TOKEN_URL"), var("ARCHIVE_CLIENT_ID"), var("ARCHIVE_CLIENT_SECRET")) {
-            (Some(url), Some(token_url), Some(client_id), Some(client_secret)) => Some(integration::ArchiveCfg { url, token_url, client_id, client_secret }),
+        let archive = match (
+            var("ARCHIVE_URL"),
+            var("ARCHIVE_TOKEN_URL"),
+            var("ARCHIVE_CLIENT_ID"),
+            var("ARCHIVE_CLIENT_SECRET"),
+        ) {
+            (Some(url), Some(token_url), Some(client_id), Some(client_secret)) => {
+                Some(integration::ArchiveCfg {
+                    url,
+                    token_url,
+                    client_id,
+                    client_secret,
+                })
+            }
             _ => None,
         };
-        let event_relay_map = var("EVENT_RELAY_MAP").map(|raw| integration::parse_relay_map(&raw)).transpose()?.unwrap_or_default();
+        let event_relay_map = var("EVENT_RELAY_MAP")
+            .map(|raw| integration::parse_relay_map(&raw))
+            .transpose()?
+            .unwrap_or_default();
         Ok(Cfg {
             port: port("PORT", 4060),
             web_port: port("WEB_PORT", 3003),
-            issuer: var("OIDC_ISSUER").unwrap_or_else(|| "http://localhost:8081/realms/ax-enterprise".into()),
+            issuer: var("OIDC_ISSUER")
+                .unwrap_or_else(|| "http://localhost:8081/realms/ax-enterprise".into()),
             audience: var("OIDC_AUDIENCE"),
             ai_mock: var("AI_MODE").as_deref().unwrap_or("mock") == "mock",
             outbox_transport: var("OUTBOX_TRANSPORT").unwrap_or_else(|| "log".into()),
-            relay_interval_ms: var("OUTBOX_RELAY_INTERVAL_MS").and_then(|v| v.parse().ok()).unwrap_or(2000).max(500),
+            relay_interval_ms: var("OUTBOX_RELAY_INTERVAL_MS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(2000)
+                .max(500),
             event_relay_map,
             archive,
             internal_event_secret: var("INTERNAL_EVENT_SECRET"),
-            cors_origins: var("CORS_ORIGINS").unwrap_or_else(|| "http://localhost:3003,http://localhost:3010".into())
-                .split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect(),
-            portal_dir: var("PORTAL_DIR").unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../portal").into()),
+            cors_origins: var("CORS_ORIGINS")
+                .unwrap_or_else(|| "http://localhost:3003,http://localhost:3010".into())
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect(),
+            portal_dir: var("PORTAL_DIR")
+                .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../portal").into()),
         })
     }
 
@@ -91,8 +118,13 @@ async fn health() -> Json<serde_json::Value> {
     Json(json!({ "status": "ok", "service": "crm" }))
 }
 
-async fn ready(axum::extract::State(a): axum::extract::State<App>) -> Result<Json<serde_json::Value>, problem::Problem> {
-    sqlx::query("select 1").execute(&a.pool).await.map_err(|_| problem::problem(503, "Database unavailable"))?;
+async fn ready(
+    axum::extract::State(a): axum::extract::State<App>,
+) -> Result<Json<serde_json::Value>, problem::Problem> {
+    sqlx::query("select 1")
+        .execute(&a.pool)
+        .await
+        .map_err(|_| problem::problem(503, "Database unavailable"))?;
     Ok(Json(json!({ "status": "ready", "service": "crm" })))
 }
 
@@ -102,63 +134,147 @@ fn api(app: App) -> Router {
     use service as v;
     let protected = Router::new()
         .route("/accounts/:customer", get(account::get))
-        .route("/accounts/hierarchy", get(account::list).post(account::create))
+        .route(
+            "/accounts/hierarchy",
+            get(account::list).post(account::create),
+        )
         .route("/accounts/hierarchy/:id", patch(account::update))
+        .route(
+            "/accounts/hierarchy/:customer/descendants",
+            get(account::descendants),
+        )
         .route("/leads", get(s::list_leads).post(s::create_lead))
         .route("/leads/:id", get(s::get_lead).patch(s::update_lead))
         .route("/leads/:id/qualify", post(s::qualify_lead))
         .route("/leads/:id/convert", post(s::convert_lead))
         .route("/exchange-rates", get(fx::list))
         .route("/exchange-rates/:currency/:rateDate", put(fx::put))
-        .route("/opportunities", get(s::list_opportunities).post(s::create_opportunity))
-        .route("/opportunities/:id", get(s::get_opportunity).patch(s::update_opportunity))
+        .route(
+            "/sales-forecasts",
+            get(forecast::list).post(forecast::create),
+        )
+        .route("/sales-forecasts/summary", get(forecast::summary))
+        .route("/sales-forecasts/:id/revisions", get(forecast::revisions))
+        .route("/sales-forecasts/:id", get(forecast::get))
+        .route("/sales-forecasts/:id/supersede", post(forecast::supersede))
+        .route("/sales-forecasts/:id/submit", post(forecast::submit))
+        .route(
+            "/opportunities",
+            get(s::list_opportunities).post(s::create_opportunity),
+        )
+        .route(
+            "/opportunities/:id",
+            get(s::get_opportunity).patch(s::update_opportunity),
+        )
         .route("/opportunities/:id/stage", post(s::change_stage))
         .route("/opportunities/:id/handoff", post(s::request_handoff))
+        .route("/dashboards/pipeline", get(s::pipeline_dashboard))
         .route("/contacts", get(s::list_contacts).post(s::create_contact))
-        .route("/contacts/:id", get(s::get_contact).patch(s::update_contact))
-        .route("/interactions", get(s::list_interactions).post(s::create_interaction))
+        .route(
+            "/contacts/:id",
+            get(s::get_contact).patch(s::update_contact),
+        )
+        .route(
+            "/interactions",
+            get(s::list_interactions).post(s::create_interaction),
+        )
         .route("/accounts", get(s::list_accounts))
         .route("/accounts/:customer/timeline", get(s::timeline))
         .route("/items", get(s::list_items))
-        .route("/service-requests", get(v::list_requests).post(v::create_request))
+        .route(
+            "/service-requests",
+            get(v::list_requests).post(v::create_request),
+        )
         .route("/service-requests/:id", get(v::get_request))
         .route("/service-requests/:id/assign", post(v::assign_request))
-        .route("/service-requests/:id/status", post(v::change_request_status))
+        .route(
+            "/service-requests/:id/status",
+            post(v::change_request_status),
+        )
         .route("/service-requests/:id/resolve", post(v::resolve_request))
         .route("/service-requests/:id/close", post(v::close_request))
-        .route("/customer-claims", get(v::list_claims).post(v::create_claim))
+        .route(
+            "/customer-claims",
+            get(v::list_claims).post(v::create_claim),
+        )
         .route("/customer-claims/:id", get(v::get_claim))
         .route("/customer-claims/:id/refer-to-qms", post(v::refer_claim))
         .route("/customer-claims/:id/close", post(v::close_claim))
         .route("/insights", get(v::list_insights))
         .route("/insights/:id/accept", post(v::accept_insight))
         .route("/insights/:id/reject", post(v::reject_insight))
-        .route("/partner/deal-registrations", get(prm::list).post(prm::create))
+        .route(
+            "/partner/deal-registrations",
+            get(prm::list).post(prm::create),
+        )
         .route("/partner/deal-registrations/:id/review", post(prm::review))
-        .route("/partner/deal-registrations/:id/convert", post(prm::convert))
+        .route(
+            "/partner/deal-registrations/:id/convert",
+            post(prm::convert),
+        )
         .route("/partner/metrics", get(prm::metrics))
         .route("/partner/lead-assignments", get(prm::my_lead_assignments))
-        .route("/partner/lead-assignments/managed", get(prm::managed_lead_assignments))
+        .route(
+            "/partner/lead-assignments/managed",
+            get(prm::managed_lead_assignments),
+        )
         .route("/partner/leads/:id/assign", post(prm::assign_lead))
-        .route("/partner/leads/:leadId/assignments", get(prm::list_lead_assignments))
-        .route("/partner/leads/:leadId/assignments/:assignmentId/accept", post(prm::accept_lead_assignment))
-        .route("/partner/leads/:leadId/assignments/:assignmentId/decline", post(prm::decline_lead_assignment))
-        .route("/partner/opportunities/:opportunityId/quotes", get(prm::list_quotes).post(prm::create_quote))
+        .route(
+            "/partner/leads/:leadId/assignments",
+            get(prm::list_lead_assignments),
+        )
+        .route(
+            "/partner/leads/:leadId/assignments/:assignmentId/accept",
+            post(prm::accept_lead_assignment),
+        )
+        .route(
+            "/partner/leads/:leadId/assignments/:assignmentId/decline",
+            post(prm::decline_lead_assignment),
+        )
+        .route(
+            "/partner/opportunities/:opportunityId/quotes",
+            get(prm::list_quotes).post(prm::create_quote),
+        )
         .route("/partner/quotes", get(prm::list_quotes_by_status))
-        .route("/partner/quotes/:id", get(prm::get_quote).patch(prm::update_quote))
+        .route(
+            "/partner/quotes/:id",
+            get(prm::get_quote).patch(prm::update_quote),
+        )
         .route("/partner/quotes/:id/history", get(prm::quote_history))
         .route("/partner/quotes/:id/submit", post(prm::submit_quote))
         .route("/partner/quotes/:id/review", post(prm::review_quote))
-        .route("/partner/quotes/:id/handoff", post(prm::request_quote_handoff))
+        .route(
+            "/partner/quotes/:id/handoff",
+            post(prm::request_quote_handoff),
+        )
+        .route(
+            "/partner/handoffs/:correlationId",
+            get(prm::get_handoff_by_correlation),
+        )
+        .route("/partner/handoffs/summary", get(prm::handoff_summary))
+        .route("/partner/handoffs", get(prm::list_handoffs))
         .route("/internal/outbox/relay", post(i::relay))
         // 레이어는 아래에서 위로 감싼다: 인증(바깥) → 멱등성(안쪽, Actor 필요).
-        .route_layer(middleware::from_fn_with_state(app.clone(), idempotency::idempotency))
-        .route_layer(middleware::from_fn_with_state(app.clone(), auth::authenticate));
+        .route_layer(middleware::from_fn_with_state(
+            app.clone(),
+            idempotency::idempotency,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+            app.clone(),
+            auth::authenticate,
+        ));
     let internal_events = Router::new()
         .route("/internal/events", post(i::consume))
-        .route_layer(middleware::from_fn_with_state(app.clone(), auth::authenticate_internal_or_jwt));
-    let public = Router::new().route("/health", get(health)).route("/health/ready", get(ready));
-    Router::new().nest("/api/v1", public.merge(internal_events).merge(protected)).with_state(app)
+        .route_layer(middleware::from_fn_with_state(
+            app.clone(),
+            auth::authenticate_internal_or_jwt,
+        ));
+    let public = Router::new()
+        .route("/health", get(health))
+        .route("/health/ready", get(ready));
+    Router::new()
+        .nest("/api/v1", public.merge(internal_events).merge(protected))
+        .with_state(app)
 }
 
 fn cors(origins: &[String]) -> CorsLayer {
@@ -177,7 +293,10 @@ fn cors(origins: &[String]) -> CorsLayer {
 
 /// URL 문자열을 출처(scheme://host[:port])로 정규화한다. 헤더 주입을 막기 위해 파싱 실패 값은 버린다.
 fn origin(url: &str) -> Option<String> {
-    reqwest::Url::parse(url).ok().map(|u| u.origin().ascii_serialization()).filter(|o| o != "null")
+    reqwest::Url::parse(url)
+        .ok()
+        .map(|u| u.origin().ascii_serialization())
+        .filter(|o| o != "null")
 }
 
 /// 포털 CSP. ax-common.js(포털 출처)와 Keycloak 토큰·userinfo 호출만 허용한다.
@@ -202,12 +321,18 @@ async fn serve(router: Router, port: u16) -> std::io::Result<()> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "ax_crm=info,tower_http=info".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "ax_crm=info,tower_http=info".into()),
+        )
         .init();
     let cfg = Arc::new(Cfg::from_env()?);
     cfg.validate(var("APP_ENV").as_deref())?;
     let url = var("DATABASE_URL").ok_or("DATABASE_URL is required")?;
-    let pool = PgPoolOptions::new().max_connections(10).connect(&url).await?;
+    let pool = PgPoolOptions::new()
+        .max_connections(10)
+        .connect(&url)
+        .await?;
     // 같은 axedp DB를 쓰는 다른 모듈의 마이그레이션 이력은 무시한다.
     let mut migrator = sqlx::migrate!("./migrations");
     migrator.set_ignore_missing(true);
@@ -216,19 +341,42 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if cfg.audience.is_none() {
         tracing::warn!("OIDC_AUDIENCE 미설정: 같은 realm의 다른 클라이언트 토큰도 허용된다. 운영에서는 설정해야 한다");
     }
-    let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build()?;
-    let app = App { cfg: cfg.clone(), pool, http, jwks: auth::JwksCache::default() };
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()?;
+    let app = App {
+        cfg: cfg.clone(),
+        pool,
+        http,
+        jwks: auth::JwksCache::default(),
+    };
     integration::spawn_archive_relay(app.clone());
     integration::spawn_event_relay(app.clone());
 
     let trace = TraceLayer::new_for_http();
-    let api_router = api(app.clone()).layer(cors(&cfg.cors_origins)).layer(trace.clone());
+    let api_router = api(app.clone())
+        .layer(cors(&cfg.cors_origins))
+        .layer(trace.clone());
     // 포털은 같은 출처(3003)에서 API를 호출하므로 CORS가 필요 없다.
-    let web_router = api(app).route("/", get(|| async { axum::response::Redirect::temporary("/crm.html") })).fallback_service(ServeDir::new(&cfg.portal_dir).append_index_html_on_directories(true))
+    let web_router = api(app)
+        .route(
+            "/",
+            get(|| async { axum::response::Redirect::temporary("/crm.html") }),
+        )
+        .fallback_service(ServeDir::new(&cfg.portal_dir).append_index_html_on_directories(true))
         // ponytail: style-src는 crm.html·ax-common.js 인라인 스타일 때문에 'unsafe-inline' 허용, 인라인 스타일 제거 후 nonce로 좁힌다
-        .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&csp(&cfg.issuer, &cfg.cors_origins))?))
-        .layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")))
-        .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_str(&csp(&cfg.issuer, &cfg.cors_origins))?,
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("SAMEORIGIN"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
         .layer(trace);
     tokio::try_join!(serve(api_router, cfg.port), serve(web_router, cfg.web_port))?;
     Ok(())
@@ -263,7 +411,10 @@ mod tests {
 
     #[test]
     fn cfg_requires_audience_in_production() {
-        assert_eq!(cfg(None).validate(Some("production")), Err("OIDC_AUDIENCE is required in production".into()));
+        assert_eq!(
+            cfg(None).validate(Some("production")),
+            Err("OIDC_AUDIENCE is required in production".into())
+        );
         assert!(cfg(Some("ax-crm-api")).validate(Some("production")).is_ok());
     }
 
@@ -275,7 +426,11 @@ mod tests {
 
     #[test]
     fn csp_allows_self_issuer_and_portal_origins_only() {
-        let origins = vec!["http://localhost:3003".to_owned(), "http://localhost:3010/".to_owned(), "bad; script-src *".to_owned()];
+        let origins = vec![
+            "http://localhost:3003".to_owned(),
+            "http://localhost:3010/".to_owned(),
+            "bad; script-src *".to_owned(),
+        ];
         let policy = csp("http://localhost:8081/realms/ax-enterprise", &origins);
         assert_eq!(
             policy,

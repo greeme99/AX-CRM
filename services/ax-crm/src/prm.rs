@@ -1,5 +1,9 @@
 // PRM MVP Deal Registration 등록·조회 API를 제공한다.
-use axum::{extract::State, http::StatusCode, response::Response};
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    response::Response,
+};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -11,7 +15,7 @@ use crate::{
     db::{amount, audit, camel, currency, event, new_id, one_of, opt_text, text, version},
     fx, policy,
     problem::{problem, ApiResult, Body},
-    sales::{conflict, find, find_scoped, out, page, require_customer_scope, status_filter, Q},
+    sales::{conflict, find, find_scoped, out, page, require_customer_scope, status_filter, uuid_filter, Q},
     App,
 };
 
@@ -38,6 +42,8 @@ const QUOTE_WRITERS: &[&str] = &[
 ];
 const QUOTE_REVIEWERS: &[&str] = &["crm:sales-manager", "crm:admin"];
 const QUOTE_DECISIONS: &[&str] = &["APPROVE", "REJECT"];
+const HANDOFF_STATUSES: &[&str] = &["PENDING", "ACCEPTED", "REJECTED"];
+const HANDOFF_CONSISTENCY: &[&str] = &["CONSISTENT", "INCONSISTENT"];
 const QUOTE_STATUSES: &[&str] = &["DRAFT", "SUBMITTED", "APPROVED", "REJECTED"];
 const QUOTE_ORDER_STATUSES: &[&str] = &["NOT_REQUESTED", "PENDING", "ACCEPTED", "REJECTED"];
 const QUOTE_HISTORY_ACTIONS: &[&str] = &[
@@ -49,7 +55,14 @@ const QUOTE_HISTORY_ACTIONS: &[&str] = &[
     "ERP_HANDOFF_REQUESTED_FROM_QUOTE",
 ];
 const ASSIGNMENT_STATUSES: &[&str] = &["ASSIGNED", "ACCEPTED", "DECLINED", "EXPIRED"];
-const DEAL_STATUSES: &[&str] = &["SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED", "CONFLICT", "CONVERTED"];
+const DEAL_STATUSES: &[&str] = &[
+    "SUBMITTED",
+    "UNDER_REVIEW",
+    "APPROVED",
+    "REJECTED",
+    "CONFLICT",
+    "CONVERTED",
+];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -471,14 +484,25 @@ pub async fn list_lead_assignments(
     let (page_no, size) = page(&q.0);
     let offset = (page_no - 1) * size;
     let manager_scope = manager(&actor);
-    let filter = "company_code=$1 and lead_id=$2 and ($3 or assigned_to=$4) and ($5 is null or status=$5)";
-    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_lead_assignments where {filter}"))
-        .bind(&actor.company_code).bind(lead_id).bind(manager_scope).bind(&actor.actor_id).bind(&status)
-        .fetch_one(&a.pool).await?;
+    let filter =
+        "company_code=$1 and lead_id=$2 and ($3 or assigned_to=$4) and ($5 is null or status=$5)";
+    let total: i64 = sqlx::query_scalar(&format!(
+        "select count(*) from crm.partner_lead_assignments where {filter}"
+    ))
+    .bind(&actor.company_code)
+    .bind(lead_id)
+    .bind(manager_scope)
+    .bind(&actor.actor_id)
+    .bind(&status)
+    .fetch_one(&a.pool)
+    .await?;
     let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from crm.partner_lead_assignments t where {filter} order by t.created_at desc limit $6 offset $7"))
         .bind(&actor.company_code).bind(lead_id).bind(manager_scope).bind(&actor.actor_id).bind(&status).bind(size).bind(offset)
         .fetch_all(&a.pool).await?;
-    out(StatusCode::OK, json!({"items": items, "page": page_no, "size": size, "total": total}))
+    out(
+        StatusCode::OK,
+        json!({"items": items, "page": page_no, "size": size, "total": total}),
+    )
 }
 
 pub async fn accept_lead_assignment(
@@ -567,14 +591,36 @@ pub async fn metrics(State(a): State<App>, actor: Actor) -> ApiResult<Response> 
     }))
 }
 
-/// 매니저용 배정 현황: Lead 데이터 범위(영업조직·사업부, admin은 전사) 안의 배정 전체(최근 200건).
+/// 매니저용 배정 현황: Lead 데이터 범위(영업조직·사업부, admin은 전사) 안의 배정 전체.
 /// 거절 사유는 배정 테이블에 없어 같은 배정자가 배정 이후 남긴 거절 감사 로그에서 가져온다.
-pub async fn managed_lead_assignments(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+pub async fn managed_lead_assignments(
+    State(a): State<App>,
+    actor: Actor,
+    q: Q,
+) -> ApiResult<Response> {
     actor.require(DISTRIBUTION_MANAGERS)?;
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) || jsonb_build_object('status', case when t.status='ASSIGNED' and t.accept_by<=now() then 'EXPIRED' else t.status end, 'prospect_name', l.prospect_name, 'lead_status', l.status, 'lead_owner_id', l.owner_id, 'lead_version', l.version, 'decline_reason', case when t.status='DECLINED' then (select g.reason from crm.audit_logs g where g.company_code=t.company_code and g.resource='Lead' and g.resource_id=t.lead_id::text and g.action='PARTNER_LEAD_DECLINED' and g.actor_id=t.assigned_to and g.created_at>=t.created_at order by g.created_at limit 1) end) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where t.company_code=$1 and ($2 or l.sales_org_code = any($3) or l.business_unit_code = any($4)) order by t.created_at desc limit 200")
-        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
-        .fetch_all(&a.pool).await?;
-    out(StatusCode::OK, camel(Value::Array(items)))
+    let status = status_filter(&q.0, ASSIGNMENT_STATUSES)?;
+    let (page_no, size) = page(&q);
+    let offset = (page_no - 1) * size;
+    let filter = "t.company_code=$1 and ($2 or l.sales_org_code = any($3) or l.business_unit_code = any($4)) and ($5::text is null or t.status=$5)";
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where {filter}"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status)
+        .fetch_one(&a.pool).await?;
+    let sql = format!("select to_jsonb(t) || jsonb_build_object('status', case when t.status='ASSIGNED' and t.accept_by<=now() then 'EXPIRED' else t.status end, 'prospect_name', l.prospect_name, 'lead_status', l.status, 'lead_owner_id', l.owner_id, 'lead_version', l.version, 'decline_reason', case when t.status='DECLINED' then (select g.reason from crm.audit_logs g where g.company_code=t.company_code and g.resource='Lead' and g.resource_id=t.lead_id::text and g.action='PARTNER_LEAD_DECLINED' and g.actor_id=t.assigned_to and g.created_at>=t.created_at order by g.created_at limit 1) end) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where {filter} order by t.created_at desc limit $6 offset $7");
+    let items: Vec<Value> = sqlx::query_scalar(&sql)
+        .bind(&actor.company_code)
+        .bind(actor.unrestricted_scope())
+        .bind(&actor.sales_org_codes)
+        .bind(&actor.business_unit_codes)
+        .bind(&status)
+        .bind(size)
+        .bind(offset)
+        .fetch_all(&a.pool)
+        .await?;
+    out(
+        StatusCode::OK,
+        json!({"items": camel(Value::Array(items)), "page": page_no, "size": size, "total": total}),
+    )
 }
 
 #[derive(Deserialize)]
@@ -602,11 +648,24 @@ pub async fn decline_lead_assignment(
     };
     sqlx::query("update crm.leads set owner_id=$3,version=version+1,updated_at=now() where id=$1 and company_code=$2")
         .bind(lead_id).bind(&actor.company_code).bind(&assigned_by).execute(&mut *tx).await?;
-    audit(&mut *tx, &actor, "PARTNER_LEAD_DECLINED", "Lead", lead_id, Some(&input.reason)).await?;
-    event(&mut *tx, "com.ax.crm.partner.lead.assignment.declined.v1", json!({
-        "assignmentId": assignment_id, "leadId": lead_id, "companyCode": actor.company_code,
-        "declinedBy": actor.actor_id, "reason": input.reason, "ownerRestoredTo": assigned_by,
-    })).await?;
+    audit(
+        &mut *tx,
+        &actor,
+        "PARTNER_LEAD_DECLINED",
+        "Lead",
+        lead_id,
+        Some(&input.reason),
+    )
+    .await?;
+    event(
+        &mut *tx,
+        "com.ax.crm.partner.lead.assignment.declined.v1",
+        json!({
+            "assignmentId": assignment_id, "leadId": lead_id, "companyCode": actor.company_code,
+            "declinedBy": actor.actor_id, "reason": input.reason, "ownerRestoredTo": assigned_by,
+        }),
+    )
+    .await?;
     let assignment: Value = sqlx::query_scalar("select to_jsonb(t) from crm.partner_lead_assignments t where t.id=$1 and t.company_code=$2")
         .bind(assignment_id).bind(&actor.company_code).fetch_one(&mut *tx).await?;
     tx.commit().await?;
@@ -614,11 +673,26 @@ pub async fn decline_lead_assignment(
 }
 
 /// 본인에게 배정된 파트너 Lead 목록. 수락 기한이 지난 미수락 건은 EXPIRED로 보여준다(저장 값은 재배정 시 갱신).
-pub async fn my_lead_assignments(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+pub async fn my_lead_assignments(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
-    let items: Vec<Value> = sqlx::query_scalar("select to_jsonb(t) || jsonb_build_object('status', case when t.status='ASSIGNED' and t.accept_by<=now() then 'EXPIRED' else t.status end, 'prospect_name', l.prospect_name, 'lead_status', l.status) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where t.company_code=$1 and t.assigned_to=$2 order by t.created_at desc limit 200")
-        .bind(&actor.company_code).bind(&actor.actor_id).fetch_all(&a.pool).await?;
-    out(StatusCode::OK, camel(Value::Array(items)))
+    let status = status_filter(&q.0, ASSIGNMENT_STATUSES)?;
+    let (page_no, size) = page(&q);
+    let offset = (page_no - 1) * size;
+    let filter = "t.company_code=$1 and t.assigned_to=$2 and ($3::text is null or t.status=$3)";
+    let total: i64 = sqlx::query_scalar(&format!(
+        "select count(*) from crm.partner_lead_assignments t where {filter}"
+    ))
+    .bind(&actor.company_code)
+    .bind(&actor.actor_id)
+    .bind(&status)
+    .fetch_one(&a.pool)
+    .await?;
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) || jsonb_build_object('status', case when t.status='ASSIGNED' and t.accept_by<=now() then 'EXPIRED' else t.status end, 'prospect_name', l.prospect_name, 'lead_status', l.status) from crm.partner_lead_assignments t join crm.leads l on l.id=t.lead_id and l.company_code=t.company_code where {filter} order by t.created_at desc limit $4 offset $5"))
+        .bind(&actor.company_code).bind(&actor.actor_id).bind(&status).bind(size).bind(offset).fetch_all(&a.pool).await?;
+    out(
+        StatusCode::OK,
+        json!({"items": camel(Value::Array(items)), "page": page_no, "size": size, "total": total}),
+    )
 }
 
 #[derive(Deserialize)]
@@ -790,38 +864,67 @@ pub async fn list_quotes(
     .await?;
     quote_access(&actor, &opportunity)?;
     let status = status_filter(&q.0, QUOTE_STATUSES)?;
-    let order_status = q
-        .0
-        .get("orderStatus")
-        .map(|value| one_of("orderStatus", value, QUOTE_ORDER_STATUSES).map(|_| value.clone()))
-        .transpose()?;
+    let order_status =
+        q.0.get("orderStatus")
+            .map(|value| one_of("orderStatus", value, QUOTE_ORDER_STATUSES).map(|_| value.clone()))
+            .transpose()?;
     let (page_no, size) = page(&q.0);
     let offset = (page_no - 1) * size;
     let filter = "q.company_code=$1 and q.opportunity_id=$2 and ($3 is null or q.status=$3) and ($4 is null or q.order_status=$4)";
     let items: Vec<Value> = sqlx::query_scalar(&format!("select {} from crm.partner_quotes q where {filter} order by q.created_at desc limit $5 offset $6", quote_row()))
         .bind(&actor.company_code).bind(opportunity_id).bind(&status).bind(&order_status).bind(size).bind(offset).fetch_all(&a.pool).await?;
-    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_quotes q where {filter}"))
-        .bind(&actor.company_code).bind(opportunity_id).bind(&status).bind(&order_status).fetch_one(&a.pool).await?;
+    let total: i64 = sqlx::query_scalar(&format!(
+        "select count(*) from crm.partner_quotes q where {filter}"
+    ))
+    .bind(&actor.company_code)
+    .bind(opportunity_id)
+    .bind(&status)
+    .bind(&order_status)
+    .fetch_one(&a.pool)
+    .await?;
     out(
         StatusCode::OK,
         json!({"items": items, "page": page_no, "size": size, "total": total}),
     )
 }
 
-/// 상태별 견적 목록(최근 수정순 200건). 기존 quote_access와 같게 Opportunity가 데이터 범위 안이고,
+/// 상태별 견적 목록. 기존 quote_access와 같게 Opportunity가 데이터 범위 안이고,
 /// 매니저가 아니면 본인 소유 Opportunity의 견적만 보인다.
-/// ponytail: 기간 필터 없이 최근 200건. 알림 기간(예: 7일)은 호출자가 updatedAt으로 거른다.
-pub async fn list_quotes_by_status(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
+pub async fn list_quotes_by_status(
+    State(a): State<App>,
+    actor: Actor,
+    q: Q,
+) -> ApiResult<Response> {
     actor.require(DEAL_READERS)?;
-    let status = q.get("status").cloned();
-    if let Some(v) = &status {
-        one_of("status", v, &["DRAFT", "SUBMITTED", "APPROVED", "REJECTED"])?;
-    }
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select {} || jsonb_build_object('opportunity_name', o.name) from crm.partner_quotes q join crm.opportunities o on o.id=q.opportunity_id and o.company_code=q.company_code where q.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) and ($5 or o.owner_id=$6) and ($7::text is null or q.status=$7) order by q.updated_at desc limit 200", quote_row()))
+    let status = status_filter(&q.0, QUOTE_STATUSES)?;
+    let order_status =
+        q.0.get("orderStatus")
+            .map(|value| one_of("orderStatus", value, QUOTE_ORDER_STATUSES).map(|_| value.clone()))
+            .transpose()?;
+    let (page_no, size) = page(&q.0);
+    let offset = (page_no - 1) * size;
+    let filter = "q.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) and ($5 or o.owner_id=$6) and ($7::text is null or q.status=$7) and ($8::text is null or q.order_status=$8)";
+    let total: i64 = sqlx::query_scalar(&format!("select count(*) from crm.partner_quotes q join crm.opportunities o on o.id=q.opportunity_id and o.company_code=q.company_code where {filter}"))
         .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
-        .bind(manager(&actor)).bind(&actor.actor_id).bind(status)
-        .fetch_all(&a.pool).await?;
-    out(StatusCode::OK, json!({"items": items, "total": items.len()}))
+        .bind(manager(&actor)).bind(&actor.actor_id).bind(&status).bind(&order_status).fetch_one(&a.pool).await?;
+    let sql = format!("select {} || jsonb_build_object('opportunity_name', o.name) from crm.partner_quotes q join crm.opportunities o on o.id=q.opportunity_id and o.company_code=q.company_code where {filter} order by q.updated_at desc limit $9 offset $10", quote_row());
+    let items: Vec<Value> = sqlx::query_scalar(&sql)
+        .bind(&actor.company_code)
+        .bind(actor.unrestricted_scope())
+        .bind(&actor.sales_org_codes)
+        .bind(&actor.business_unit_codes)
+        .bind(manager(&actor))
+        .bind(&actor.actor_id)
+        .bind(&status)
+        .bind(&order_status)
+        .bind(size)
+        .bind(offset)
+        .fetch_all(&a.pool)
+        .await?;
+    out(
+        StatusCode::OK,
+        json!({"items": items, "page": page_no, "size": size, "total": total}),
+    )
 }
 
 pub async fn get_quote(
@@ -885,11 +988,10 @@ pub async fn quote_history(
     )
     .await?;
     quote_access(&actor, &opportunity)?;
-    let action = q
-        .0
-        .get("action")
-        .map(|value| one_of("action", value, QUOTE_HISTORY_ACTIONS).map(|_| value.clone()))
-        .transpose()?;
+    let action =
+        q.0.get("action")
+            .map(|value| one_of("action", value, QUOTE_HISTORY_ACTIONS).map(|_| value.clone()))
+            .transpose()?;
     let (page_no, size) = page(&q.0);
     let offset = (page_no - 1) * size;
     let items: Vec<Value> = sqlx::query_scalar(
@@ -1227,6 +1329,142 @@ pub async fn request_quote_handoff(
     })).await?;
     tx.commit().await?;
     out(StatusCode::ACCEPTED, handoff)
+}
+
+/// ERP Handoff 처리 결과를 correlationId로 재조회한다.
+pub async fn get_handoff_by_correlation(
+    State(a): State<App>,
+    actor: Actor,
+    Path(correlation_id): Path<Uuid>,
+) -> ApiResult<Response> {
+    actor.require(QUOTE_REVIEWERS)?;
+    let handoff: Value = sqlx::query_scalar(
+        "select jsonb_build_object(
+            'id', h.id,
+            'companyCode', h.company_code,
+            'opportunityId', h.opportunity_id,
+            'quoteId', h.quote_id,
+            'quoteStatus', q.status::text,
+            'orderStatus', q.order_status::text,
+            'statusConsistent', (q.id is null or h.status::text=q.order_status::text),
+            'handoffType', h.handoff_type::text,
+            'status', h.status::text,
+            'correlationId', h.correlation_id,
+            'externalId', h.external_id,
+            'attemptCount', h.attempt_count,
+            'lastError', h.last_error,
+            'requestedAt', h.requested_at,
+            'completedAt', h.completed_at
+        )
+        from crm.external_handoffs h
+        join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code
+        left join crm.partner_quotes q on q.id=h.quote_id and q.company_code=h.company_code
+        where h.correlation_id=$1
+          and h.company_code=$2
+          and ($3 or (cardinality($4::text[]) > 0 and (o.sales_org_code = any($4) or o.business_unit_code = any($5))))",
+    )
+    .bind(correlation_id)
+    .bind(&actor.company_code)
+    .bind(actor.unrestricted_scope())
+    .bind(&actor.sales_org_codes)
+    .bind(&actor.business_unit_codes)
+    .fetch_optional(&a.pool)
+    .await?
+    .ok_or_else(|| problem(404, "Handoff not found"))?;
+    out(StatusCode::OK, handoff)
+}
+
+/// ERP Handoff 운영 상태를 범위·상태·페이지 단위로 조회한다.
+pub async fn handoff_summary(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+    actor.require(QUOTE_REVIEWERS)?;
+    let summary: Value = sqlx::query_scalar(
+        "select jsonb_build_object(
+            'total', count(*),
+            'pendingCount', count(*) filter (where h.status='PENDING'),
+            'acceptedCount', count(*) filter (where h.status='ACCEPTED'),
+            'rejectedCount', count(*) filter (where h.status='REJECTED'),
+            'inconsistentCount', count(*) filter (where q.id is not null and h.status::text<>q.order_status::text)
+        )
+        from crm.external_handoffs h
+        join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code
+        left join crm.partner_quotes q on q.id=h.quote_id and q.company_code=h.company_code
+        where h.company_code=$1
+          and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4))))",
+    )
+    .bind(&actor.company_code)
+    .bind(actor.unrestricted_scope())
+    .bind(&actor.sales_org_codes)
+    .bind(&actor.business_unit_codes)
+    .fetch_one(&a.pool)
+    .await?;
+    out(StatusCode::OK, summary)
+}
+
+/// ERP Handoff 운영 상태를 범위·상태·페이지 단위로 조회한다.
+pub async fn list_handoffs(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
+    actor.require(QUOTE_REVIEWERS)?;
+    let status = status_filter(&q.0, HANDOFF_STATUSES)?;
+    let quote_status = q
+        .0
+        .get("quoteStatus")
+        .map(|value| one_of("quoteStatus", value, QUOTE_STATUSES).map(|_| value.clone()))
+        .transpose()?;
+    let order_status = q
+        .0
+        .get("orderStatus")
+        .map(|value| one_of("orderStatus", value, QUOTE_ORDER_STATUSES).map(|_| value.clone()))
+        .transpose()?;
+    let consistency = q
+        .0
+        .get("consistency")
+        .map(|value| one_of("consistency", value, HANDOFF_CONSISTENCY).map(|_| value.clone()))
+        .transpose()?;
+    let opportunity_id = uuid_filter(&q.0, "opportunityId")?;
+    let quote_id = uuid_filter(&q.0, "quoteId")?;
+    let external_id = q.0.get("externalId").cloned();
+    opt_text("externalId", &external_id, 100)?;
+    let (page_no, size) = page(&q);
+    let offset = (page_no - 1) * size;
+    let scope = "h.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) and ($5::text is null or h.status::text=$5) and ($6::text is null or q.status::text=$6) and ($7::text is null or q.order_status::text=$7) and ($8::text is null or ($8='CONSISTENT' and (q.id is null or h.status::text=q.order_status::text)) or ($8='INCONSISTENT' and q.id is not null and h.status::text<>q.order_status::text)) and ($9::uuid is null or h.opportunity_id=$9) and ($10::uuid is null or h.quote_id=$10) and ($11::text is null or h.external_id=$11)";
+    let row = "jsonb_build_object('id',h.id,'companyCode',h.company_code,'opportunityId',h.opportunity_id,'quoteId',h.quote_id,'quoteStatus',q.status::text,'orderStatus',q.order_status::text,'statusConsistent',(q.id is null or h.status::text=q.order_status::text),'handoffType',h.handoff_type::text,'status',h.status::text,'correlationId',h.correlation_id,'externalId',h.external_id,'attemptCount',h.attempt_count,'lastError',h.last_error,'requestedAt',h.requested_at,'completedAt',h.completed_at)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!(
+        "select {row} from crm.external_handoffs h join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code left join crm.partner_quotes q on q.id=h.quote_id and q.company_code=h.company_code where {scope} order by h.requested_at desc limit $12 offset $13"
+    ))
+    .bind(&actor.company_code)
+    .bind(actor.unrestricted_scope())
+    .bind(&actor.sales_org_codes)
+    .bind(&actor.business_unit_codes)
+    .bind(&status)
+    .bind(&quote_status)
+    .bind(&order_status)
+    .bind(&consistency)
+    .bind(opportunity_id)
+    .bind(quote_id)
+    .bind(&external_id)
+    .bind(size)
+    .bind(offset)
+    .fetch_all(&a.pool)
+    .await?;
+    let total: i64 = sqlx::query_scalar(&format!(
+        "select count(*) from crm.external_handoffs h join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code left join crm.partner_quotes q on q.id=h.quote_id and q.company_code=h.company_code where {scope}"
+    ))
+    .bind(&actor.company_code)
+    .bind(actor.unrestricted_scope())
+    .bind(&actor.sales_org_codes)
+    .bind(&actor.business_unit_codes)
+    .bind(&status)
+    .bind(&quote_status)
+    .bind(&order_status)
+    .bind(&consistency)
+    .bind(opportunity_id)
+    .bind(quote_id)
+    .bind(&external_id)
+    .fetch_one(&a.pool)
+    .await?;
+    out(
+        StatusCode::OK,
+        json!({"items": items, "page": page_no, "size": size, "total": total}),
+    )
 }
 
 #[cfg(test)]
