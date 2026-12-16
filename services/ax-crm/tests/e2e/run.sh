@@ -10,6 +10,8 @@ call() { # who method path [version] [body]
 check() { if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "PASS $1 ($2)"; else FAIL=$((FAIL+1)); echo "FAIL $1 expected $3 got $2 :: $(head -c 300 "$D/body.json")"; fi; }
 j() { python -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));print(eval(sys.argv[2]))" "$D/body.json" "$1"; }
 CUST=0193a000-0000-7000-8000-000000000001
+# 계층 등록은 ERP 거래처 Projection 존재를 전제하므로(a3c77d3) ERP 이벤트로 Projection부터 만든다.
+check "seed erp customer" "$(call admin POST /internal/events '' "{\"specversion\":\"1.0\",\"id\":\"$(python -c 'import uuid;print(uuid.uuid4())')\",\"source\":\"/domains/erp\",\"type\":\"com.ax.erp.customer.updated.v1\",\"time\":\"2026-12-10T08:00:00Z\",\"datacontenttype\":\"application/json\",\"data\":{\"companyCode\":\"C100\",\"erpCustomerId\":\"$CUST\",\"customerCode\":\"ACME\",\"customerName\":\"Acme\",\"status\":\"ACTIVE\",\"countryCode\":\"KR\",\"currency\":\"KRW\"}}")" 200
 # 데이터 범위 시드: 테스트 거래처를 KR01 영업조직 계층에 등록 (토큰 기본 범위 KR01)
 check "seed hierarchy" "$(call admin POST /accounts/hierarchy '' "{\"erpCustomerId\":\"$CUST\",\"level\":\"HQ\",\"salesOrgCode\":\"KR01\"}")" 201
 
@@ -69,7 +71,7 @@ check "claim re-ready blocked 409" "$(call admin POST /internal/events '' "{\"sp
 check "security headers" "$(curl -s -D - -o /dev/null http://127.0.0.1:13003/crm.html | grep -ci '^x-frame-options: SAMEORIGIN')" 1
 check "csp header" "$(curl -s -D - -o /dev/null http://127.0.0.1:13003/crm.html | grep -ci "^content-security-policy: default-src 'self'")" 1
 check "insights" "$(call viewer GET /insights)" 200
-IN=$(j "d[0]['id'] if d else ''"); IV=$(j "d[0]['version'] if d else ''")
+IN=$(j "d['items'][0]['id'] if d['items'] else ''"); IV=$(j "d['items'][0]['version'] if d['items'] else ''")
 [ -n "$IN" ] && check "insight reject by rep 403 (NestJS parity)" "$(call rep POST /insights/$IN/reject "$IV" '{"reason":"Weak evidence"}')" 403
 check "unsupported event 422" "$(call admin POST /internal/events '' "{\"specversion\":\"1.0\",\"id\":\"$(python -c 'import uuid;print(uuid.uuid4())')\",\"source\":\"/x\",\"type\":\"com.ax.x.y.v1\",\"time\":\"2026-12-10T10:00:00Z\",\"datacontenttype\":\"application/json\",\"data\":{\"companyCode\":\"C100\"}}")" 422
 check "outbox relay" "$(call admin POST /internal/outbox/relay)" 200
@@ -131,12 +133,12 @@ check "nested camel assignment" "$(j "d['assignment'].get('assignedTo')+' '+d['l
 sleep 3
 check "dist lead reassign after expiry" "$(call pmgr POST /partner/leads/$DL/assign $DLV "{\"assigneeId\":\"p2\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201; DLA=$(j "d['assignment']['id']")
 check "my assignments p1" "$(call p1 GET /partner/lead-assignments)" 200
-check "my assignments p1 expired" "$(j "[i['status'] for i in d if i['leadId']=='$DL'][0]")" EXPIRED
+check "my assignments p1 expired" "$(j "[i['status'] for i in d['items'] if i['leadId']=='$DL'][0]")" EXPIRED
 check "my assignments p2" "$(call p2 GET /partner/lead-assignments)" 200
-check "my assignments p2 assigned" "$(j "[i['status']+' '+i['prospectName'] for i in d if i['id']=='$DLA'][0]")" "ASSIGNED Dist Co"
+check "my assignments p2 assigned" "$(j "[i['status']+' '+i['prospectName'] for i in d['items'] if i['id']=='$DLA'][0]")" "ASSIGNED Dist Co"
 check "dist lead accept p2" "$(call p2 POST /partner/leads/$DL/assignments/$DLA/accept)" 200
 check "my assignments p2 accepted" "$(call p2 GET /partner/lead-assignments)" 200
-check "my assignments p2 accepted status" "$(j "[i['status'] for i in d if i['id']=='$DLA'][0]")" ACCEPTED
+check "my assignments p2 accepted status" "$(j "[i['status'] for i in d['items'] if i['id']=='$DLA'][0]")" ACCEPTED
 # PRM Lead 배정 거절: 본인 미수락 건만, 사유 필수, Lead 담당자는 배정한 매니저로 복귀 후 재배정 가능
 check "decline lead create" "$(call pmgr POST /leads '' '{"prospectName":"Decline Co","salesOrgCode":"KR01"}')" 201; XL=$(j "d['id']"); XLV=$(j "d['version']")
 check "decline lead assign p1" "$(call pmgr POST /partner/leads/$XL/assign $XLV "{\"assigneeId\":\"p1\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201; XA=$(j "d['assignment']['id']")
@@ -149,18 +151,18 @@ check "accept after decline 409" "$(call p1 POST /partner/leads/$XL/assignments/
 check "decline owner restored" "$(call pmgr GET /leads/$XL)" 200; XLV=$(j "d['version']")
 check "decline owner is manager" "$(j "d['ownerId']")" pmgr
 check "my assignments p1 declined" "$(call p1 GET /partner/lead-assignments)" 200
-check "my assignments p1 declined status" "$(j "[i['status'] for i in d if i['id']=='$XA'][0]")" DECLINED
+check "my assignments p1 declined status" "$(j "[i['status'] for i in d['items'] if i['id']=='$XA'][0]")" DECLINED
 check "decline reassign p2" "$(call pmgr POST /partner/leads/$XL/assign $XLV "{\"assigneeId\":\"p2\",\"acceptBy\":\"$(date -u -d '+1 day' +%FT%TZ)\"}")" 201
 # 매니저 배정 현황: 매니저·관리자만, Lead 데이터 범위 안 배정 전체, 거절 사유 포함
 check "managed assignments partner 403" "$(call p1 GET /partner/lead-assignments/managed)" 403
 check "managed assignments pmgr" "$(call pmgr GET /partner/lead-assignments/managed)" 200
-check "managed declined reason" "$(j "[i['status']+' '+i['assignedTo']+' '+i['declineReason'] for i in d if i['id']=='$XA'][0]")" "DECLINED p1 no capacity"
-check "managed reassigned open" "$(j "[i['status']+' '+i['leadOwnerId'] for i in d if i['leadId']=='$XL' and i['assignedTo']=='p2'][0]")" "ASSIGNED p2"
-check "managed accepted" "$(j "[i['status'] for i in d if i['id']=='$DLA'][0]")" ACCEPTED
+check "managed declined reason" "$(j "[i['status']+' '+i['assignedTo']+' '+i['declineReason'] for i in d['items'] if i['id']=='$XA'][0]")" "DECLINED p1 no capacity"
+check "managed reassigned open" "$(j "[i['status']+' '+i['leadOwnerId'] for i in d['items'] if i['leadId']=='$XL' and i['assignedTo']=='p2'][0]")" "ASSIGNED p2"
+check "managed accepted" "$(j "[i['status'] for i in d['items'] if i['id']=='$DLA'][0]")" ACCEPTED
 check "managed other scope" "$(call pmgr2 GET /partner/lead-assignments/managed)" 200
-check "managed other scope empty" "$(j "len([i for i in d if i['leadId']=='$XL'])")" 0
+check "managed other scope empty" "$(j "len([i for i in d['items'] if i['leadId']=='$XL'])")" 0
 check "managed admin all" "$(call admin GET /partner/lead-assignments/managed)" 200
-check "managed admin sees" "$(j "len([i for i in d if i['leadId']=='$XL'])")" 2
+check "managed admin sees" "$(j "len([i for i in d['items'] if i['leadId']=='$XL'])")" 2
 # 환율표·다통화 환산 (D4): 저장 시 직전 환율·환율일·KRW 환산액 고정, KRW는 1, 환율 없으면 422
 YDAY=$(date -u -d '-1 day' +%F); TDAY=$(date -u +%F)
 check "fx non-admin 403" "$(call rep PUT /exchange-rates/USD/$YDAY '' '{"rateToKrw":"1350.5"}')" 403
