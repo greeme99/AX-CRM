@@ -497,6 +497,12 @@ paths:
         - name: consistency
           in: query
           schema: { type: string, enum: [CONSISTENT, INCONSISTENT] }
+        - name: opportunityId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: quoteId
+          in: query
+          schema: { type: string, format: uuid }
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
       responses:
