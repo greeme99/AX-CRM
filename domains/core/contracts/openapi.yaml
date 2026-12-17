@@ -2199,6 +2199,8 @@ components:
         quoteId: { type: [string, 'null'], format: uuid }
         quoteStatus: { type: [string, 'null'], enum: [DRAFT, SUBMITTED, APPROVED, REJECTED, null] }
         orderStatus: { type: [string, 'null'], enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED, null] }
+        rejectionCode: { type: [string, 'null'], maxLength: 100 }
+        rejectionReason: { type: [string, 'null'], maxLength: 2000 }
         statusConsistent: { type: boolean, description: Handoff 상태와 Quote 주문 Projection 상태가 일치하는지 여부 }
         handoffType: { type: string, enum: [QUOTATION, SALES_ORDER] }
         status: { type: string, enum: [PENDING, ACCEPTED, REJECTED] }
