@@ -541,6 +541,9 @@ paths:
         - name: externalId
           in: query
           schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: rejectionCode
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 100 }
         - name: requestedFrom
           in: query
           schema: { type: string, format: date-time }
