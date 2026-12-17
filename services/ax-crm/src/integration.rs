@@ -199,8 +199,8 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
                 .bind(correlation).bind(c.company).fetch_optional(&mut **tx).await?.ok_or_else(|| problem(404, "Handoff correlation not found"))?;
             let (id, opportunity): (Uuid, Uuid) = (row.get(0), row.get(1));
             let quote: Option<Uuid> = row.get(2);
-            let done = sqlx::query("update crm.external_handoffs set status=$2::crm.\"HandoffStatus\",external_id=$3,last_error=$4,completed_at=now(),attempt_count=attempt_count+1 where id=$1 and status='PENDING'")
-                .bind(id).bind(status).bind(external_id).bind(reason).execute(&mut **tx).await?;
+            let done = sqlx::query("update crm.external_handoffs set status=$2::crm.\"HandoffStatus\",external_id=$3,last_error=$4,rejection_code=$5,rejection_reason=$6,completed_at=now(),attempt_count=attempt_count+1 where id=$1 and status='PENDING'")
+                .bind(id).bind(status).bind(external_id).bind(reason).bind(opt(d, "reasonCode")).bind(reason).execute(&mut **tx).await?;
             if done.rows_affected() != 1 { return Err(problem(409, "Handoff already completed")); }
             sqlx::query("update crm.opportunities set handoff_status=$2::crm.\"HandoffStatus\",erp_reference_id=$3,version=version+1,updated_at=now() where id=$1")
                 .bind(opportunity).bind(status).bind(opt(d, "externalId")).execute(&mut **tx).await?;
