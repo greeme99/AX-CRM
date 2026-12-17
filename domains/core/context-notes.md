@@ -175,6 +175,13 @@
 - ERP Handoff 요약 API `GET /api/v1/partner/handoffs/summary`를 추가했다. 회사·JWT 영업조직/사업부 범위 안에서 전체·PENDING·ACCEPTED·REJECTED·불일치 건수를 집계하며, 재처리 실행이나 ERP 원장 변경은 수행하지 않는다.
 - ERP Handoff 목록에 `opportunityId`·`quoteId` 식별 필터를 추가했다. 특정 CRM 거래 또는 Quote의 Handoff만 조회할 수 있으며, UUID 형식이 아닌 입력은 공통 RFC 9457 오류로 거부한다.
 - ERP Handoff 목록에 `externalId` exact 필터를 추가했다. ERP Sales Order 식별자로 Handoff를 재조회할 수 있으며, 최대 100자 입력 검증을 적용한다.
+- ERP Handoff 목록에 `requestedFrom`·`requestedTo` RFC 3339 시간 범위 필터를 추가했다. 최근 요청·장기 미처리 Handoff를 시간 범위로 구분하며, 시작 시각이 종료 시각보다 늦으면 400으로 거부한다.
+- ERP Handoff 조회에 ERP 회신의 `rejectionCode`·`rejectionReason`을 연결 Quote Projection에서 노출한다. Quote가 없는 Opportunity Handoff는 null이며, CRM은 ERP 거절 원장을 새로 생성하지 않는다.
+- ERP Handoff 원장에 `rejection_code`·`rejection_reason` Projection 컬럼을 추가했다. ERP 회신 결과를 Quote 유무와 무관하게 보존하고, 조회 시 Handoff 원장을 우선하며 기존 Quote Projection을 fallback으로 사용한다.
+- ERP Handoff 목록에 `rejectionCode` exact 필터를 추가했다. Handoff 원장 또는 기존 Quote Projection의 거절 코드로 운영 장애 유형을 조회할 수 있다.
+- ERP Handoff 목록에 `rejectionReason` 대소문자 무시 부분일치 필터를 추가했다. 원장 또는 Quote Projection의 거절 사유를 기준으로 유사 장애를 검색할 수 있다.
+- 매니저 파트너 화면에 ERP Handoff 운영 요약·목록을 연결했다. 상태·주문 상태·거절 정보·시도 횟수·요청/완료 시각을 조회하며 ERP 재처리 권한은 추가하지 않는다.
+- ERP Handoff 요약에 `rejectedWithReasonCount`·`rejectedWithoutReasonCount`를 추가했다. ERP 거절 회신의 사유 누락을 운영 품질 지표로 확인할 수 있다.
 - Forecast 화면에 ERP 수주 실적 Projection과 전망 대비 차이를 표시했다. 개별 Forecast의 실적 수량과 월별 집계의 전망·실적·차이를 조회하며, CRM이 ERP 실적 원장을 수정하지 않는 경계를 유지한다.
 - Forecast 화면에 WMS 출하 실적 Projection도 표시했다. 개별·월별 집계에서 수주 실적과 출하 실적을 분리해 확인하며, 출하 원장은 WMS 소유로 유지한다.
 - Forecast 목록·월별 집계에 기간·파이프라인·SCM 상태 필터를 연결했다. 동일한 필터를 상세 목록과 집계에 함께 적용해 조회 범위를 일치시킨다.

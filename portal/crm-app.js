@@ -313,8 +313,9 @@ const quoteEditable = (q) => ['DRAFT', 'REJECTED'].includes(q.status) || (q.stat
 
 let quoteDealId = null; // 대화상자 처리 후 화면을 다시 그려도 열려 있던 견적 패널을 유지한다.
 views.partner = { menu: '파트너', async draw() {
-  const [deals, assignments, managed, pending] = await Promise.all([api('/partner/deal-registrations?size=100'), api('/partner/lead-assignments'),
-    isManager() ? api('/partner/lead-assignments/managed') : null, isManager() ? api('/partner/quotes?status=SUBMITTED') : null]);
+  const [deals, assignments, managed, pending, handoffs, handoffSummary] = await Promise.all([api('/partner/deal-registrations?size=100'), api('/partner/lead-assignments'),
+    isManager() ? api('/partner/lead-assignments/managed') : null, isManager() ? api('/partner/quotes?status=SUBMITTED') : null,
+    isManager() ? api('/partner/handoffs?size=100') : null, isManager() ? api('/partner/handoffs/summary') : null]);
   const quotes = el('div', {});
   const showQuotes = async (deal) => {
     quoteDealId = deal.id;
@@ -373,7 +374,14 @@ views.partner = { menu: '파트너', async draw() {
       ['승인', () => ask('견적 승인', [{ name: 'reason', label: '메모' }], (v) => api(`/partner/quotes/${q.id}/review`, { method: 'POST', version: q.version, body: { decision: 'APPROVE', ...v } }))],
       ['반려', () => ask('견적 반려', [{ name: 'reason', label: '사유', required: true }], (v) => api(`/partner/quotes/${q.id}/review`, { method: 'POST', version: q.version, body: { decision: 'REJECT', ...v } }))],
     ]));
-  return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, dealList, ...(pendingList ? [pendingList] : []), assignmentList, ...(managedList ? [managedList] : []), quotes);
+  const handoffMetrics = handoffSummary && card('ERP Handoff 요약', el('div', { class: 'toolbar' },
+    el('span', {}, `전체 ${handoffSummary.total}건`), el('span', {}, `대기 ${handoffSummary.pendingCount}건`),
+    el('span', {}, `수락 ${handoffSummary.acceptedCount}건`), el('span', {}, `거절 ${handoffSummary.rejectedCount}건`),
+    el('span', {}, `불일치 ${handoffSummary.inconsistentCount}건`)));
+  const handoffList = handoffs && card('ERP Handoff 운영', table(handoffs.items, [
+    ['status', '상태'], ['orderStatus', 'ERP 주문'], ['rejectionCode', '거절 코드'], ['rejectionReason', '거절 사유'], ['attemptCount', '시도'], ['requestedAt', '요청 시각'], ['completedAt', '완료 시각'],
+  ], () => []));
+  return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, dealList, ...(pendingList ? [pendingList] : []), assignmentList, ...(managedList ? [managedList] : []), ...(handoffMetrics ? [handoffMetrics] : []), ...(handoffList ? [handoffList] : []), quotes);
 } };
 
 // ---------- 알림 (STD-UI-09 훅) ----------

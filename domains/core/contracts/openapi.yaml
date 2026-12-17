@@ -541,6 +541,18 @@ paths:
         - name: externalId
           in: query
           schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: rejectionCode
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: rejectionReason
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 2000 }
+        - name: requestedFrom
+          in: query
+          schema: { type: string, format: date-time }
+        - name: requestedTo
+          in: query
+          schema: { type: string, format: date-time }
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/SizeQuery'
       responses:
@@ -2193,6 +2205,8 @@ components:
         quoteId: { type: [string, 'null'], format: uuid }
         quoteStatus: { type: [string, 'null'], enum: [DRAFT, SUBMITTED, APPROVED, REJECTED, null] }
         orderStatus: { type: [string, 'null'], enum: [NOT_REQUESTED, PENDING, ACCEPTED, REJECTED, null] }
+        rejectionCode: { type: [string, 'null'], maxLength: 100 }
+        rejectionReason: { type: [string, 'null'], maxLength: 2000 }
         statusConsistent: { type: boolean, description: Handoff 상태와 Quote 주문 Projection 상태가 일치하는지 여부 }
         handoffType: { type: string, enum: [QUOTATION, SALES_ORDER] }
         status: { type: string, enum: [PENDING, ACCEPTED, REJECTED] }
@@ -2212,13 +2226,15 @@ components:
         total: { type: integer, minimum: 0 }
     ExternalHandoffSummary:
       type: object
-      required: [total, pendingCount, acceptedCount, rejectedCount, inconsistentCount]
+      required: [total, pendingCount, acceptedCount, rejectedCount, inconsistentCount, rejectedWithReasonCount, rejectedWithoutReasonCount]
       properties:
         total: { type: integer, minimum: 0 }
         pendingCount: { type: integer, minimum: 0 }
         acceptedCount: { type: integer, minimum: 0 }
         rejectedCount: { type: integer, minimum: 0 }
         inconsistentCount: { type: integer, minimum: 0 }
+        rejectedWithReasonCount: { type: integer, minimum: 0 }
+        rejectedWithoutReasonCount: { type: integer, minimum: 0 }
     Interaction:
       type: object
       required: [id, companyCode, channel, subject, occurredAt, createdBy]
