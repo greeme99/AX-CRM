@@ -1385,7 +1385,9 @@ pub async fn handoff_summary(State(a): State<App>, actor: Actor) -> ApiResult<Re
             'pendingCount', count(*) filter (where h.status='PENDING'),
             'acceptedCount', count(*) filter (where h.status='ACCEPTED'),
             'rejectedCount', count(*) filter (where h.status='REJECTED'),
-            'inconsistentCount', count(*) filter (where q.id is not null and h.status::text<>q.order_status::text)
+            'inconsistentCount', count(*) filter (where q.id is not null and h.status::text<>q.order_status::text),
+            'rejectedWithReasonCount', count(*) filter (where h.status='REJECTED' and nullif(trim(coalesce(h.rejection_reason,q.order_rejection_reason)), '') is not null),
+            'rejectedWithoutReasonCount', count(*) filter (where h.status='REJECTED' and nullif(trim(coalesce(h.rejection_reason,q.order_rejection_reason)), '') is null)
         )
         from crm.external_handoffs h
         join crm.opportunities o on o.id=h.opportunity_id and o.company_code=h.company_code
