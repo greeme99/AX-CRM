@@ -2226,13 +2226,15 @@ components:
         total: { type: integer, minimum: 0 }
     ExternalHandoffSummary:
       type: object
-      required: [total, pendingCount, acceptedCount, rejectedCount, inconsistentCount]
+      required: [total, pendingCount, acceptedCount, rejectedCount, inconsistentCount, rejectedWithReasonCount, rejectedWithoutReasonCount]
       properties:
         total: { type: integer, minimum: 0 }
         pendingCount: { type: integer, minimum: 0 }
         acceptedCount: { type: integer, minimum: 0 }
         rejectedCount: { type: integer, minimum: 0 }
         inconsistentCount: { type: integer, minimum: 0 }
+        rejectedWithReasonCount: { type: integer, minimum: 0 }
+        rejectedWithoutReasonCount: { type: integer, minimum: 0 }
     Interaction:
       type: object
       required: [id, companyCode, channel, subject, occurredAt, createdBy]
