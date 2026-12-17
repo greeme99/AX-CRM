@@ -544,6 +544,9 @@ paths:
         - name: rejectionCode
           in: query
           schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: rejectionReason
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 2000 }
         - name: requestedFrom
           in: query
           schema: { type: string, format: date-time }
