@@ -41,6 +41,15 @@
       .quote-sheet h3 { margin: 0 0 8px; }
       .quote-sheet table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 0.85rem; }
       .quote-sheet th, .quote-sheet td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+      .ax-guide-group { display: flex; align-items: center; gap: 10px; }
+      .ax-guide-group [data-ax-tools], .ax-guide-group .ax-cluster { display: contents; }
+      .ax-guide-group select { order: -2; }
+      .ax-guide-group .ax-ep-link { order: -1; }
+      #guide-open { display: flex; align-items: center; gap: 4px; white-space: nowrap; border: 0; border-radius: 4px; padding: 6px 10px; font-size: 12px; font-weight: 600; color: #fff; background: rgb(255 255 255 / 0.1); cursor: pointer; }
+      #guide-open:hover { background: rgb(255 255 255 / 0.2); }
+      #guide-open[hidden] { display: none; }
+      #guide-open svg { width: 14px; height: 14px; }
+      @media (max-width: 1279px) { #guide-open span { display: none; } }
       .lang-btn { padding: 4px 10px; font-size: 0.76rem; font-weight: 700; border: 1px solid #475569; background: transparent; color: #e2e8f0; border-radius: 6px; cursor: pointer; }
       .ep-table-wrap { overflow-x: auto; max-width: 100%; }
       @media (max-width: 900px) {
@@ -71,14 +80,14 @@
         </a>
         <span style="font-size: 0.78rem; color: #94a3b8; border-left: 1px solid #334155; padding-left: 12px;">고객관계·영업·서비스 통합 관리</span>
       </div>
-      <div style="display: flex; align-items: center; gap: 8px;">
+      <div class="ax-guide-group">
         <select class="lang-btn" id="lang-select" aria-label="언어 선택" style="background:#0f172a;color:#e2e8f0">
           <option value="ko">KO</option>
           <option value="en">EN</option>
           <option value="zh">中文</option>
           <option value="es">ES</option>
         </select>
-        <button type="button" class="lang-btn" id="guide-open" title="새 창에서 열기" data-i18n hidden>사용자 가이드</button>
+        <button type="button" id="guide-open" aria-label="사용자 가이드" title="사용자 가이드 (E2E 시나리오 · Playbook · 사용설명서)" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg><span data-i18n>사용자 가이드</span></button>
         <div class="ep-tools" data-ax-tools></div>
       </div>
     </header>
