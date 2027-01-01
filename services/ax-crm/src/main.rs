@@ -142,6 +142,7 @@ fn api(app: App) -> Router {
     use service as v;
     let protected = Router::new()
         .route("/accounts/:customer", get(account::get))
+        .route("/accounts/:customer/roles", patch(account::update_roles))
         .route(
             "/accounts/hierarchy",
             get(account::list).post(account::create),

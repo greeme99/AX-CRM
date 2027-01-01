@@ -67,6 +67,13 @@ fn partner_customer_role(d: &Map<String, Value>) -> Option<&Map<String, Value>> 
         r.get("role").and_then(Value::as_str) == Some("CUSTOMER") && r.get("isActive").and_then(Value::as_bool) != Some(false)
     })
 }
+fn partner_crm_role(d: &Map<String, Value>) -> Option<&Map<String, Value>> {
+    partner_customer_role(d).or_else(|| {
+        d.get("roles")?.as_array()?.iter().filter_map(Value::as_object).find(|r| {
+            r.get("role").and_then(Value::as_str) == Some("PARTNER") && r.get("isActive").and_then(Value::as_bool) != Some(false)
+        })
+    })
+}
 fn partner_role_names(d: &Map<String, Value>) -> Value {
     let names: Vec<&str> = d.get("roles").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object)
         .filter(|r| r.get("isActive").and_then(Value::as_bool) != Some(false))
@@ -132,8 +139,8 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
                 .execute(&mut **tx).await?;
         }
         "com.ax.mdm.partner.created.v1" | "com.ax.mdm.partner.updated.v1" => {
-            // MDM 거래처 ID가 곧 전사 고객 ID(= ERP 고객 ID)다. 활성 CUSTOMER 역할만 반영한다.
-            let Some(customer_role) = partner_customer_role(d) else { return Ok(()) };
+            // ADR-CRM-001 (3단계): MDM 거래처 ID가 전사 통합 ID다. 활성 CUSTOMER·PARTNER 역할을 모두 반영한다.
+            let Some(active_role) = partner_crm_role(d) else { return Ok(()) };
             let customer = uuid(d, "id")?;
             // MDM 버전은 ERP 버전과 체계가 달라 mdm_source_version으로 따로 역순을 막는다.
             let current: Option<Option<i32>> = sqlx::query_scalar("select mdm_source_version from crm.account_projections where company_code=$1 and erp_customer_id=$2 for update")
@@ -141,7 +148,7 @@ async fn apply(tx: &mut Transaction<'_, Postgres>, c: &Ctx<'_>, d: &Map<String, 
             if is_stale(current.flatten(), c.version) {
                 return Ok(());
             }
-            let currency = customer_role.get("currency").and_then(Value::as_str);
+            let currency = active_role.get("currency").and_then(Value::as_str);
             // 식별·기본 속성만 갱신한다. status·source_version은 ERP 소유라 최초 insert 외에는 건드리지 않는다.
             sqlx::query("insert into crm.account_projections(id,company_code,erp_customer_id,customer_code,customer_name,status,country_code,currency,roles,mdm_source_version,last_event_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict (company_code,erp_customer_id) do update set customer_code=excluded.customer_code,customer_name=excluded.customer_name,country_code=excluded.country_code,currency=coalesce(excluded.currency,crm.account_projections.currency),roles=excluded.roles,mdm_source_version=excluded.mdm_source_version,last_event_at=greatest(excluded.last_event_at,crm.account_projections.last_event_at) where crm.account_projections.mdm_source_version is null or excluded.mdm_source_version is null or excluded.mdm_source_version >= crm.account_projections.mdm_source_version")
                 .bind(new_id()).bind(c.company).bind(customer).bind(opt(d, "partnerCode")).bind(opt(d, "partnerName")).bind(opt(d, "status")).bind(opt(d, "countryCode")).bind(currency).bind(partner_role_names(d)).bind(c.version).bind(c.time)

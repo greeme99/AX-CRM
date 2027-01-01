@@ -1150,18 +1150,74 @@ async fn list_projection(
     )
 }
 
-/// ERP 고객 Projection 목록. 포털 고객 선택(예: CUST-E2E-001)용.
+/// ERP/MDM 통합 거래처 마스터 목록. role=CUSTOMER|PARTNER|BOTH 필터와 검색어 q를 지원한다.
 pub async fn list_accounts(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
-    list_projection(
-        &a,
-        &actor,
-        &q,
-        "account_projections",
-        "customer_code",
-        "customer_name",
-        None,
+    actor.read()?;
+    let role = q
+        .get("role")
+        .filter(|v| !v.is_empty())
+        .map(|v| {
+            let up = v.to_uppercase();
+            one_of("role", &up, &["CUSTOMER", "PARTNER", "BOTH"])?;
+            Ok::<_, crate::problem::Problem>(up)
+        })
+        .transpose()?;
+    let term = search(&q)?;
+    let (page_no, size) = page(&q);
+    let base = r#"
+        with merged as (
+            select
+                p.id,
+                p.company_code,
+                p.erp_customer_id,
+                p.customer_code,
+                p.customer_name,
+                p.status,
+                p.country_code,
+                p.currency,
+                p.roles,
+                p.last_event_at,
+                coalesce(rp.is_customer, (p.roles ? 'CUSTOMER' or jsonb_array_length(p.roles) = 0)) as is_customer,
+                coalesce(rp.is_partner, (p.roles ? 'PARTNER')) as is_partner,
+                coalesce(rp.is_prospect, false) as is_prospect,
+                rp.customer_segment,
+                rp.partner_tier,
+                rp.partner_channel_type
+            from crm.account_projections p
+            left join crm.account_relationship_profiles rp
+              on rp.company_code = p.company_code and rp.erp_customer_id = p.erp_customer_id
+            where p.company_code = $1
+        )
+    "#;
+    let cond = r#"
+        ($2::text is null
+          or ($2 = 'CUSTOMER' and is_customer)
+          or ($2 = 'PARTNER' and is_partner)
+          or ($2 = 'BOTH' and is_customer and is_partner))
+        and ($3::text is null
+          or coalesce(customer_code, '') ilike $3 escape '\'
+          or coalesce(customer_name, '') ilike $3 escape '\')
+    "#;
+    let total: i64 = sqlx::query_scalar(&format!("{base} select count(*) from merged where {cond}"))
+        .bind(&actor.company_code)
+        .bind(&role)
+        .bind(&term)
+        .fetch_one(&a.pool)
+        .await?;
+    let rows: Vec<Value> = sqlx::query_scalar(&format!(
+        "{base} select to_jsonb(t) || jsonb_build_object('is_both', (t.is_customer and t.is_partner)) from merged t where {cond} order by t.customer_code nulls last, t.customer_name nulls last limit $4 offset $5"
+    ))
+    .bind(&actor.company_code)
+    .bind(&role)
+    .bind(&term)
+    .bind(size)
+    .bind((page_no - 1) * size)
+    .fetch_all(&a.pool)
+    .await?;
+    out(
+        StatusCode::OK,
+        json!({ "items": camel(Value::Array(rows)), "page": page_no, "size": size, "total": total }),
     )
-    .await
 }
 
 /// MDM 품목 Projection 목록. 포털 제품 선택(예: PRD-E2E-001)용.

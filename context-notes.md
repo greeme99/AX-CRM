@@ -299,6 +299,14 @@
   - 상단 메뉴·사이드바에 `CRM 대시보드(#dashboard)`·`PRM 대시보드(#prm-dashboard)` 추가 및 기본 시작 화면으로 설정(파트너 전용은 `PRM 대시보드`).
 - 검증: `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 44/44 통과, 격리 PostgreSQL + 임시 JWKS E2E `RESULT pass=239 fail=0` 통과.
 
+## 2027-01-01 ADR-CRM-001 통합 거래처 마스터 (Customer·Partner 1~3단계)
+
+- **ADR 초안.** `domains/core/adr-unified-account-master.md` (Salesforce `IsPartner`, Dynamics 365 `Relationship Type`, SAP S/4HANA `BP Role` 벤치마킹 기반).
+- **1단계.** `GET /api/v1/accounts?role=CUSTOMER|PARTNER|BOTH&q=` 역할 필터 및 포털 [고객 정보] 상단 세그먼트 탭(`전체 | Customer | Partner | 겸용`)·역할 배지 반영.
+- **2단계.** `crm.account_relationship_profiles` migration·`PATCH /api/v1/accounts/:customer/roles`(감사 로그 기록)·Account 360 `relationship` 객체 통합·포털 역할 변경 UI 반영.
+- **3단계.** `integration.rs`에서 `com.ax.mdm.partner.created.v1` / `updated.v1` 소비 시 활성 `CUSTOMER`·`PARTNER` 역할 모두 반영하도록 확장하고 `domains/core/mdm-request-crm.md`에 공식 계약 요청 추가.
+- 검증: `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 44/44 통과, 격리 PostgreSQL + 임시 JWKS E2E `RESULT pass=248 fail=0` 통과.
+
 ## 2027-01-01 사용자 가이드 3탭 (STD-UI-10)
 
 - 포털이 정적 HTML이라 React 컴포넌트 대신 `portal/crm-guide.js`(창)·`crm-guide-data.js`(내용)로 구현했다.

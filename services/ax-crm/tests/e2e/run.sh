@@ -292,5 +292,16 @@ check "crm dashboard keys" "$(j "all(k in d for k in ('kpis','leadFunnel','leadS
 check "prm dashboard" "$(call pmgr GET /dashboards/prm-overview)" 200
 check "prm dashboard keys" "$(j "all(k in d for k in ('kpis','dealFunnel','assignments','quotes','mdf','partnerBoard','recentDeals','recentRebates'))")" True
 check "prm dashboard partner" "$(call p1 GET /dashboards/prm-overview)" 200
+# ADR-CRM-001 통합 거래처 마스터 (Customer / Partner / BOTH + MDM PARTNER 역할 수신)
+check "unified accounts all" "$(call rep GET /accounts)" 200
+check "unified accounts role update" "$(call pmgr PATCH /accounts/$CUST/roles '' '{"isCustomer":true,"isPartner":true,"customerSegment":"ENTERPRISE_OEM","partnerTier":"GOLD","partnerChannelType":"RESELLER"}')" 200
+check "unified accounts filter both" "$(call rep GET '/accounts?role=BOTH')" 200
+check "unified accounts both found" "$(j "any(i['erpCustomerId']=='$CUST' and i['isBoth'] for i in d['items'])")" True
+check "unified account detail rel" "$(call rep GET /accounts/$CUST)" 200
+check "unified account isPartner" "$(j "d['relationship']['isPartner']")" True
+PTNR_ONLY=0193a000-0000-7000-8000-0000000000f9
+check "mdm partner only event" "$(call admin POST /internal/events '' "{\"specversion\":\"1.0\",\"id\":\"$(python -c 'import uuid;print(uuid.uuid4())')\",\"source\":\"/domains/mdm\",\"type\":\"com.ax.mdm.partner.created.v1\",\"time\":\"2027-01-01T12:00:00Z\",\"datacontenttype\":\"application/json\",\"data\":{\"companyCode\":\"C100\",\"id\":\"$PTNR_ONLY\",\"partnerCode\":\"PTN-001\",\"partnerName\":\"Partner Only Co\",\"status\":\"ACTIVE\",\"countryCode\":\"KR\",\"roles\":[{\"role\":\"PARTNER\",\"currency\":\"KRW\",\"isActive\":true}]}}")" 200
+check "unified accounts filter partner" "$(call rep GET '/accounts?role=PARTNER')" 200
+check "unified accounts partner found" "$(j "any(i['erpCustomerId']=='$PTNR_ONLY' and i['isPartner'] for i in d['items'])")" True
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

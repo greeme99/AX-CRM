@@ -327,8 +327,38 @@ const views = {
   } },
 
   contacts: { menu: '고객 정보', async draw() {
-    const { items: contacts } = await api('/contacts?size=100'); // 페이지 응답(e5b30bf)
+    const [{ items: contacts }, accountsPage] = await Promise.all([
+      api('/contacts?size=100'), // 페이지 응답(e5b30bf)
+      api(`/accounts?size=100${window.__acctRoleFilter ? `&role=${window.__acctRoleFilter}` : ''}`).catch(() => ({ items: [] })),
+    ]);
     const timeline = el('div', {});
+    const roleFilterBtns = ['', 'CUSTOMER', 'PARTNER', 'BOTH'].map((code) => {
+      const label = code === '' ? '전체' : code === 'BOTH' ? '겸용 (Customer+Partner)' : code;
+      const b = el('button', { type: 'button', class: `dash-tab-btn${(window.__acctRoleFilter || '') === code ? ' active' : ''}` }, label);
+      b.addEventListener('click', () => { window.__acctRoleFilter = code; render(current); });
+      return b;
+    });
+    const roleBadge = (a) => el('span', {},
+      ...(a.isCustomer ? [pill('Customer'), ' '] : []),
+      ...(a.isPartner ? [pill(a.partnerTier ? `Partner·${a.partnerTier}` : 'Partner')] : []),
+      ...(!a.isCustomer && !a.isPartner ? [pill('Prospect')] : []));
+    const editRoles = (id, cur = {}) => ask('거래처 역할·관계 설정', [
+      { name: 'isCustomer', label: 'Customer 역할', options: ['true', 'false'], value: String(cur.isCustomer !== false) },
+      { name: 'isPartner', label: 'Partner 역할', options: ['true', 'false'], value: String(Boolean(cur.isPartner)) },
+      { name: 'isProspect', label: 'Prospect 여부', options: ['true', 'false'], value: String(Boolean(cur.isProspect)) },
+      { name: 'customerSegment', label: '고객 세그먼트 (선택)', value: cur.customerSegment || '' },
+      { name: 'partnerTier', label: '파트너 등급 (선택)', options: ['', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM'], value: cur.partnerTier || '' },
+      { name: 'partnerChannelType', label: '파트너 채널 (선택)', options: ['', 'DISTRIBUTOR', 'RESELLER', 'SI', 'AGENCY', 'OTHER'], value: cur.partnerChannelType || '' },
+      { name: 'notes', label: '메모', multiline: true, value: cur.notes || '' },
+    ], (v) => api(`/accounts/${id}/roles`, {
+      method: 'PATCH',
+      body: {
+        ...v,
+        isCustomer: v.isCustomer === 'true',
+        isPartner: v.isPartner === 'true',
+        isProspect: v.isProspect === 'true',
+      },
+    }));
     const showAccount = async (r) => {
       const [account, items, desc] = await Promise.all([
         api(`/accounts/${r.erpCustomerId}`),
@@ -337,11 +367,14 @@ const views = {
       ]);
       const a = account.account || {};
       const h = account.hierarchy;
+      const rel = account.relationship || {};
       const summary = el('div', { class: 'toolbar' },
         el('span', {}, `거래처 코드: ${fmt(a.customerCode)}`),
         el('span', {}, `국가: ${fmt(a.countryCode)}`),
         el('span', {}, `통화: ${fmt(a.currency)}`),
-        el('span', {}, `상태: ${fmt(a.status)}`));
+        el('span', {}, `상태: ${fmt(a.status)}`),
+        roleBadge(rel));
+      const roleBtn = isManager() ? button('역할 변경', () => editRoles(r.erpCustomerId, rel)) : null;
       const hierarchy = h ? el('p', { class: 'status-line' }, `계층: ${fmt(h.level)} · 상위 거래처: ${fmt(h.parentErpCustomerId) || '최상위'}`)
         : el('p', { class: 'status-line' }, 'CRM 계층 정보가 없습니다');
       const descList = (desc?.items || []).length
@@ -370,8 +403,26 @@ const views = {
       timeline.replaceChildren(card(`Account 360 · ${fmt(a.customerName) || r.fullName}`, el('div', {}, summary, hierarchy, descList,
         items.items?.length
           ? el('ul', { class: 'timeline' }, ...items.items.map((t) => el('li', {}, `${fmt(t.occurredAt)} [${t.sourceSystem}] ${t.summary}`)))
-          : el('p', { class: 'status-line' }, '타임라인 기록이 없습니다')), ...[addHierarchy, editHierarchy].filter(Boolean)));
+          : el('p', { class: 'status-line' }, '타임라인 기록이 없습니다')), ...[roleBtn, addHierarchy, editHierarchy].filter(Boolean)));
     };
+    const accountsTable = (accountsPage.items || []).length
+      ? el('div', { class: 'ep-table-wrap' }, el('table', { class: 'ep-table' },
+        el('thead', {}, el('tr', {}, ...['거래처 코드', '거래처명', '국가', '통화', '역할 (Customer/Partner)', '세그먼트/채널', '작업'].map((h) => el('th', {}, h)))),
+        el('tbody', {}, ...(accountsPage.items || []).map((a) => el('tr', {},
+          el('td', {}, fmt(a.customerCode)),
+          el('td', {}, fmt(a.customerName)),
+          el('td', {}, fmt(a.countryCode || '-')),
+          el('td', {}, fmt(a.currency || '-')),
+          el('td', {}, roleBadge(a)),
+          el('td', {}, [a.customerSegment, a.partnerChannelType].filter(Boolean).join(' / ') || '-'),
+          el('td', {}, el('div', { class: 'row-actions' },
+            el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => showAccount({ erpCustomerId: a.erpCustomerId, fullName: a.customerName }) }, 'Account 360'),
+            ...(isManager() ? [el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => editRoles(a.erpCustomerId, a) }, '역할 설정')] : []),
+          )))))))
+      : el('p', { class: 'status-line' }, '조건에 맞는 거래처가 없습니다');
+    const unifiedAccounts = card('통합 거래처 마스터 (Customer · Partner)', el('div', { style: 'display:flex;flex-direction:column;gap:10px' },
+      el('div', { class: 'dash-tabs', role: 'tablist' }, ...roleFilterBtns),
+      accountsTable));
     const list = card('고객 담당자', table(contacts, [['fullName', '이름'], ['email', '이메일'], ['phone', '전화'], ['preferredChannel', '선호 채널'], ['consentStatus', '수신 동의']], (r) => [
       ...(r.erpCustomerId ? [['Account 360', showAccount]] : []),
       ['활동 기록', () => ask('고객 활동 기록', [
@@ -383,7 +434,7 @@ const views = {
       { name: 'email', label: '이메일', type: 'email' }, { name: 'phone', label: '전화' },
       { name: 'preferredChannel', label: '선호 채널', options: ['EMAIL', 'PHONE', 'NONE'] }, { name: 'consentStatus', label: '수신 동의', options: ['UNKNOWN', 'GRANTED', 'WITHDRAWN'] }, { name: 'salesOrgCode', label: '영업 조직 코드' },
     ], (v) => api('/contacts', { method: 'POST', body: v }))));
-    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, list, timeline);
+    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, unifiedAccounts, list, timeline);
   } },
 
   daily: { menu: '영업일보', async draw() {
