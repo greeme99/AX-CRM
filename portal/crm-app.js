@@ -241,6 +241,7 @@ const views = {
           (v) => api(`/opportunities/${r.id}/stage`, { method: 'POST', version: r.version, body: v }))]] : []),
         ...(r.stage === 'WON' && r.handoffStatus !== 'PENDING' && r.handoffStatus !== 'ACCEPTED' ? [['ERP 인계', () => ask('ERP 인계 요청', [{ name: 'handoffType', label: '인계 유형', options: ['SALES_ORDER'] }, { name: 'note', label: '메모' }],
           (v) => api(`/opportunities/${r.id}/handoff`, { method: 'POST', version: r.version, body: v }))]] : []),
+        ...(r.pipelineType === 'CHANNEL' ? [['PRM Deal', () => { partnerSubTab = 'deals'; show('partner'); }]] : []),
       ]);
     return card('Opportunity 파이프라인', body, pipelineSel, toggleBtn, button('+ Opportunity 등록', () => ask('Opportunity 등록', [
       { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)', required: true }, { name: 'name', label: '기회명', required: true },
@@ -417,6 +418,7 @@ const views = {
           el('td', {}, [a.customerSegment, a.partnerChannelType].filter(Boolean).join(' / ') || '-'),
           el('td', {}, el('div', { class: 'row-actions' },
             el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => showAccount({ erpCustomerId: a.erpCustomerId, fullName: a.customerName }) }, 'Account 360'),
+            ...(a.isPartner ? [el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => { partnerSubTab = 'eval'; show('partner'); } }, 'PRM 등급/리베이트')] : []),
             ...(isManager() ? [el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => editRoles(a.erpCustomerId, a) }, '역할 설정')] : []),
           )))))))
       : el('p', { class: 'status-line' }, '조건에 맞는 거래처가 없습니다');
@@ -654,6 +656,7 @@ const printQuote = (q, title) => {
   dlg.showModal();
 };
 
+let partnerSubTab = 'deals';
 let quoteDealId = null; // 대화상자 처리 후 화면을 다시 그려도 열려 있던 견적 패널을 유지한다.
 views.partner = { menu: '파트너', async draw() {
   const [deals, assignments, managed, pending, handoffs, handoffSummary, mdfPage, profilesPage, rebatesPage] = await Promise.all([api('/partner/deal-registrations?size=100'), api('/partner/lead-assignments'),
@@ -764,7 +767,21 @@ views.partner = { menu: '파트너', async draw() {
   const rebateCard = card('리베이트 결과 (ERP 읽기 전용 Projection)', table(rebatesPage?.items || [], [
     ['partnerUserId', '파트너 ID'], ['period', '기간'], ['qualifyingSalesAmount', '인정 매출'], ['rebateRatePct', '리베이트율(%)'], ['rebateAmount', '리베이트 금액'], ['currency', '통화'], ['erpVoucherNo', 'ERP 전표'], ['payoutStatus', '지급 상태'],
   ], () => []));
-  return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, dealList, ...(pendingList ? [pendingList] : []), assignmentList, ...(managedList ? [managedList] : []), mdfList, profileCard, rebateCard, ...(handoffMetrics ? [handoffMetrics] : []), ...(handoffList ? [handoffList] : []), quotes);
+  const subTabs = [
+    ['deals', 'Deal 등록·심사', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, dealList, quotes)],
+    ['assignments', 'Lead 배정·현황', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, assignmentList, ...(managedList ? [managedList] : []))],
+    ['support', '견적·지원(MDF)', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, ...(pendingList ? [pendingList] : []), mdfList)],
+    ['eval', '등급·목표·리베이트·연계', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, profileCard, rebateCard, ...(handoffMetrics ? [handoffMetrics] : []), ...(handoffList ? [handoffList] : []))],
+  ];
+  const activeKey = subTabs.some(([k]) => k === partnerSubTab) ? partnerSubTab : 'deals';
+  const switcher = el('div', { class: 'dash-tabs', role: 'tablist', 'aria-label': '파트너 PRM 메뉴' },
+    ...subTabs.map(([k, label]) => el('button', {
+      type: 'button',
+      class: `dash-tab-btn${k === activeKey ? ' active' : ''}`,
+      onclick: () => { partnerSubTab = k; render(current); },
+    }, label)));
+  const activeBody = subTabs.find(([k]) => k === activeKey)[2];
+  return el('div', { style: 'display:flex;flex-direction:column;gap:16px' }, switcher, activeBody);
 } };
 
 // ---------- 알림 (STD-UI-09 훅) ----------
@@ -830,6 +847,12 @@ try {
   if (user) {
     $('#app').hidden = false;
     $('#guide-open').hidden = false;
+    // 파트너 전용 사용자는 대시보드(PRM)와 파트너(PRM) 메뉴만 노출한다.
+    if (isPartnerOnly()) {
+      document.querySelectorAll('[data-tab]').forEach((b) => {
+        if (!['dashboard', 'partner'].includes(b.dataset.tab)) b.hidden = true;
+      });
+    }
     await show(location.hash.slice(1) || 'dashboard', false);
     refreshNotifications();
     setInterval(refreshNotifications, 60_000);
