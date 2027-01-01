@@ -4,6 +4,7 @@ mod agreement;
 mod approval;
 mod auth;
 mod daily_report;
+mod dashboard;
 mod db;
 mod forecast;
 mod fx;
@@ -206,6 +207,8 @@ fn api(app: App) -> Router {
         .route("/me/playbook-progress", get(playbook::get).patch(playbook::patch))
         .route("/dashboards/pipeline", get(s::pipeline_dashboard))
         .route("/dashboards/executive", get(v::executive_summary))
+        .route("/dashboards/crm-overview", get(dashboard::crm_overview))
+        .route("/dashboards/prm-overview", get(dashboard::prm_overview))
         .route("/contacts", get(s::list_contacts).post(s::create_contact))
         .route(
             "/contacts/:id",

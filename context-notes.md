@@ -288,6 +288,17 @@
 - **영업 분석·통합 대시보드**: `GET /api/v1/dashboards/executive`(활성 장기 공급 계약·결재 대기 품의·AI 제안·활성 자동 배정 규칙 집계), 포털 통합 KPI·CSV 내보내기 추가.
 - 검증: `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 43/43 통과, 격리 PostgreSQL + 임시 JWKS E2E `RESULT pass=234 fail=0` 통과.
 
+## 2027-01-01 CRM·PRM 대시보드 화면·API 추가
+
+- **백엔드 집계 API** (`services/ax-crm/src/dashboard.rs`):
+  - `GET /api/v1/dashboards/crm-overview` (리드/기회 KPI, Lead 퍼널, 소스 분포, 단계별 현황, 월별 전망 vs 실적 추이, 팀 성과, 최근 Lead/기회/활동).
+  - `GET /api/v1/dashboards/prm-overview` (Deal KPI/퍼널, Lead 배정·견적·MDF 분포, 파트너 등급/목표 리더보드, 최근 Deal/리베이트 Projection).
+  - E2E에서 확인된 PostgreSQL `aggregate functions are not allowed in GROUP BY` 오류를 서브쿼리 구조로 정정.
+- **포털 대시보드 UI** (`portal/dashboards.js`, `portal/crm.html`, `portal/crm-app.js`, `portal/i18n.js`):
+  - 레퍼런스 5종 레이아웃(5단계 Lead Lifecycle, 트라페조이드 퍼널, 도넛, 세로 막대, 영역 추이, 반원 게이지, 분절 성과 바)을 외부 의존성 없는 인라인 SVG로 구현.
+  - 상단 메뉴·사이드바에 `CRM 대시보드(#dashboard)`·`PRM 대시보드(#prm-dashboard)` 추가 및 기본 시작 화면으로 설정(파트너 전용은 `PRM 대시보드`).
+- 검증: `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 44/44 통과, 격리 PostgreSQL + 임시 JWKS E2E `RESULT pass=239 fail=0` 통과.
+
 ## 2027-01-01 사용자 가이드 3탭 (STD-UI-10)
 
 - 포털이 정적 HTML이라 React 컴포넌트 대신 `portal/crm-guide.js`(창)·`crm-guide-data.js`(내용)로 구현했다.
