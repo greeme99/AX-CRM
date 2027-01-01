@@ -18,6 +18,7 @@
       .gate { max-width: 420px; margin: 80px auto; text-align: center; }
       .status-line { min-height: 1.2em; font-size: 0.85rem; color: var(--text-sub); }
       .status-line.err { color: #dc2626; }
+      #status:not(:empty) { position: sticky; top: 8px; z-index: 5; background: var(--card-bg, #fff); border: 1px solid var(--border-color); border-radius: 6px; padding: 8px 12px; }
       dialog { border: 1px solid var(--border-color); border-radius: 8px; padding: 20px; min-width: 380px; max-width: min(640px, 92vw); max-height: 88vh; overflow: auto; margin: auto; background: var(--card-bg); color: var(--text-main); }
       dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
       dialog label { display: block; font-size: 0.8rem; font-weight: 600; margin: 10px 0 4px; }
@@ -77,6 +78,7 @@
           <option value="zh">中文</option>
           <option value="es">ES</option>
         </select>
+        <button type="button" class="lang-btn" id="guide-open" title="새 창에서 열기" data-i18n hidden>사용자 가이드</button>
         <div class="ep-tools" data-ax-tools></div>
       </div>
     </header>

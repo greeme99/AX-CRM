@@ -1,0 +1,83 @@
+/* AX-CRM 사용자 가이드 전체 화면 배치(AX-CAD 플레이북 벤치마크). */
+.g-page { margin: 0; min-height: 100vh; background: var(--bg-body, #f5f6f8); }
+.g-header { height: 60px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; }
+.g-tabs { display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 0 16px; background: #1b2a57; }
+.g-tabs > a { color: #e2e8f0; text-decoration: none; font-size: 0.9rem; font-weight: 700; padding: 7px 14px; border-radius: 8px; }
+.g-tabs > a[aria-current="page"] { background: #1976d2; color: #fff; }
+.g-tabs > a.g-return { margin-left: auto; border: 1px solid #3b4f87; }
+.g-tabs > a.g-return:hover { background: #233770; }
+.g-gate { max-width: 420px; margin: 80px auto; text-align: center; }
+.g-layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); align-items: start; }
+.g-layout[hidden] { display: none; }
+.g-side { position: sticky; top: 0; height: 100vh; overflow-y: auto; overflow-x: hidden; box-sizing: border-box; padding: 14px 10px; background: var(--card-bg, #fff); border-right: 1px solid var(--border-color); font-size: 0.84rem; }
+.g-back { display: inline-block; margin: 0 8px 12px; color: var(--text-sub); text-decoration: none; font-size: 0.8rem; }
+.g-side h2 { margin: 0 8px 8px; font-size: 0.8rem; }
+.g-item { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: inherit; padding: 7px 10px; border-radius: 8px; cursor: pointer; font: inherit; }
+.g-item:hover { background: var(--primary-soft, #f1f5f9); }
+.g-item[aria-current="true"] { background: var(--primary-soft, #eef2ff); color: #1d4ed8; font-weight: 700; }
+.g-item small { display: block; color: var(--text-sub); font-weight: 400; }
+.g-code { display: flex; justify-content: space-between; font-family: system-ui, sans-serif; font-size: 0.76rem; }
+.g-chapters { margin: 4px 0 10px 8px; padding-left: 8px; border-left: 2px solid var(--border-color); }
+.g-chips { display: flex; gap: 4px; flex-wrap: wrap; padding: 0 10px 6px; }
+.g-chip { border: 1px solid var(--border-color); background: var(--card-bg, #fff); color: var(--text-sub); border-radius: 5px; padding: 1px 7px; font: 0.74rem system-ui, sans-serif; cursor: pointer; }
+.g-main { padding: 28px 32px 80px; font-size: 0.86rem; min-width: 0; }
+.g-main h1 { margin: 0 0 14px; font-size: 1.7rem; }
+.g-lead { color: var(--text-sub); margin: 0 0 18px; }
+.g-card { background: var(--card-bg, #fff); border: 1px solid var(--border-color); border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; scroll-margin-top: 12px; }
+.g-main section { scroll-margin-top: 12px; }
+.g-progress { background: var(--primary-soft, #f3f4f6); border: 1px solid var(--border-color); border-radius: 10px; padding: 14px; }
+.g-progress-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.g-progress table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.g-progress th, .g-progress td { text-align: left; padding: 7px 4px; border-bottom: 1px solid var(--border-color); font-weight: 400; }
+.g-progress th { color: var(--text-sub); font-size: 0.76rem; }
+.g-flow { display: flex; align-items: stretch; gap: 10px; flex-wrap: wrap; margin: 10px 0 14px; }
+.g-flow > span { align-self: center; color: var(--text-sub); }
+.g-node { width: 260px; text-align: left; border: 1px solid var(--border-color); border-radius: 10px; background: var(--card-bg, #fff); color: inherit; padding: 10px 12px; cursor: pointer; font: inherit; }
+.g-node:hover { border-color: #1976d2; }
+.g-node .g-code { margin-bottom: 4px; color: var(--text-sub); }
+.g-bar { display: inline-block; width: 140px; height: 7px; background: #e2e8f0; border-radius: 99px; overflow: hidden; vertical-align: middle; margin-right: 6px; }
+.g-bar span { display: block; height: 100%; background: #0f766e; }
+.g-links { display: flex; gap: 6px; flex-wrap: wrap; }
+.g-check { list-style: none; padding-left: 0; }
+.g-check li { margin: 6px 0; }
+.g-state { float: right; font-weight: 400; color: var(--text-sub); }
+.g-status { padding: 1px 8px; border-radius: 99px; }
+.g-ok { background: #d1fae5; color: #065f46; }
+.g-fix { background: #dbeafe; color: #1e40af; }
+.g-no { background: #fef3c7; color: #92400e; }
+.g-main dt { font-weight: 700; }
+.g-main dd { margin: 0 0 4px 12px; color: var(--text-sub); }
+/* 가독성: 본문 16px·줄간격 1.75, 작은 글씨도 13px 이상. */
+.g-main { font-size: 1rem; line-height: 1.75; word-break: keep-all; }
+.g-main h1 { font-size: 2rem; line-height: 1.35; margin: 0 0 18px; }
+.g-main h2 { font-size: 1.45rem; line-height: 1.45; margin: 10px 0 12px; }
+.g-main h3 { font-size: 1.18rem; line-height: 1.55; margin: 8px 0 12px; }
+.g-main h4 { font-size: 1.02rem; line-height: 1.5; margin: 22px 0 8px; }
+.g-main p { margin: 0 0 12px; }
+.g-main ol, .g-main ul { margin: 6px 0 14px; padding-left: 24px; }
+.g-main .g-check { padding-left: 0; }
+.g-main li { margin: 8px 0; }
+.g-main dt { margin-top: 8px; }
+.g-main dd { margin: 2px 0 8px 14px; }
+.g-main code { font: 600 0.92rem system-ui, sans-serif; color: var(--text-sub); }
+.g-main summary { padding: 6px 0; cursor: pointer; }
+.g-main .btn { font-size: 0.9rem; line-height: 1.5; }
+.g-main .status-line { font-size: 0.9rem; }
+.g-main .g-card { padding: 24px 28px; margin-bottom: 20px; }
+.g-main section { margin-bottom: 28px; }
+.g-main section.g-card { margin-bottom: 20px; }
+.g-main .g-progress { padding: 18px 20px; margin-top: 6px; }
+.g-main .g-progress th { font-size: 0.88rem; }
+.g-main .g-progress th, .g-main .g-progress td { padding: 11px 6px; }
+.g-main .g-node { width: 300px; padding: 14px 16px; line-height: 1.65; }
+.g-main .g-state { font-size: 0.95rem; }
+.g-side { font-size: 0.95rem; line-height: 1.65; }
+.g-side h2 { font-size: 0.92rem; }
+.g-side .g-item { padding: 9px 10px; word-break: keep-all; }
+.g-side .g-item small { font-size: 0.84rem; margin-top: 2px; }
+.g-side .g-code, .g-back { font-size: 0.86rem; }
+.g-chip { font-size: 0.84rem; padding: 3px 9px; }
+.g-node .g-code { font-size: 0.86rem; }
+@media (max-width: 900px) { .g-layout { grid-template-columns: 1fr; } .g-side { position: static; height: auto; } .g-main { padding: 16px; } }
+html.ax-dark { --bg-body: #0f1117; --card-bg: #1a1d27; --primary-soft: #22263a; --border-color: #2e3352; --text-main: #e2e6f0; --text-sub: #9aa3b8; }
+html.ax-dark body { color: var(--text-main); }

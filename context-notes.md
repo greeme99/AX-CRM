@@ -287,3 +287,10 @@
 - **고객 클레임·QMS 이관**: `POST /api/v1/customer-claims/:id/triage`(분류 전이), `GET /api/v1/customer-claims/summary`(상태별 요약) 추가 및 포털 KPI·분류 버튼 반영.
 - **영업 분석·통합 대시보드**: `GET /api/v1/dashboards/executive`(활성 장기 공급 계약·결재 대기 품의·AI 제안·활성 자동 배정 규칙 집계), 포털 통합 KPI·CSV 내보내기 추가.
 - 검증: `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 43/43 통과, 격리 PostgreSQL + 임시 JWKS E2E `RESULT pass=234 fail=0` 통과.
+
+## 2027-01-01 사용자 가이드 3탭 (STD-UI-10)
+
+- 포털이 정적 HTML이라 React 컴포넌트 대신 `portal/crm-guide.js`(창)·`crm-guide-data.js`(내용)로 구현했다.
+- 진도 API `GET·PATCH /api/v1/me/playbook-progress`, 테이블 `crm.playbook_progress`.
+- `sales_forecasts.item_id`·공급계약 품목은 `item_projections.id` 값이다. SCM 발행 payload 에 내부 키가 실리는지 확인이 필요하다.
+- 작성자가 자기 영업일보를 검토하고 자기 품의를 승인할 수 있다. 직무분리 여부는 미결정이다.
