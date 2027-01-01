@@ -51,6 +51,43 @@
       #guide-open svg { width: 14px; height: 14px; }
       @media (max-width: 1279px) { #guide-open span { display: none; } }
       .lang-btn { padding: 4px 10px; font-size: 0.76rem; font-weight: 700; border: 1px solid #475569; background: transparent; color: #e2e8f0; border-radius: 6px; cursor: pointer; }
+      .dash-root { display: flex; flex-direction: column; gap: 18px; }
+      .dash-lifecycle { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--card-bg); }
+      .dash-step { display: flex; flex-direction: column; align-items: center; padding: 6px 14px; border-radius: 8px; font-size: 0.8rem; background: var(--primary-soft, #f1f5f9); border: 1px solid var(--border-color); }
+      .dash-step span { font-size: 0.7rem; color: var(--text-sub); }
+      .dash-step.s0 { border-top: 3px solid #3b82f6; }
+      .dash-step.s1 { border-top: 3px solid #10b981; }
+      .dash-step.s2 { border-top: 3px solid #f59e0b; }
+      .dash-step.s3 { border-top: 3px solid #8b5cf6; }
+      .dash-step.s4 { border-top: 3px solid #06b6d4; }
+      .dash-arrow { color: var(--text-sub); font-weight: 700; }
+      .dash-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+      .dash-kpi { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; border-left: 4px solid #3b82f6; }
+      .dash-kpi.teal { border-left-color: #10b981; }
+      .dash-kpi.purple { border-left-color: #8b5cf6; }
+      .dash-kpi.amber { border-left-color: #f59e0b; }
+      .dash-kpi-label { font-size: 0.78rem; color: var(--text-sub); font-weight: 600; }
+      .dash-kpi-val { font-size: 1.55rem; font-weight: 800; line-height: 1.15; }
+      .dash-kpi-sub { font-size: 0.76rem; color: var(--text-sub); }
+      .dash-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .dash-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+      .dash-grid-1-2 { display: grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 16px; }
+      .dash-chart-box { display: flex; flex-direction: column; align-items: center; }
+      .dash-svg { width: 100%; max-height: 230px; }
+      .dash-donut-wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 16px; }
+      .dash-donut-svg { width: 150px; height: 150px; }
+      .dash-legend { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: 0.8rem; }
+      .dash-legend li { display: flex; align-items: center; gap: 6px; }
+      .dash-legend strong { margin-left: auto; padding-left: 8px; }
+      .dash-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+      .dash-inline-legend { display: flex; gap: 14px; font-size: 0.76rem; color: var(--text-sub); }
+      .dash-inline-legend i { margin-right: 4px; vertical-align: middle; }
+      .dash-gauge-wrap { display: flex; justify-content: center; padding: 8px 0; }
+      .dash-gauge-svg { width: 100%; max-width: 220px; }
+      .dash-seg { display: flex; gap: 2px; min-width: 110px; }
+      .dash-seg span { width: 4px; height: 14px; border-radius: 1px; background: var(--border-color); }
+      .dash-seg span.on { background: #f97316; }
+      @media (max-width: 960px) { .dash-grid-2, .dash-grid-3, .dash-grid-1-2 { grid-template-columns: 1fr; } }
       .ep-table-wrap { overflow-x: auto; max-width: 100%; }
       @media (max-width: 900px) {
         .ep-layout-split { grid-template-columns: 1fr !important; }
@@ -96,6 +133,8 @@
       <a class="home-link" href="http://localhost:3010/" title="AX-EP 홈" aria-label="AX-EP 홈">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg>
       </a>
+      <button type="button" class="tab-btn" data-tab="dashboard" data-i18n>CRM 대시보드</button>
+      <button type="button" class="tab-btn" data-tab="prm-dashboard" data-i18n>PRM 대시보드</button>
       <button type="button" class="tab-btn" data-tab="leads" data-i18n>Lead</button>
       <button type="button" class="tab-btn" data-tab="opportunities" data-i18n>Opportunity</button>
       <button type="button" class="tab-btn" data-tab="forecasts" data-i18n>물량 전망</button>
@@ -123,6 +162,9 @@
             <small>Lead to Cash · Service to Resolution</small>
           </div>
           <div class="sidebar-nav">
+            <div class="nav-group-title" data-i18n>대시보드</div>
+            <button type="button" data-tab="dashboard" data-i18n>CRM 대시보드</button>
+            <button type="button" data-tab="prm-dashboard" data-i18n>PRM 대시보드</button>
             <div class="nav-group-title" data-i18n>영업</div>
             <button type="button" data-tab="leads" data-i18n>Lead 관리</button>
             <button type="button" data-tab="opportunities" data-i18n>Opportunity 파이프라인</button>
@@ -142,6 +184,8 @@
 
         <section class="ep-content">
           <p class="status-line" id="status" role="status"></p>
+          <div id="tab-dashboard" class="tab-pane"></div>
+          <div id="tab-prm-dashboard" class="tab-pane"></div>
           <div id="tab-leads" class="tab-pane"></div>
           <div id="tab-opportunities" class="tab-pane"></div>
           <div id="tab-forecasts" class="tab-pane"></div>

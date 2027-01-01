@@ -286,5 +286,11 @@ check "claim summary" "$(call rep GET /customer-claims/summary)" 200
 check "claim summary triaged" "$(j "d['triagedCount'] >= 1")" True
 check "executive dashboard" "$(call rep GET /dashboards/executive)" 200
 check "executive has keys" "$(j "all(k in d for k in ('activeAgreements','pendingApprovals','proposedInsights','activeRoutingRules'))")" True
+# CRM / PRM 대시보드 통합 집계 API
+check "crm dashboard" "$(call rep GET /dashboards/crm-overview)" 200
+check "crm dashboard keys" "$(j "all(k in d for k in ('kpis','leadFunnel','leadSources','pipelineStages','forecastTrend','teamPerformance','recentLeads','recentOpportunities','recentActivities'))")" True
+check "prm dashboard" "$(call pmgr GET /dashboards/prm-overview)" 200
+check "prm dashboard keys" "$(j "all(k in d for k in ('kpis','dealFunnel','assignments','quotes','mdf','partnerBoard','recentDeals','recentRebates'))")" True
+check "prm dashboard partner" "$(call p1 GET /dashboards/prm-overview)" 200
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]
