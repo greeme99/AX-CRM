@@ -324,3 +324,59 @@ pub async fn reject_insight(State(a): State<App>, actor: Actor, Path(id): Path<U
     decide(a, actor, id, h, "REJECTED", Some(d.reason)).await
 }
 
+/// 실시간 CRM 데이터(장기 정체 기회, SLA 초과 서비스 요청, 고액 협상 단계 기회)를 분석해 Human-in-the-loop 제안을 생성한다.
+pub async fn generate_insights(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+    actor.require(&["crm:sales-representative", "crm:sales-manager", "crm:admin"])?;
+    let mut created: i64 = 0;
+
+    // 1. 14일 이상 업데이트 없는 진행 중 기회
+    let stale: Vec<(Uuid, String)> = sqlx::query_as(
+        "select id, name from crm.opportunities where company_code=$1 and status='OPEN' and updated_at < now() - interval '14 days' \
+         and not exists (select 1 from crm.insights i where i.company_code=$1 and i.subject_id=opportunities.id and i.status='PROPOSED' and i.insight_type='NEXT_ACTION') limit 10",
+    )
+    .bind(&actor.company_code)
+    .fetch_all(&a.pool)
+    .await?;
+    for (id, name) in stale {
+        let content = format!("[장기 정체] Opportunity '{name}'가 14일 이상 갱신되지 않았습니다. 고객 접촉 또는 단계 점검이 필요합니다.");
+        sqlx::query("insert into crm.insights(id,company_code,insight_type,subject_type,subject_id,input_references,content,confidence,model_version) values($1,$2,'NEXT_ACTION','Opportunity',$3,$4,$5,0.8200,'crm-rule-engine-v1')")
+            .bind(new_id()).bind(&actor.company_code).bind(id).bind(json!({"rule":"stale-opp-14d"})).bind(content)
+            .execute(&a.pool).await?;
+        created += 1;
+    }
+
+    // 2. SLA 해결 기한 초과 서비스 요청
+    let overdue: Vec<(Uuid, String)> = sqlx::query_as(
+        "select id, title from crm.service_requests where company_code=$1 and status not in ('RESOLVED','CLOSED') and resolution_due_at < now() \
+         and not exists (select 1 from crm.insights i where i.company_code=$1 and i.subject_id=service_requests.id and i.status='PROPOSED' and i.insight_type='NEXT_ACTION') limit 10",
+    )
+    .bind(&actor.company_code)
+    .fetch_all(&a.pool)
+    .await?;
+    for (id, title) in overdue {
+        let content = format!("[SLA 초과] 서비스 요청 '{title}'의 해결 기한이 경과했습니다. 우선 배정 및 고객 안내가 필요합니다.");
+        sqlx::query("insert into crm.insights(id,company_code,insight_type,subject_type,subject_id,input_references,content,confidence,model_version) values($1,$2,'NEXT_ACTION','ServiceRequest',$3,$4,$5,0.9500,'crm-rule-engine-v1')")
+            .bind(new_id()).bind(&actor.company_code).bind(id).bind(json!({"rule":"sla-overdue"})).bind(content)
+            .execute(&a.pool).await?;
+        created += 1;
+    }
+
+    // 3. 협상 단계(NEGOTIATION) 기회
+    let neg: Vec<(Uuid, String)> = sqlx::query_as(
+        "select id, name from crm.opportunities where company_code=$1 and stage='NEGOTIATION' and status='OPEN' \
+         and not exists (select 1 from crm.insights i where i.company_code=$1 and i.subject_id=opportunities.id and i.status='PROPOSED' and i.insight_type='INTERACTION_SUMMARY') limit 10",
+    )
+    .bind(&actor.company_code)
+    .fetch_all(&a.pool)
+    .await?;
+    for (id, name) in neg {
+        let content = format!("[수주 임박] Opportunity '{name}'가 협상 단계입니다. 최종 견적·조건 확인 후 수주(WON) 전환 및 ERP 인계를 준비하세요.");
+        sqlx::query("insert into crm.insights(id,company_code,insight_type,subject_type,subject_id,input_references,content,confidence,model_version) values($1,$2,'INTERACTION_SUMMARY','Opportunity',$3,$4,$5,0.7800,'crm-rule-engine-v1')")
+            .bind(new_id()).bind(&actor.company_code).bind(id).bind(json!({"rule":"negotiation-followup"})).bind(content)
+            .execute(&a.pool).await?;
+        created += 1;
+    }
+
+    out(StatusCode::OK, json!({ "generatedCount": created, "engine": "crm-rule-engine-v1" }))
+}
+

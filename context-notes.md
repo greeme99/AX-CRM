@@ -271,3 +271,12 @@
 - **파트너 MDF(PRM Phase 4)**: `crm.partner_mdf_requests`·`/api/v1/partner/mdf-requests`(FX 환율 고정·제출·승인/반려·증적 제출·종결, 회계·지급은 ERP 경계 유지)를 추가했다.
 - **포털 UI/UX**: 다국어(`portal/i18n.js`, KO/EN 전환), Opportunity 칸반 보드·파이프라인 필터, 영업일보 탭, MDF 패널, 한국형 견적서 인쇄 미리보기(`@media print`), Account 360 하위 계층 트리, Forecast 수주·출하 달성률 바, 좁은 창 반응형 레이아웃·대화상자 중앙 정렬을 반영했다.
 - 검증: `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 43/43 통과, 격리 PostgreSQL + 임시 JWKS E2E `RESULT pass=205 fail=0` 통과.
+
+## 2027-01-01 벤치마킹 10점 환산 보완 (v0.3.0)
+
+- **장기 공급 계약(Sales Agreements)**: `crm.sales_agreements`·`src/agreement.rs`(`/api/v1/sales-agreements`, 활성화/종결, `variance` 달성률 조회, FX 환율 고정).
+- **파트너 등급/목표 & 리베이트 Projection**: `crm.partner_profiles`·`crm.partner_rebate_projections`·`src/partner_ext.rs`(`GET/PUT /partner/profiles`, `GET /partner/rebates`, `POST /partner/rebates/sync` 관리자 전용).
+- **범용 품의·샘플·승인원**: `crm.approval_requests`·`src/approval.rs`(`GET/POST /approvals`, `submit`, `review`).
+- **AI 인사이트 룰 엔진**: `POST /api/v1/insights/generate`(14일 이상 정체 기회, SLA 초과 요청, 협상 단계 기회 분석 → Human-in-the-loop 제안 생성).
+- **포털 UX**: HTML5 드래그앤드롭 칸반, 4개 국어(KO/EN/ZH/ES) 선택기(`portal/i18n.js`), 견적서 인쇄(정식 번호·공급가액·VAT 10%·합계), Sales Agreement 달성률, 품의·승인원, 파트너 등급/리베이트 카드 반영.
+- 검증: `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 43/43 통과, 격리 PostgreSQL + 임시 JWKS E2E `RESULT pass=223 fail=0` 통과.

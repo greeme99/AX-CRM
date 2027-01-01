@@ -1,5 +1,7 @@
 // AX-CRM Rust 서비스 진입점: 설정, 스키마 마이그레이션, API(4060)·포털(3003) 라우팅을 구성한다.
 mod account;
+mod agreement;
+mod approval;
 mod auth;
 mod daily_report;
 mod db;
@@ -8,6 +10,7 @@ mod fx;
 mod idempotency;
 mod integration;
 mod mdf;
+mod partner_ext;
 mod policy;
 mod prm;
 mod problem;
@@ -232,8 +235,33 @@ fn api(app: App) -> Router {
         .route("/customer-claims/:id/refer-to-qms", post(v::refer_claim))
         .route("/customer-claims/:id/close", post(v::close_claim))
         .route("/insights", get(v::list_insights))
+        .route("/insights/generate", post(v::generate_insights))
         .route("/insights/:id/accept", post(v::accept_insight))
         .route("/insights/:id/reject", post(v::reject_insight))
+        .route(
+            "/sales-agreements",
+            get(agreement::list_agreements).post(agreement::create_agreement),
+        )
+        .route(
+            "/sales-agreements/:id/variance",
+            get(agreement::agreement_variance),
+        )
+        .route(
+            "/sales-agreements/:id/:action",
+            post(agreement::transition_agreement),
+        )
+        .route(
+            "/approvals",
+            get(approval::list_approvals).post(approval::create_approval),
+        )
+        .route("/approvals/:id/submit", post(approval::submit_approval))
+        .route("/approvals/:id/review", post(approval::review_approval))
+        .route(
+            "/partner/profiles",
+            get(partner_ext::list_profiles).put(partner_ext::upsert_profile),
+        )
+        .route("/partner/rebates", get(partner_ext::list_rebates))
+        .route("/partner/rebates/sync", post(partner_ext::sync_rebate))
         .route(
             "/partner/deal-registrations",
             get(prm::list).post(prm::create),

@@ -252,5 +252,27 @@ check "mdf approve" "$(call pmgr POST /partner/mdf-requests/$MDF/review $MV '{"d
 check "mdf claim" "$(call p1 POST /partner/mdf-requests/$MDF/claim $MV '{"actualSpendAmount":"95","evidenceNote":"영수증 첨부 완료"}')" 200; MV=$(j "d['version']")
 check "mdf close" "$(call pmgr POST /partner/mdf-requests/$MDF/close $MV)" 200
 check "mdf closed" "$(j "d['status']")" "CLOSED"
+# 장기 공급 계약 (Salesforce Mfg Cloud)
+check "agreement create" "$(call rep POST /sales-agreements '' '{"agreementNo":"SA-2027-001","erpCustomerId":"'$CUST'","salesOrgCode":"KR01","title":"2027 Battery Supply","startDate":"2027-01-01","endDate":"2027-12-31","targetQuantity":"1000","uom":"EA","currency":"KRW","targetAmount":"50000000"}')" 201; AG=$(j "d['id']"); AGV=$(j "d['version']")
+check "agreement dup 409" "$(call rep POST /sales-agreements '' '{"agreementNo":"SA-2027-001","erpCustomerId":"'$CUST'","salesOrgCode":"KR01","title":"Dup","startDate":"2027-01-01","endDate":"2027-12-31","targetQuantity":"100","uom":"EA","currency":"KRW"}')" 409
+check "agreement activate" "$(call pmgr POST /sales-agreements/$AG/activate $AGV)" 200; AGV=$(j "d['version']")
+check "agreement variance" "$(call rep GET /sales-agreements/$AG/variance)" 200
+check "agreement close" "$(call pmgr POST /sales-agreements/$AG/close $AGV)" 200
+# 파트너 등급·목표 & 리베이트 읽기 Projection (PRM Phase 4)
+check "profile upsert" "$(call pmgr PUT /partner/profiles '' '{"partnerUserId":"p1","tier":"GOLD","fiscalYear":2027,"annualQuotaKrw":"200000000","regionCode":"KR"}')" 200
+check "profile list partner" "$(call p1 GET /partner/profiles)" 200
+check "profile tier gold" "$(j "[i['tier'] for i in d['items'] if i['partnerUserId']=='p1'][0]")" "GOLD"
+check "rebate sync non-admin 403" "$(call pmgr POST /partner/rebates/sync '' '{"partnerUserId":"p1","period":"2027-Q1","currency":"KRW","qualifyingSalesAmount":"10000000","rebateRatePct":"2.5","rebateAmount":"250000","payoutStatus":"CALCULATED"}')" 403
+check "rebate sync admin" "$(call admin POST /partner/rebates/sync '' '{"partnerUserId":"p1","period":"2027-Q1","currency":"KRW","qualifyingSalesAmount":"10000000","rebateRatePct":"2.5","rebateAmount":"250000","erpVoucherNo":"V-2027-01","payoutStatus":"PAID"}')" 200
+check "rebate list partner" "$(call p1 GET /partner/rebates)" 200
+check "rebate voucher" "$(j "d['items'][0]['erpVoucherNo']")" "V-2027-01"
+# 한국형 범용 품의·샘플·승인원 (세일즈포인트)
+check "approval create" "$(call rep POST /approvals '' '{"category":"SAMPLE","title":"샘플 무상 제공 품의","body":"테스트 샘플 5EA 지원","salesOrgCode":"KR01","requestedAmount":"50000","currency":"KRW"}')" 201; AP=$(j "d['id']"); APV=$(j "d['version']")
+check "approval submit" "$(call rep POST /approvals/$AP/submit $APV)" 200; APV=$(j "d['version']")
+check "approval approve" "$(call pmgr POST /approvals/$AP/review $APV '{"decision":"APPROVE","comment":"승인 완료"}')" 200
+check "approval status approved" "$(j "d['status']")" "APPROVED"
+# AI 룰 엔진 인사이트 자동 생성 (Human-in-the-loop)
+check "insights generate" "$(call rep POST /insights/generate)" 200
+check "insights generate engine" "$(j "d['engine']")" "crm-rule-engine-v1"
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

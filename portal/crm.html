@@ -25,9 +25,11 @@
       dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 16px 0 0; }
       .timeline li { margin: 6px 0; font-size: 0.85rem; }
       .kanban-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; align-items: start; }
-      .kanban-col { background: var(--primary-soft, #f1f5f9); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 120px; }
+      .kanban-col { background: var(--primary-soft, #f1f5f9); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 120px; transition: border-color 0.15s, background 0.15s; }
+      .kanban-col.drag-over { border-color: #0f766e; border-style: dashed; background: rgba(15, 118, 110, 0.08); }
       .kanban-col h4 { margin: 0 0 4px; font-size: 0.82rem; display: flex; justify-content: space-between; align-items: center; }
-      .kanban-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 10px; font-size: 0.82rem; display: flex; flex-direction: column; gap: 6px; }
+      .kanban-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 10px; font-size: 0.82rem; display: flex; flex-direction: column; gap: 6px; cursor: grab; }
+      .kanban-card:active { cursor: grabbing; opacity: 0.7; }
       .kanban-card strong { font-size: 0.88rem; }
       .kanban-meta { color: var(--text-sub); font-size: 0.76rem; }
       .mini-bar { width: 110px; height: 8px; background: #e2e8f0; border-radius: 99px; overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 6px; }
@@ -69,7 +71,12 @@
         <span style="font-size: 0.78rem; color: #94a3b8; border-left: 1px solid #334155; padding-left: 12px;">고객관계·영업·서비스 통합 관리</span>
       </div>
       <div style="display: flex; align-items: center; gap: 8px;">
-        <button type="button" class="lang-btn" id="lang-toggle" title="언어 전환 (KO/EN)">EN</button>
+        <select class="lang-btn" id="lang-select" aria-label="언어 선택" style="background:#0f172a;color:#e2e8f0">
+          <option value="ko">KO</option>
+          <option value="en">EN</option>
+          <option value="zh">中文</option>
+          <option value="es">ES</option>
+        </select>
         <div class="ep-tools" data-ax-tools></div>
       </div>
     </header>
