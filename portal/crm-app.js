@@ -782,6 +782,7 @@ try {
     setInterval(refreshNotifications, 60_000);
   } else {
     $('#gate').hidden = false;
+    await login(); // SSO 세션이 없으면 로그인 화면으로 바로 이동한다
   }
 } catch (err) {
   $('#gate').hidden = false;
