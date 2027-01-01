@@ -12,6 +12,7 @@ mod integration;
 mod mdf;
 mod partner_ext;
 mod policy;
+mod playbook;
 mod prm;
 mod problem;
 mod routing;
@@ -202,6 +203,7 @@ fn api(app: App) -> Router {
         .route("/opportunities/:id/stage", post(s::change_stage))
         .route("/opportunities/:id/handoff", post(s::request_handoff))
         .route("/pipelines", get(s::list_pipelines))
+        .route("/me/playbook-progress", get(playbook::get).patch(playbook::patch))
         .route("/dashboards/pipeline", get(s::pipeline_dashboard))
         .route("/dashboards/executive", get(v::executive_summary))
         .route("/contacts", get(s::list_contacts).post(s::create_contact))
