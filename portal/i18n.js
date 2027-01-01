@@ -6,8 +6,7 @@ const DICT = {
   en: {
     'Lead': 'Lead',
     '대시보드': 'Dashboard',
-    'CRM 대시보드': 'CRM Dashboard',
-    'PRM 대시보드': 'PRM Dashboard',
+    '통합 대시보드': 'Unified Dashboard',
     'Opportunity': 'Opportunity',
     '물량 전망': 'Forecast',
     '고객 정보': 'Contacts',
@@ -43,8 +42,7 @@ const DICT = {
   zh: {
     'Lead': '潜在客户',
     '대시보드': '仪表盘',
-    'CRM 대시보드': 'CRM 仪表盘',
-    'PRM 대시보드': 'PRM 仪表盘',
+    '통합 대시보드': '综合仪表盘',
     'Opportunity': '商机',
     '물량 전망': '销量预测',
     '고객 정보': '客户信息',
@@ -80,8 +78,7 @@ const DICT = {
   es: {
     'Lead': 'Prospectos',
     '대시보드': 'Panel',
-    'CRM 대시보드': 'Panel CRM',
-    'PRM 대시보드': 'Panel PRM',
+    '통합 대시보드': 'Panel Integrado',
     'Opportunity': 'Oportunidades',
     '물량 전망': 'Pronóstico',
     '고객 정보': 'Contactos',

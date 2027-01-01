@@ -265,3 +265,30 @@ export async function drawPrmDashboard(api, { el, card, pill }) {
     card('파트너 등급 · 연간 목표 (Partner Leaderboard)', boardBody),
     el('div', { class: 'dash-grid-2' }, recentDeals, recentRebates));
 }
+
+let activeDashMode = null;
+
+/** 단일 대시보드 화면 안에서 CRM / PRM 서브 탭을 전환한다. */
+export async function drawCombinedDashboard(api, helpers, defaultMode = 'crm') {
+  const { el } = helpers;
+  if (!activeDashMode) activeDashMode = defaultMode;
+  const content = el('div', { class: 'dash-root' });
+  const crmBtn = el('button', { type: 'button', class: `dash-tab-btn${activeDashMode === 'crm' ? ' active' : ''}` }, 'CRM 대시보드');
+  const prmBtn = el('button', { type: 'button', class: `dash-tab-btn${activeDashMode === 'prm' ? ' active' : ''}` }, 'PRM 대시보드');
+
+  const load = async (mode) => {
+    activeDashMode = mode;
+    crmBtn.classList.toggle('active', mode === 'crm');
+    prmBtn.classList.toggle('active', mode === 'prm');
+    content.replaceChildren(el('p', { class: 'status-line' }, '로딩 중...'));
+    const view = mode === 'prm' ? await drawPrmDashboard(api, helpers) : await drawCrmDashboard(api, helpers);
+    content.replaceChildren(view);
+  };
+
+  crmBtn.addEventListener('click', () => load('crm'));
+  prmBtn.addEventListener('click', () => load('prm'));
+
+  const switcher = el('div', { class: 'dash-tabs', role: 'tablist', 'aria-label': '대시보드 구분' }, crmBtn, prmBtn);
+  await load(activeDashMode);
+  return el('div', { class: 'dash-root' }, switcher, content);
+}

@@ -87,6 +87,9 @@
       .dash-seg { display: flex; gap: 2px; min-width: 110px; }
       .dash-seg span { width: 4px; height: 14px; border-radius: 1px; background: var(--border-color); }
       .dash-seg span.on { background: #f97316; }
+      .dash-tabs { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--primary-soft, #f1f5f9); width: fit-content; }
+      .dash-tab-btn { border: none; background: transparent; color: var(--text-sub); padding: 7px 18px; border-radius: 7px; font-size: 0.86rem; font-weight: 700; cursor: pointer; }
+      .dash-tab-btn.active { background: var(--card-bg); color: var(--text-main); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
       @media (max-width: 960px) { .dash-grid-2, .dash-grid-3, .dash-grid-1-2 { grid-template-columns: 1fr; } }
       .ep-table-wrap { overflow-x: auto; max-width: 100%; }
       @media (max-width: 900px) {
@@ -133,8 +136,7 @@
       <a class="home-link" href="http://localhost:3010/" title="AX-EP 홈" aria-label="AX-EP 홈">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg>
       </a>
-      <button type="button" class="tab-btn" data-tab="dashboard" data-i18n>CRM 대시보드</button>
-      <button type="button" class="tab-btn" data-tab="prm-dashboard" data-i18n>PRM 대시보드</button>
+      <button type="button" class="tab-btn" data-tab="dashboard" data-i18n>대시보드</button>
       <button type="button" class="tab-btn" data-tab="leads" data-i18n>Lead</button>
       <button type="button" class="tab-btn" data-tab="opportunities" data-i18n>Opportunity</button>
       <button type="button" class="tab-btn" data-tab="forecasts" data-i18n>물량 전망</button>
@@ -163,8 +165,7 @@
           </div>
           <div class="sidebar-nav">
             <div class="nav-group-title" data-i18n>대시보드</div>
-            <button type="button" data-tab="dashboard" data-i18n>CRM 대시보드</button>
-            <button type="button" data-tab="prm-dashboard" data-i18n>PRM 대시보드</button>
+            <button type="button" data-tab="dashboard" data-i18n>통합 대시보드</button>
             <div class="nav-group-title" data-i18n>영업</div>
             <button type="button" data-tab="leads" data-i18n>Lead 관리</button>
             <button type="button" data-tab="opportunities" data-i18n>Opportunity 파이프라인</button>
@@ -185,7 +186,6 @@
         <section class="ep-content">
           <p class="status-line" id="status" role="status"></p>
           <div id="tab-dashboard" class="tab-pane"></div>
-          <div id="tab-prm-dashboard" class="tab-pane"></div>
           <div id="tab-leads" class="tab-pane"></div>
           <div id="tab-opportunities" class="tab-pane"></div>
           <div id="tab-forecasts" class="tab-pane"></div>

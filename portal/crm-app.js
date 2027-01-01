@@ -1,7 +1,7 @@
 // AX-CRM 포털 업무 화면 로직: 6개 메뉴의 목록·등록·상태 전이를 CRM API로 처리한다.
 import { api, login, start } from './crm-sso.js';
 import { applyStaticI18n, getLang, setLang, t } from './i18n.js';
-import { drawCrmDashboard, drawPrmDashboard } from './dashboards.js';
+import { drawCombinedDashboard } from './dashboards.js';
 
 const $ = (sel) => document.querySelector(sel);
 const statusEl = $('#status');
@@ -130,8 +130,7 @@ const fxHint = (request) => request.catch((err) => {
 });
 
 const views = {
-  dashboard: { menu: 'CRM 대시보드', draw: () => drawCrmDashboard(api, { el, card, pill, fmt }) },
-  'prm-dashboard': { menu: 'PRM 대시보드', draw: () => drawPrmDashboard(api, { el, card, pill, fmt }) },
+  dashboard: { menu: '대시보드', draw: () => drawCombinedDashboard(api, { el, card, pill, fmt }, isPartnerOnly() ? 'prm' : 'crm') },
   leads: { menu: 'Lead', async draw() {
     const [page, rulesPage] = await Promise.all([
       api('/leads?size=100'),
@@ -780,7 +779,7 @@ try {
   if (user) {
     $('#app').hidden = false;
     $('#guide-open').hidden = false;
-    await show(location.hash.slice(1) || (isPartnerOnly() ? 'prm-dashboard' : 'dashboard'), false);
+    await show(location.hash.slice(1) || 'dashboard', false);
     refreshNotifications();
     setInterval(refreshNotifications, 60_000);
   } else {
