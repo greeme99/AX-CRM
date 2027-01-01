@@ -18,29 +18,6 @@
       .gate { max-width: 420px; margin: 80px auto; text-align: center; }
       .status-line { min-height: 1.2em; font-size: 0.85rem; color: var(--text-sub); }
       .status-line.err { color: #dc2626; }
-      #guide-dialog { width: min(760px, 94vw); max-width: 94vw; height: 85vh; padding: 0; overflow: hidden; }
-      #guide-dialog[open] { display: flex; flex-direction: column; }
-      #guide-dialog.wide { width: min(1150px, 96vw); max-width: 96vw; }
-      #guide-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; background: #111b3d; color: #fff; }
-      #guide-tabs { display: flex; gap: 4px; padding: 8px 16px 0; border-bottom: 1px solid var(--border-color); }
-      #guide-tabs button { border: 0; background: transparent; color: var(--text-sub); padding: 8px 14px; font-weight: 700; cursor: pointer; border-bottom: 3px solid transparent; }
-      #guide-tabs button[aria-selected="true"] { color: #1976d2; border-bottom-color: #1976d2; }
-      #guide-body { flex: 1; overflow-y: auto; padding: 14px 16px; font-size: 0.82rem; }
-      #guide-body dd { margin: 0 0 4px 12px; color: var(--text-sub); }
-      #guide-body dt { font-weight: 700; }
-      .g-card { border: 1px solid var(--border-color); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; background: var(--card-bg); }
-      .g-links, .g-flow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-      .g-status { padding: 1px 8px; border-radius: 99px; } .g-ok { background: #d1fae5; color: #065f46; } .g-fix { background: #dbeafe; color: #1e40af; } .g-no { background: #fef3c7; color: #92400e; }
-      .g-pb { display: grid; grid-template-columns: 220px 1fr; gap: 12px; align-items: start; }
-      .g-side { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; }
-      .g-side-item { text-align: left; border: 0; background: transparent; color: inherit; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
-      .g-side-item[aria-current="true"] { background: var(--primary-soft, #f1f5f9); font-weight: 700; }
-      .g-side-sub { padding-left: 18px; }
-      .g-check { list-style: none; padding-left: 0; }
-      .g-state { float: right; font-weight: 400; color: var(--text-sub); }
-      .g-bar { display: inline-block; width: 120px; height: 8px; background: #e2e8f0; border-radius: 99px; overflow: hidden; vertical-align: middle; }
-      .g-bar span { display: block; height: 100%; background: #0f766e; }
-      @media (max-width: 900px) { .g-pb { grid-template-columns: 1fr; } .g-side { position: static; } }
       #status:not(:empty) { position: sticky; top: 8px; z-index: 5; background: var(--card-bg, #fff); border: 1px solid var(--border-color); border-radius: 6px; padding: 8px 12px; }
       dialog { border: 1px solid var(--border-color); border-radius: 8px; padding: 20px; min-width: 380px; max-width: min(640px, 92vw); max-height: 88vh; overflow: auto; margin: auto; background: var(--card-bg); color: var(--text-main); }
       dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
@@ -101,7 +78,7 @@
           <option value="zh">中文</option>
           <option value="es">ES</option>
         </select>
-        <button type="button" class="lang-btn" id="guide-open" aria-haspopup="dialog" data-i18n hidden>사용자 가이드</button>
+        <button type="button" class="lang-btn" id="guide-open" title="새 창에서 열기" data-i18n hidden>사용자 가이드</button>
         <div class="ep-tools" data-ax-tools></div>
       </div>
     </header>
@@ -182,12 +159,6 @@
       </form>
     </dialog>
 
-    <dialog id="guide-dialog" aria-label="사용자 가이드">
-      <div id="guide-head"><strong>사용자 가이드</strong><button type="button" class="lang-btn" id="guide-close" aria-label="가이드 닫기">✕</button></div>
-      <div id="guide-tabs" role="tablist" aria-label="가이드 종류"></div>
-      <div id="guide-body" role="tabpanel"></div>
-    </dialog>
-
     <dialog id="quote-print-dialog">
       <div id="quote-print-body"></div>
       <menu>
@@ -197,7 +168,6 @@
     </dialog>
 
     <script type="module" src="./crm-app.js"></script>
-    <script type="module" src="./crm-guide.js"></script>
     <script src="http://localhost:3010/ax-common.js" defer></script>
   </body>
 </html>

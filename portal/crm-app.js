@@ -763,6 +763,9 @@ async function show(tab, push = true) {
 
 document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab)));
 window.addEventListener('popstate', () => show(location.hash.slice(1), false));
+// 가이드는 새 창의 전체 화면으로 연다. 가이드에서 업무 화면으로 돌아올 수 있게 이 창에 이름을 붙인다.
+window.name = 'ax-crm-main';
+$('#guide-open').addEventListener('click', () => window.open('./guide.html#playbook', 'ax-crm-guide')?.focus());
 $('#login').addEventListener('click', () => login().catch((e) => { $('#gate-error').textContent = e.message; }));
 $('#quote-print-close')?.addEventListener('click', () => $('#quote-print-dialog').close());
 $('#quote-print-btn')?.addEventListener('click', () => window.print());

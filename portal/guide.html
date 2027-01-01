@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- AX-CRM 사용자 가이드 전체 화면(STD-UI-10): 새 창에서 E2E 시나리오·Playbook·사용설명서를 보여준다. -->
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AX-CRM 사용자 가이드</title>
+    <link rel="stylesheet" href="./mother-portal.css" />
+    <link rel="stylesheet" href="./guide.css" />
+  </head>
+  <body class="g-page">
+    <header class="ep-header g-header" data-ax-current-menu="사용자 가이드">
+      <a class="ep-brand" href="./guide.html"><strong>AX-CRM</strong> <span class="ep-badge crm">CRM HQ</span></a>
+      <div class="ep-tools" data-ax-tools></div>
+    </header>
+    <nav class="ep-nav g-tabs" aria-label="가이드 종류">
+      <a class="home-link" href="./crm.html" title="AX-CRM" aria-label="AX-CRM 업무 화면" data-home>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg>
+      </a>
+      <a href="#e2e" data-tab="e2e">E2E 시나리오</a>
+      <a href="#playbook" data-tab="playbook">Playbook</a>
+      <a href="#manual" data-tab="manual">사용설명서</a>
+      <a class="g-return" href="./crm.html" data-home>← 메인 화면</a>
+    </nav>
+
+    <div id="gate" class="ep-card g-gate" hidden>
+      <h2>AX-CRM 사용자 가이드</h2>
+      <p>AX-EP 통합 계정으로 로그인합니다</p>
+      <button type="button" class="btn btn-primary" id="login">Keycloak으로 로그인</button>
+      <p class="status-line err" id="gate-error"></p>
+    </div>
+
+    <div class="g-layout" id="app" hidden>
+      <aside class="g-side" id="guide-side"></aside>
+      <main class="g-main" id="guide-body"></main>
+    </div>
+
+    <script type="module" src="./crm-guide.js"></script>
+    <script src="http://localhost:3010/ax-common.js" defer></script>
+  </body>
+</html>
