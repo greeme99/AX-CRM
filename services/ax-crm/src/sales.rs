@@ -48,9 +48,23 @@ pub fn page(q: &HashMap<String, String>) -> (i64, i64) {
     (int("page", 1).min(100_000), int("size", 50).min(100))
 }
 
-/// 범위가 적용된 Opportunity 단계별 파이프라인 요약을 제공한다. CRM 원장만 집계하며 ERP 실적은 포함하지 않는다.
-pub async fn pipeline_dashboard(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+/// 멀티 파이프라인 정의(단계 라벨 포함)를 반환한다.
+pub async fn list_pipelines(actor: Actor) -> ApiResult<Response> {
     actor.read()?;
+    out(StatusCode::OK, json!({ "items": policy::pipeline_metadata() }))
+}
+
+/// 범위가 적용된 Opportunity 단계별 파이프라인 요약을 제공한다. CRM 원장만 집계하며 ERP 실적은 포함하지 않는다.
+pub async fn pipeline_dashboard(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
+    actor.read()?;
+    let pipeline_type = q
+        .get("pipelineType")
+        .filter(|v| !v.is_empty())
+        .map(|v| {
+            one_of("pipelineType", v, policy::PIPELINES)?;
+            Ok::<_, crate::problem::Problem>(v.clone())
+        })
+        .transpose()?;
     let scope = r#"t.company_code=$1
         and (
             $2
@@ -70,7 +84,17 @@ pub async fn pipeline_dashboard(State(a): State<App>, actor: Actor) -> ApiResult
             )
         )"#;
     let items: Vec<Value> = sqlx::query_scalar(&format!(
-        "select jsonb_build_object('stage', t.stage::text, 'status', t.status::text, 'opportunityCount', count(*), 'expectedAmount', coalesce(sum(t.expected_amount), 0)::text, 'weightedAmount', coalesce(sum(t.expected_amount * t.probability::numeric / 100), 0)::text) from crm.opportunities t where {scope} group by t.stage,t.status order by t.stage,t.status"
+        "select jsonb_build_object('stage', t.stage::text, 'status', t.status::text, 'opportunityCount', count(*), 'expectedAmount', coalesce(sum(t.expected_amount), 0)::text, 'weightedAmount', coalesce(sum(t.expected_amount * t.probability::numeric / 100), 0)::text) from crm.opportunities t where {scope} and ($5::text is null or t.pipeline_type=$5) group by t.stage,t.status order by t.stage,t.status"
+    ))
+    .bind(&actor.company_code)
+    .bind(actor.unrestricted_scope())
+    .bind(&actor.sales_org_codes)
+    .bind(&actor.business_unit_codes)
+    .bind(&pipeline_type)
+    .fetch_all(&a.pool)
+    .await?;
+    let by_pipeline: Vec<Value> = sqlx::query_scalar(&format!(
+        "select jsonb_build_object('pipelineType', t.pipeline_type, 'opportunityCount', count(*), 'openCount', count(*) filter (where t.status='OPEN'), 'wonCount', count(*) filter (where t.status='WON'), 'expectedAmount', coalesce(sum(t.expected_amount), 0)::text, 'weightedAmount', coalesce(sum(t.expected_amount * t.probability::numeric / 100), 0)::text) from crm.opportunities t where {scope} group by t.pipeline_type order by t.pipeline_type"
     ))
     .bind(&actor.company_code)
     .bind(actor.unrestricted_scope())
@@ -79,15 +103,19 @@ pub async fn pipeline_dashboard(State(a): State<App>, actor: Actor) -> ApiResult
     .fetch_all(&a.pool)
     .await?;
     let total: Value = sqlx::query_scalar(&format!(
-        "select jsonb_build_object('opportunityCount', count(*), 'expectedAmount', coalesce(sum(t.expected_amount), 0)::text, 'weightedAmount', coalesce(sum(t.expected_amount * t.probability::numeric / 100), 0)::text) from crm.opportunities t where {scope}"
+        "select jsonb_build_object('opportunityCount', count(*), 'expectedAmount', coalesce(sum(t.expected_amount), 0)::text, 'weightedAmount', coalesce(sum(t.expected_amount * t.probability::numeric / 100), 0)::text) from crm.opportunities t where {scope} and ($5::text is null or t.pipeline_type=$5)"
     ))
     .bind(&actor.company_code)
     .bind(actor.unrestricted_scope())
     .bind(&actor.sales_org_codes)
     .bind(&actor.business_unit_codes)
+    .bind(&pipeline_type)
     .fetch_one(&a.pool)
     .await?;
-    out(StatusCode::OK, json!({ "items": items, "total": total }))
+    out(
+        StatusCode::OK,
+        json!({ "items": items, "byPipeline": by_pipeline, "total": total }),
+    )
 }
 
 pub fn status_filter(q: &HashMap<String, String>, allowed: &[&str]) -> ApiResult<Option<String>> {
@@ -104,30 +132,6 @@ pub fn uuid_filter(q: &HashMap<String, String>, key: &str) -> ApiResult<Option<U
             })
         })
         .transpose()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn page_applies_defaults_and_bounds() {
-        assert_eq!(page(&HashMap::new()), (1, 50));
-        assert_eq!(
-            page(&HashMap::from([
-                (String::from("page"), String::from("2")),
-                (String::from("size"), String::from("100"))
-            ])),
-            (2, 100)
-        );
-        assert_eq!(
-            page(&HashMap::from([
-                (String::from("page"), String::from("0")),
-                (String::from("size"), String::from("101"))
-            ])),
-            (1, 100)
-        );
-    }
 }
 
 /// 회사 경계 안의 단건 조회. 없으면 404.
@@ -441,6 +445,7 @@ pub struct Convert {
     expected_amount: Option<String>,
     currency: String,
     expected_close_date: Option<String>,
+    pipeline_type: Option<String>,
 }
 
 pub async fn convert_lead(
@@ -457,6 +462,8 @@ pub async fn convert_lead(
     if let Some(date) = &d.expected_close_date {
         iso_date("expectedCloseDate", date)?;
     }
+    let pipeline_type = d.pipeline_type.as_deref().unwrap_or("STANDARD");
+    one_of("pipelineType", pipeline_type, policy::PIPELINES)?;
     let lead = find_scoped(&a.pool, ROW, "leads", "Lead", id, &actor).await?;
     let v = version(&h)?;
     if !policy::can_transition(policy::LEAD, s(&lead, "status"), "CONVERTED") {
@@ -476,8 +483,8 @@ pub async fn convert_lead(
         .bind(lead.get("email").and_then(Value::as_str)).bind(lead.get("phone").and_then(Value::as_str))
         .bind(lead.get("sales_org_code").and_then(Value::as_str)).bind(lead.get("business_unit_code").and_then(Value::as_str)).bind(&actor.actor_id)
         .execute(&mut *tx).await?;
-    sqlx::query("insert into crm.opportunities(id,company_code,source_lead_id,contact_id,erp_customer_id,name,expected_amount,currency,expected_close_date,sales_org_code,business_unit_code,owner_id) values($1,$2,$3,$4,$5,$6,coalesce($7::numeric,0),$8,$9::date,$10,$11,$12)")
-        .bind(opp_id).bind(&actor.company_code).bind(id).bind(contact_id).bind(d.erp_customer_id).bind(&d.opportunity_name).bind(&d.expected_amount).bind(&cur).bind(&d.expected_close_date)
+    sqlx::query("insert into crm.opportunities(id,company_code,source_lead_id,contact_id,erp_customer_id,name,expected_amount,currency,expected_close_date,pipeline_type,sales_org_code,business_unit_code,owner_id) values($1,$2,$3,$4,$5,$6,coalesce($7::numeric,0),$8,$9::date,$10,$11,$12,$13)")
+        .bind(opp_id).bind(&actor.company_code).bind(id).bind(contact_id).bind(d.erp_customer_id).bind(&d.opportunity_name).bind(&d.expected_amount).bind(&cur).bind(&d.expected_close_date).bind(pipeline_type)
         .bind(lead.get("sales_org_code").and_then(Value::as_str)).bind(lead.get("business_unit_code").and_then(Value::as_str)).bind(&actor.actor_id)
         .execute(&mut *tx).await?;
     fx::fix_opportunity(&mut tx, opp_id).await?;
@@ -642,6 +649,7 @@ pub struct OppInput {
     currency: Option<String>,
     probability: Option<i32>,
     expected_close_date: Option<String>,
+    pipeline_type: Option<String>,
     sales_org_code: Option<String>,
     business_unit_code: Option<String>,
 }
@@ -654,6 +662,9 @@ impl OppInput {
             _ => {}
         }
         amount(&self.expected_amount)?;
+        if let Some(p) = &self.pipeline_type {
+            one_of("pipelineType", p, policy::PIPELINES)?;
+        }
         if create && self.probability.is_some() {
             return Err(
                 problem(400, "Invalid request").detail("property probability should not exist")
@@ -682,10 +693,18 @@ pub async fn list_opportunities(State(a): State<App>, actor: Actor, q: Q) -> Api
     actor.read()?;
     let status = status_filter(&q, OPP_STATUS)?;
     let customer = uuid_filter(&q, "erpCustomerId")?;
+    let pipeline_type = q
+        .get("pipelineType")
+        .filter(|v| !v.is_empty())
+        .map(|v| {
+            one_of("pipelineType", v, policy::PIPELINES)?;
+            Ok::<_, crate::problem::Problem>(v.clone())
+        })
+        .transpose()?;
     let (page, size) = page(&q);
-    let filter = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4)))) and ($5::text is null or status::text=$5) and ($6::uuid is null or erp_customer_id=$6)";
-    let items: Vec<Value> = sqlx::query_scalar(&format!("select {OPP_ROW} from crm.opportunities t where {filter} order by updated_at desc limit $7 offset $8"))
-        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
+    let filter = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4)))) and ($5::text is null or status::text=$5) and ($6::uuid is null or erp_customer_id=$6) and ($7::text is null or pipeline_type=$7)";
+    let items: Vec<Value> = sqlx::query_scalar(&format!("select {OPP_ROW} from crm.opportunities t where {filter} order by updated_at desc limit $8 offset $9"))
+        .bind(&actor.company_code).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(&status).bind(customer).bind(&pipeline_type).bind(size).bind((page - 1) * size).fetch_all(&a.pool).await?;
     let total: i64 = sqlx::query_scalar(&format!(
         "select count(*) from crm.opportunities t where {filter}"
     ))
@@ -695,6 +714,7 @@ pub async fn list_opportunities(State(a): State<App>, actor: Actor, q: Q) -> Api
     .bind(&actor.business_unit_codes)
     .bind(&status)
     .bind(customer)
+    .bind(&pipeline_type)
     .fetch_one(&a.pool)
     .await?;
     out(
@@ -731,9 +751,10 @@ pub async fn create_opportunity(
         find_scoped(&a.pool, ROW, "contacts", "Contact", c, &actor).await?;
     }
     let id = new_id();
+    let pipeline_type = d.pipeline_type.as_deref().unwrap_or("STANDARD");
     let mut tx = a.pool.begin().await?;
-    sqlx::query("insert into crm.opportunities(id,company_code,erp_customer_id,contact_id,name,expected_amount,currency,expected_close_date,sales_org_code,business_unit_code,owner_id) values($1,$2,$3,$4,$5,coalesce($6::numeric,0),$7,$8::date,$9,$10,$11)")
-        .bind(id).bind(&actor.company_code).bind(d.erp_customer_id).bind(d.contact_id).bind(&d.name).bind(&d.expected_amount).bind(&cur).bind(&d.expected_close_date).bind(&d.sales_org_code).bind(&d.business_unit_code).bind(&actor.actor_id)
+    sqlx::query("insert into crm.opportunities(id,company_code,erp_customer_id,contact_id,name,expected_amount,currency,expected_close_date,pipeline_type,sales_org_code,business_unit_code,owner_id) values($1,$2,$3,$4,$5,coalesce($6::numeric,0),$7,$8::date,$9,$10,$11,$12)")
+        .bind(id).bind(&actor.company_code).bind(d.erp_customer_id).bind(d.contact_id).bind(&d.name).bind(&d.expected_amount).bind(&cur).bind(&d.expected_close_date).bind(pipeline_type).bind(&d.sales_org_code).bind(&d.business_unit_code).bind(&actor.actor_id)
         .execute(&mut *tx).await?;
     fx::fix_opportunity(&mut tx, id).await?;
     audit(
@@ -779,8 +800,8 @@ pub async fn update_opportunity(
         find_scoped(&a.pool, ROW, "contacts", "Contact", c, &actor).await?;
     }
     let mut tx = a.pool.begin().await?;
-    let r = sqlx::query("update crm.opportunities set erp_customer_id=coalesce($4,erp_customer_id),contact_id=coalesce($5,contact_id),name=coalesce($6,name),expected_amount=coalesce($7::numeric,expected_amount),currency=coalesce($8,currency),probability=coalesce($9,probability),expected_close_date=coalesce($10::date,expected_close_date),sales_org_code=coalesce($11,sales_org_code),business_unit_code=coalesce($12,business_unit_code),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
-        .bind(id).bind(&actor.company_code).bind(v).bind(d.erp_customer_id).bind(d.contact_id).bind(&d.name).bind(&d.expected_amount).bind(&cur).bind(d.probability).bind(&d.expected_close_date).bind(&d.sales_org_code).bind(&d.business_unit_code)
+    let r = sqlx::query("update crm.opportunities set erp_customer_id=coalesce($4,erp_customer_id),contact_id=coalesce($5,contact_id),name=coalesce($6,name),expected_amount=coalesce($7::numeric,expected_amount),currency=coalesce($8,currency),probability=coalesce($9,probability),expected_close_date=coalesce($10::date,expected_close_date),sales_org_code=coalesce($11,sales_org_code),business_unit_code=coalesce($12,business_unit_code),pipeline_type=coalesce($13,pipeline_type),version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).bind(d.erp_customer_id).bind(d.contact_id).bind(&d.name).bind(&d.expected_amount).bind(&cur).bind(d.probability).bind(&d.expected_close_date).bind(&d.sales_org_code).bind(&d.business_unit_code).bind(&d.pipeline_type)
         .execute(&mut *tx).await?;
     conflict(r.rows_affected(), "Opportunity")?;
     // 환율은 금액·통화를 저장할 때만 다시 고정한다(D4).
@@ -1174,4 +1195,28 @@ async fn insight(
         .bind(new_id()).bind(company).bind(kind).bind(subject_type).bind(subject).bind(refs).bind(content).bind(confidence)
         .execute(ex).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_applies_defaults_and_bounds() {
+        assert_eq!(page(&HashMap::new()), (1, 50));
+        assert_eq!(
+            page(&HashMap::from([
+                (String::from("page"), String::from("2")),
+                (String::from("size"), String::from("100"))
+            ])),
+            (2, 100)
+        );
+        assert_eq!(
+            page(&HashMap::from([
+                (String::from("page"), String::from("0")),
+                (String::from("size"), String::from("101"))
+            ])),
+            (1, 100)
+        );
+    }
 }

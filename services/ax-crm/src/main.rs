@@ -1,14 +1,17 @@
 // AX-CRM Rust 서비스 진입점: 설정, 스키마 마이그레이션, API(4060)·포털(3003) 라우팅을 구성한다.
 mod account;
 mod auth;
+mod daily_report;
 mod db;
 mod forecast;
 mod fx;
 mod idempotency;
 mod integration;
+mod mdf;
 mod policy;
 mod prm;
 mod problem;
+mod routing;
 mod sales;
 mod service;
 
@@ -147,6 +150,33 @@ fn api(app: App) -> Router {
         .route("/leads/:id", get(s::get_lead).patch(s::update_lead))
         .route("/leads/:id/qualify", post(s::qualify_lead))
         .route("/leads/:id/convert", post(s::convert_lead))
+        .route("/leads/:id/auto-route", post(routing::auto_route_lead))
+        .route(
+            "/lead-routing-rules",
+            get(routing::list_rules).post(routing::create_rule),
+        )
+        .route("/lead-routing-rules/:id", patch(routing::update_rule))
+        .route(
+            "/daily-reports",
+            get(daily_report::list_reports).post(daily_report::create_report),
+        )
+        .route("/daily-reports/:id", patch(daily_report::update_report))
+        .route(
+            "/daily-reports/:id/submit",
+            post(daily_report::submit_report),
+        )
+        .route(
+            "/daily-reports/:id/review",
+            post(daily_report::review_report),
+        )
+        .route(
+            "/partner/mdf-requests",
+            get(mdf::list_mdf).post(mdf::create_mdf),
+        )
+        .route("/partner/mdf-requests/:id/submit", post(mdf::submit_mdf))
+        .route("/partner/mdf-requests/:id/review", post(mdf::review_mdf))
+        .route("/partner/mdf-requests/:id/claim", post(mdf::claim_mdf))
+        .route("/partner/mdf-requests/:id/close", post(mdf::close_mdf))
         .route("/exchange-rates", get(fx::list))
         .route("/exchange-rates/:currency/:rateDate", put(fx::put))
         .route(
@@ -168,6 +198,7 @@ fn api(app: App) -> Router {
         )
         .route("/opportunities/:id/stage", post(s::change_stage))
         .route("/opportunities/:id/handoff", post(s::request_handoff))
+        .route("/pipelines", get(s::list_pipelines))
         .route("/dashboards/pipeline", get(s::pipeline_dashboard))
         .route("/contacts", get(s::list_contacts).post(s::create_contact))
         .route(

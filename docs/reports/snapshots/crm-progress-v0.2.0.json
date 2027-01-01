@@ -1,0 +1,35 @@
+{
+  "report_version": "v0.2.0",
+  "as_of": "2027-01-01",
+  "commit": "pending",
+  "metrics": {
+    "openapi_paths": 63,
+    "openapi_operations": 78,
+    "openapi_schemas": 70,
+    "rust_tests_passed": 43,
+    "e2e_tests_passed": 205,
+    "web_workbench": "implemented",
+    "gates": {
+      "G0": "complete",
+      "G1": "complete",
+      "G2": "implemented",
+      "G3": "mock-shadow",
+      "G4": "not-started"
+    }
+  },
+  "capabilities": [
+    {"id": "lead-opportunity", "name": "Lead·Opportunity·멀티 파이프라인·칸반", "status": "implemented", "target": "phase-2", "evidence": "services/ax-crm/src/sales.rs; services/ax-crm/src/policy.rs; portal/crm-app.js"},
+    {"id": "lead-routing", "name": "리드 자동 배정 규칙 (리캐치)", "status": "implemented", "target": "phase-2", "evidence": "services/ax-crm/src/routing.rs; portal/crm-app.js"},
+    {"id": "daily-report", "name": "한국형 영업일보 (세일즈포인트)", "status": "implemented", "target": "phase-2", "evidence": "services/ax-crm/src/daily_report.rs; portal/crm-app.js"},
+    {"id": "account-360", "name": "Account 360·계층 트리·Timeline", "status": "implemented", "target": "phase-1", "evidence": "services/ax-crm/src/account.rs; portal/crm-app.js"},
+    {"id": "prm", "name": "PRM Deal·Lead Distribution·Quote·인쇄", "status": "implemented", "target": "phase-2/3", "evidence": "services/ax-crm/src/prm.rs; portal/crm-app.js"},
+    {"id": "partner-mdf", "name": "파트너 MDF 신청·승인·집행 증적", "status": "implemented", "target": "phase-4", "evidence": "services/ax-crm/src/mdf.rs; portal/crm-app.js"},
+    {"id": "service-claim", "name": "Service Request·SLA·Customer Claim", "status": "implemented", "target": "phase-2", "evidence": "services/ax-crm/src/service.rs"},
+    {"id": "erp-handoff", "name": "ERP Sales Order Handoff·Projection", "status": "mock-shadow", "target": "phase-3", "evidence": "services/ax-crm/src/integration.rs; domains/core/erp-prm-support-requirements.md"},
+    {"id": "multicurrency", "name": "다통화·환율 고정 (Opp/Quote/MDF)", "status": "implemented", "target": "phase-3", "evidence": "services/ax-crm/src/fx.rs"},
+    {"id": "i18n-ux", "name": "포털 다국어(KO/EN)·반응형·Forecast 바", "status": "implemented", "target": "phase-3", "evidence": "portal/i18n.js; portal/crm.html; portal/crm-app.js"},
+    {"id": "ai-insight", "name": "Human-in-the-loop AI Insight", "status": "mock", "target": "phase-2", "evidence": "services/ax-crm/src/service.rs"},
+    {"id": "real-adapter", "name": "실 Broker·ERP/QMS Adapter·Pilot", "status": "not-started", "target": "G4", "evidence": "domains/core/task-plan.md"},
+    {"id": "go-live", "name": "Gate 6·운영 DB Migration·Pilot", "status": "not-started", "target": "G4", "evidence": "domains/core/checklist.md"}
+  ]
+}

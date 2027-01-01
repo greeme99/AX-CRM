@@ -1,5 +1,6 @@
 // AX-CRM 포털 업무 화면 로직: 6개 메뉴의 목록·등록·상태 전이를 CRM API로 처리한다.
 import { api, login, start } from './crm-sso.js';
+import { applyStaticI18n, getLang, t, toggleLang } from './i18n.js';
 
 const $ = (sel) => document.querySelector(sel);
 const statusEl = $('#status');
@@ -59,6 +60,24 @@ function ask(title, fields, onSubmit) {
 const PRIORITY = ['LOW', 'NORMAL', 'HIGH', 'CRITICAL'];
 const now = () => new Date().toISOString();
 let forecastFilters = {};
+let oppViewMode = 'table'; // 'table' | 'kanban'
+let oppPipelineFilter = '';
+let pipelineDefs = null;
+const loadPipelines = async () => {
+  if (!pipelineDefs) pipelineDefs = (await api('/pipelines').catch(() => ({ items: [] }))).items || [];
+  return pipelineDefs;
+};
+const stageLabel = (defs, pipelineCode, stageCode) => {
+  const p = defs.find((x) => x.code === pipelineCode) || defs[0];
+  const st = p?.stages?.find((x) => x.code === stageCode);
+  return st ? (getLang() === 'en' ? st.labelEn : st.labelKo) : stageCode;
+};
+const barCell = (actual, forecast, cls = '') => {
+  const f = Number(forecast || 0);
+  const a = Number(actual || 0);
+  const pct = f > 0 ? Math.min(100, Math.round((a / f) * 100)) : 0;
+  return el('span', {}, el('span', { class: 'mini-bar' }, el('span', { class: `mini-bar-fill ${cls}`, style: `width:${pct}%` })), `${a} (${f > 0 ? `${Math.round((a / f) * 100)}%` : '-'})`);
+};
 
 function table(rows, columns, actions) {
   if (!rows.length) return el('p', { class: 'status-line' }, '등록된 데이터가 없습니다');
@@ -85,36 +104,96 @@ const fxHint = (request) => request.catch((err) => {
 
 const views = {
   leads: { menu: 'Lead', async draw() {
-    const page = await api('/leads?size=100');
-    return card('Lead 관리', table(page.items, [['prospectName', '잠재 고객'], ['contactName', '담당자'], ['source', '유입 경로'], ['status', '상태'], ['updatedAt', '수정']], (r) => [
+    const [page, rulesPage] = await Promise.all([
+      api('/leads?size=100'),
+      isManager() ? api('/lead-routing-rules?size=100').catch(() => null) : null,
+    ]);
+    const leadCard = card('Lead 관리', table(page.items, [['prospectName', '잠재 고객'], ['contactName', '담당자'], ['source', '유입 경로'], ['ownerId', '담당자 ID'], ['status', '상태'], ['updatedAt', '수정']], (r) => [
       ['검토 시작', () => ask('Lead 검토 시작', [{ name: 'reason', label: '메모' }], (v) => api(`/leads/${r.id}/qualify`, { method: 'POST', version: r.version, body: { decision: 'START', ...v } }))],
       ['적격', () => ask('Lead 적격 판정', [{ name: 'reason', label: '사유' }], (v) => api(`/leads/${r.id}/qualify`, { method: 'POST', version: r.version, body: { decision: 'QUALIFY', ...v } }))],
       ['부적격', () => ask('Lead 부적격 판정', [{ name: 'reason', label: '사유', required: true }], (v) => api(`/leads/${r.id}/qualify`, { method: 'POST', version: r.version, body: { decision: 'DISQUALIFY', ...v } }))],
       ['전환', () => ask('Opportunity 전환', [
         { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)' }, { name: 'opportunityName', label: '기회명', required: true },
+        { name: 'pipelineType', label: '파이프라인', options: ['STANDARD', 'ENTERPRISE_OEM', 'CHANNEL', 'PROCUREMENT'], value: 'STANDARD' },
         { name: 'expectedAmount', label: '예상 금액' }, { name: 'currency', label: '통화', value: 'KRW', required: true }, { name: 'expectedCloseDate', label: '예상 종결일', type: 'date' },
       ], (v) => fxHint(api(`/leads/${r.id}/convert`, { method: 'POST', version: r.version, body: v })))],
-      ...(isManager() ? [['파트너 배정', () => ask('파트너 Lead 배정', [
-        { name: 'assigneeId', label: '파트너 사용자 ID', required: true },
-        { name: 'acceptBy', label: '수락 기한', type: 'datetime-local', required: true },
-      ], (v) => api(`/partner/leads/${r.id}/assign`, { method: 'POST', version: r.version, body: { ...v, acceptBy: new Date(v.acceptBy).toISOString() } }))]] : []),
+      ...(isManager() ? [
+        ['자동 배정', () => ask('규칙 기반 자동 배정', [
+          { name: 'countryCode', label: '국가 코드 (선택)' },
+          { name: 'productGroup', label: '제품군 (선택)' },
+        ], (v) => api(`/leads/${r.id}/auto-route`, { method: 'POST', version: r.version, body: v }))],
+        ['파트너 배정', () => ask('파트너 Lead 배정', [
+          { name: 'assigneeId', label: '파트너 사용자 ID', required: true },
+          { name: 'acceptBy', label: '수락 기한', type: 'datetime-local', required: true },
+        ], (v) => api(`/partner/leads/${r.id}/assign`, { method: 'POST', version: r.version, body: { ...v, acceptBy: new Date(v.acceptBy).toISOString() } }))],
+      ] : []),
     ]), button('+ Lead 등록', () => ask('Lead 등록', [
       { name: 'prospectName', label: '잠재 고객명', required: true }, { name: 'contactName', label: '담당자명' },
       { name: 'email', label: '이메일', type: 'email' }, { name: 'phone', label: '전화' }, { name: 'source', label: '유입 경로' }, { name: 'salesOrgCode', label: '영업 조직 코드' },
     ], (v) => api('/leads', { method: 'POST', body: v }))));
+    const rulesCard = rulesPage && card('자동 배정 규칙 (리캐치)', table(rulesPage.items, [
+      ['priority', '우선순위'], ['name', '규칙명'], ['source', '유입 경로'], ['countryCode', '국가'], ['productGroup', '제품군'], ['assignMode', '모드'], ['assignOwnerId', '배정 대상'], ['active', '활성'],
+    ], (r) => [
+      [r.active ? '비활성화' : '활성화', async () => { await api(`/lead-routing-rules/${r.id}`, { method: 'PATCH', version: r.version, body: { active: !r.active } }); await render(current); say('규칙 상태 변경 완료'); }],
+    ]), button('+ 규칙 등록', () => ask('자동 배정 규칙 등록', [
+      { name: 'name', label: '규칙명', required: true },
+      { name: 'priority', label: '우선순위 (낮을수록 우선)', type: 'number', value: '100' },
+      { name: 'source', label: '유입 경로 (선택)' },
+      { name: 'countryCode', label: '국가 코드 (선택)' },
+      { name: 'productGroup', label: '제품군 (선택)' },
+      { name: 'salesOrgCode', label: '영업 조직 코드 (선택)' },
+      { name: 'assignMode', label: '배정 모드', options: ['INTERNAL', 'PARTNER'], value: 'INTERNAL' },
+      { name: 'assignOwnerId', label: '배정 대상 사용자 ID', required: true },
+      { name: 'acceptHours', label: '파트너 수락 기한(시간)', type: 'number', value: '48' },
+    ], (v) => api('/lead-routing-rules', { method: 'POST', body: v }))));
+    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, leadCard, ...(rulesCard ? [rulesCard] : []));
   } },
 
   opportunities: { menu: 'Opportunity', async draw() {
-    const page = await api('/opportunities?size=100');
-    return card('Opportunity 파이프라인', table(page.items, [['name', '기회명'], ['stage', '단계'], ['expectedAmount', '예상 금액'], ['currency', '통화'], ['fxRate', '환율'], ['fxRateDate', '환율일'], ['expectedAmountKrw', 'KRW 환산'], ['probability', '확률(%)'], ['handoffStatus', 'ERP 인계']], (r) => [
-      ['단계 변경', () => ask('단계 변경', [{ name: 'stage', label: '단계', options: ['DISCOVERY', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'] }, { name: 'reason', label: '사유' }],
-        (v) => api(`/opportunities/${r.id}/stage`, { method: 'POST', version: r.version, body: v }))],
-      ['ERP 인계', () => ask('ERP 인계 요청', [{ name: 'handoffType', label: '인계 유형', options: ['SALES_ORDER'] }, { name: 'note', label: '메모' }],
-        (v) => api(`/opportunities/${r.id}/handoff`, { method: 'POST', version: r.version, body: v }))],
-    ]), button('+ Opportunity 등록', () => ask('Opportunity 등록', [
+    const [defs, page] = await Promise.all([
+      loadPipelines(),
+      api(`/opportunities?size=100${oppPipelineFilter ? `&pipelineType=${encodeURIComponent(oppPipelineFilter)}` : ''}`),
+    ]);
+    const pipelineSel = el('select', { class: 'input-text', style: 'width:auto;' },
+      el('option', { value: '' }, '전체 파이프라인'),
+      ...defs.map((p) => el('option', { value: p.code }, getLang() === 'en' ? p.nameEn : p.nameKo)));
+    pipelineSel.value = oppPipelineFilter;
+    pipelineSel.addEventListener('change', () => { oppPipelineFilter = pipelineSel.value; render(current); });
+    const toggleBtn = el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => { oppViewMode = oppViewMode === 'table' ? 'kanban' : 'table'; render(current); } }, oppViewMode === 'table' ? t('칸반 보드') : t('테이블'));
+    const nextStages = { OPEN: 'DISCOVERY', DISCOVERY: 'PROPOSAL', PROPOSAL: 'NEGOTIATION', NEGOTIATION: 'WON' };
+    const kanban = () => {
+      const stages = ['OPEN', 'DISCOVERY', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'];
+      return el('div', { class: 'kanban-board' }, ...stages.map((st) => {
+        const items = page.items.filter((r) => r.stage === st);
+        const label = stageLabel(defs, oppPipelineFilter || 'STANDARD', st);
+        return el('div', { class: 'kanban-col' },
+          el('h4', {}, el('span', {}, label), pill(String(items.length))),
+          ...items.map((r) => {
+            const nxt = nextStages[r.stage];
+            return el('div', { class: 'kanban-card' },
+              el('strong', {}, r.name),
+              el('div', { class: 'kanban-meta' }, `${fmt(r.pipelineType || 'STANDARD')} · ${fmt(r.expectedAmount)} ${fmt(r.currency)}`),
+              el('div', { class: 'kanban-meta' }, `KRW ${fmt(r.expectedAmountKrw)} · 확률 ${fmt(r.probability)}%`),
+              el('div', { class: 'row-actions' },
+                ...(nxt && isManager() ? [el('button', { type: 'button', class: 'btn btn-secondary', onclick: async () => { await api(`/opportunities/${r.id}/stage`, { method: 'POST', version: r.version, body: { stage: nxt } }); await render(current); say(`${nxt} 단계로 이동 완료`); } }, `→ ${stageLabel(defs, r.pipelineType || 'STANDARD', nxt)}`)] : []),
+                ...(r.status === 'OPEN' && isManager() ? [el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => ask('단계 변경', [{ name: 'stage', label: '단계', options: ['DISCOVERY', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'] }, { name: 'reason', label: '사유' }], (v) => api(`/opportunities/${r.id}/stage`, { method: 'POST', version: r.version, body: v })) }, '변경')] : []),
+              ));
+          }));
+      }));
+    };
+    const body = oppViewMode === 'kanban'
+      ? kanban()
+      : table(page.items, [['pipelineType', '파이프라인'], ['name', '기회명'], ['stage', '단계'], ['expectedAmount', '예상 금액'], ['currency', '통화'], ['fxRate', '환율'], ['expectedAmountKrw', 'KRW 환산'], ['probability', '확률(%)'], ['handoffStatus', 'ERP 인계']], (r) => [
+        ['단계 변경', () => ask('단계 변경', [{ name: 'stage', label: '단계', options: ['DISCOVERY', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'] }, { name: 'reason', label: '사유' }],
+          (v) => api(`/opportunities/${r.id}/stage`, { method: 'POST', version: r.version, body: v }))],
+        ['ERP 인계', () => ask('ERP 인계 요청', [{ name: 'handoffType', label: '인계 유형', options: ['SALES_ORDER'] }, { name: 'note', label: '메모' }],
+          (v) => api(`/opportunities/${r.id}/handoff`, { method: 'POST', version: r.version, body: v }))],
+      ]);
+    return card('Opportunity 파이프라인', body, pipelineSel, toggleBtn, button('+ Opportunity 등록', () => ask('Opportunity 등록', [
       { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)', required: true }, { name: 'name', label: '기회명', required: true },
+      { name: 'pipelineType', label: '파이프라인', options: ['STANDARD', 'ENTERPRISE_OEM', 'CHANNEL', 'PROCUREMENT'], value: oppPipelineFilter || 'STANDARD' },
       { name: 'expectedAmount', label: '예상 금액' }, { name: 'currency', label: '통화', value: 'KRW', required: true },
-      { name: 'probability', label: '확률(%)', type: 'number' }, { name: 'expectedCloseDate', label: '예상 종결일', type: 'date' }, { name: 'salesOrgCode', label: '영업 조직 코드' },
+      { name: 'expectedCloseDate', label: '예상 종결일', type: 'date' }, { name: 'salesOrgCode', label: '영업 조직 코드' },
     ], (v) => fxHint(api('/opportunities', { method: 'POST', body: v })))));
   } },
 
@@ -154,9 +233,15 @@ const views = {
       ...(r.status === 'DRAFT' ? [['제출', () => api(`/sales-forecasts/${r.id}/submit`, { method: 'POST', version: r.version })]] : []),
       ...(r.status === 'SUBMITTED' ? [['Revision', () => ask('제출 Forecast 대체', fields(r), (v) => api(`/sales-forecasts/${r.id}/supersede`, { method: 'POST', version: r.version, body: v }))]] : []),
     ]), button('조회 필터', filter), button('필터 초기화', () => { forecastFilters = {}; render(current); }), button('+ 물량 전망 등록', () => ask('물량 전망 등록', fields(), (v) => api('/sales-forecasts', { method: 'POST', body: v }))));
-    const monthly = card('월별 Forecast·ERP 실적 집계', table(summary.items, [
-      ['forecastMonth', '전망 월'], ['pipelineType', '파이프라인'], ['uom', '단위'], ['quantity', '전망 수량'], ['actualQuantity', '수주 실적'], ['shippedQuantity', '출하 실적'], ['varianceQuantity', '전망-수주 차이'], ['shipmentVarianceQuantity', '전망-출하 차이'], ['recordCount', '건수'],
-    ], () => []));
+    const monthlyRows = summary.items.map((r) => ({ ...r, orderProgress: r, shipProgress: r }));
+    const monthly = card('월별 Forecast·ERP 실적 집계', monthlyRows.length ? el('div', { class: 'ep-table-wrap' },
+      el('table', { class: 'ep-table' },
+        el('thead', {}, el('tr', {}, ...['전망 월', '파이프라인', '단위', '전망 수량', '수주 달성률', '출하 달성률', '전망-수주 차이', '전망-출하 차이', '건수'].map((h) => el('th', {}, h)))),
+        el('tbody', {}, ...monthlyRows.map((r) => el('tr', {},
+          el('td', {}, fmt(r.forecastMonth)), el('td', {}, fmt(r.pipelineType)), el('td', {}, fmt(r.uom)), el('td', {}, fmt(r.quantity)),
+          el('td', {}, barCell(r.actualQuantity, r.quantity)), el('td', {}, barCell(r.shippedQuantity, r.quantity, 'ship')),
+          el('td', {}, fmt(r.varianceQuantity)), el('td', {}, fmt(r.shipmentVarianceQuantity)), el('td', {}, fmt(r.recordCount)),
+        ))))) : el('p', { class: 'status-line' }, '등록된 데이터가 없습니다'));
     return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, list, monthly, history);
   } },
 
@@ -164,7 +249,11 @@ const views = {
     const { items: contacts } = await api('/contacts?size=100'); // 페이지 응답(e5b30bf)
     const timeline = el('div', {});
     const showAccount = async (r) => {
-      const [account, items] = await Promise.all([api(`/accounts/${r.erpCustomerId}`), api(`/accounts/${r.erpCustomerId}/timeline`)]);
+      const [account, items, desc] = await Promise.all([
+        api(`/accounts/${r.erpCustomerId}`),
+        api(`/accounts/${r.erpCustomerId}/timeline`),
+        api(`/accounts/hierarchy/${r.erpCustomerId}/descendants`).catch(() => ({ items: [] })),
+      ]);
       const a = account.account || {};
       const h = account.hierarchy;
       const summary = el('div', { class: 'toolbar' },
@@ -174,6 +263,9 @@ const views = {
         el('span', {}, `상태: ${fmt(a.status)}`));
       const hierarchy = h ? el('p', { class: 'status-line' }, `계층: ${fmt(h.level)} · 상위 거래처: ${fmt(h.parentErpCustomerId) || '최상위'}`)
         : el('p', { class: 'status-line' }, 'CRM 계층 정보가 없습니다');
+      const descList = (desc?.items || []).length
+        ? el('div', {}, el('strong', { style: 'font-size:0.84rem' }, `하위 계층 (${desc.items.length})`), el('ul', { class: 'tree-list' }, ...desc.items.map((d) => el('li', {}, `[${fmt(d.level)}] ${fmt(d.erpCustomerId)} (${fmt(d.countryCode || '-')})`))))
+        : el('p', { class: 'status-line' }, '하위 거래처 없음');
       const addHierarchy = !h && window.AX_USER?.roles?.includes('crm:admin')
         ? button('계층 등록', () => ask('거래처 계층 등록', [
           { name: 'parentErpCustomerId', label: '상위 거래처 ID (UUID)' },
@@ -194,7 +286,7 @@ const views = {
           { name: 'businessUnitCode', label: '사업부 코드', value: h.businessUnitCode || '' },
         ], (v) => api(`/accounts/hierarchy/${h.id}`, { method: 'PATCH', version: h.version, body: v })))
         : null;
-      timeline.replaceChildren(card(`Account 360 · ${fmt(a.customerName) || r.fullName}`, el('div', {}, summary, hierarchy,
+      timeline.replaceChildren(card(`Account 360 · ${fmt(a.customerName) || r.fullName}`, el('div', {}, summary, hierarchy, descList,
         items.length
           ? el('ul', { class: 'timeline' }, ...items.map((t) => el('li', {}, `${fmt(t.occurredAt)} [${t.sourceSystem}] ${t.summary}`)))
           : el('p', { class: 'status-line' }, '타임라인 기록이 없습니다')), ...[addHierarchy, editHierarchy].filter(Boolean)));
@@ -211,6 +303,32 @@ const views = {
       { name: 'preferredChannel', label: '선호 채널', options: ['EMAIL', 'PHONE', 'NONE'] }, { name: 'consentStatus', label: '수신 동의', options: ['UNKNOWN', 'GRANTED', 'WITHDRAWN'] }, { name: 'salesOrgCode', label: '영업 조직 코드' },
     ], (v) => api('/contacts', { method: 'POST', body: v }))));
     return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, list, timeline);
+  } },
+
+  daily: { menu: '영업일보', async draw() {
+    const page = await api('/daily-reports?size=100');
+    return card('영업일보 (세일즈포인트)', table(page.items, [
+      ['reportDate', '일자'], ['ownerId', '작성자'], ['interactionCount', '활동 건수'], ['summary', '업무 요약'], ['status', '상태'], ['reviewerId', '검토자'], ['reviewComment', '검토 의견'],
+    ], (r) => [
+      ...(r.status === 'DRAFT' ? [
+        ['수정', () => ask('영업일보 수정', [
+          { name: 'summary', label: '업무 요약', multiline: true, required: true, value: r.summary || '' },
+          { name: 'nextPlan', label: '익일 계획', multiline: true, value: r.nextPlan || '' },
+          { name: 'issues', label: '이슈/지원 요청', multiline: true, value: r.issues || '' },
+        ], (v) => api(`/daily-reports/${r.id}`, { method: 'PATCH', version: r.version, body: v }))],
+        ['제출', async () => { await api(`/daily-reports/${r.id}/submit`, { method: 'POST', version: r.version }); await render(current); say('영업일보 제출 완료'); }],
+      ] : []),
+      ...(r.status === 'SUBMITTED' && isManager() ? [
+        ['검토', () => ask('영업일보 검토', [{ name: 'comment', label: '검토 의견', multiline: true }], (v) => api(`/daily-reports/${r.id}/review`, { method: 'POST', version: r.version, body: v }))],
+      ] : []),
+    ]), button('+ 영업일보 작성', () => ask('영업일보 작성', [
+      { name: 'reportDate', label: '일자', type: 'date', value: new Date().toISOString().slice(0, 10), required: true },
+      { name: 'salesOrgCode', label: '영업 조직 코드' },
+      { name: 'businessUnitCode', label: '사업부 코드' },
+      { name: 'summary', label: '업무 요약', multiline: true, required: true },
+      { name: 'nextPlan', label: '익일 계획', multiline: true },
+      { name: 'issues', label: '이슈/지원 요청', multiline: true },
+    ], (v) => api('/daily-reports', { method: 'POST', body: v }))));
   } },
 
   requests: { menu: '서비스 요청', async draw() {
@@ -260,6 +378,9 @@ const views = {
     const pipelineSummary = card('파이프라인 단계별 요약', table(pipeline.items, [
       ['stage', '단계'], ['status', '상태'], ['opportunityCount', '기회 수'], ['expectedAmount', '예상 금액'], ['weightedAmount', '가중 금액'],
     ], () => []));
+    const byPipelineSummary = card('파이프라인 유형별 현황', table(pipeline.byPipeline || [], [
+      ['pipelineType', '파이프라인'], ['opportunityCount', '전체'], ['openCount', '진행 중'], ['wonCount', '수주'], ['expectedAmount', '예상 금액'], ['weightedAmount', '가중 금액'],
+    ], () => []));
     const proposals = card('AI 제안 검토 (사람 승인 필수)', table(insights, [['insightType', '유형'], ['content', '제안'], ['confidence', '신뢰도'], ['status', '상태']], (r) => r.status !== 'PROPOSED' ? [] : [
       ['수용', async () => { await api(`/insights/${r.id}/accept`, { method: 'POST', version: r.version }); await render(current); say('제안 수용 완료'); }],
       ['거절', () => ask('제안 거절', [{ name: 'reason', label: '거절 사유', required: true }], (v) => api(`/insights/${r.id}/reject`, { method: 'POST', version: r.version, body: v }))],
@@ -273,7 +394,7 @@ const views = {
       kpi('Deal 전환율', pct(m.dealRegistrations.conversionRate), '승인 건 중 Opportunity 전환'),
       kpi('Lead 배정 수락률', pct(m.leadAssignments.acceptanceRate), `배정 ${total(m.leadAssignments.byStatus)}건`),
       kpi('견적 승인율', pct(m.quotes.approvalRate), `견적 ${total(m.quotes.byStatus)}건`));
-    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, kpis, pipelineSummary, ...(prm ? [card('PRM 지표', prm)] : []), proposals);
+    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, kpis, byPipelineSummary, pipelineSummary, ...(prm ? [card('PRM 지표', prm)] : []), proposals);
   } },
 };
 
@@ -311,11 +432,28 @@ const quoteBody = ({ lines, ...v }) => ({ ...v, lines: parseLines(lines) });
 // 서버 update_quote와 같은 수정 가능 조건: 초안·반려, 또는 승인 후 ERP 주문 반려.
 const quoteEditable = (q) => ['DRAFT', 'REJECTED'].includes(q.status) || (q.status === 'APPROVED' && q.orderStatus === 'REJECTED');
 
+const printQuote = (q, title) => {
+  const dlg = $('#quote-print-dialog');
+  const body = $('#quote-print-body');
+  const lineRows = (q.lines || []).map((l, i) => el('tr', {},
+    el('td', {}, String(i + 1)), el('td', {}, fmt(l.itemId)), el('td', {}, fmt(l.quantity)), el('td', {}, fmt(l.unitPrice)),
+    el('td', {}, (Number(l.quantity || 0) * Number(l.unitPrice || 0)).toFixed(2))));
+  body.replaceChildren(el('div', { class: 'quote-sheet' },
+    el('h3', {}, `견적서 (Quotation) · ${title || ''}`),
+    el('p', {}, `견적 ID: ${fmt(q.id)} · 상태: ${fmt(q.status)} · 작성자: ${fmt(q.createdBy)}`),
+    el('p', {}, `통화: ${fmt(q.currency)} · 환율: ${fmt(q.fxRate || '1')} (${fmt(q.fxRateDate || '-')}) · KRW 환산 합계: ${fmt(q.totalAmountKrw || '-')}`),
+    el('table', {}, el('thead', {}, el('tr', {}, ...['#', '품목 ID', '수량', '단가', '금액'].map((h) => el('th', {}, h)))), el('tbody', {}, ...lineRows)),
+    el('p', {}, `비고: ${fmt(q.notes || '-')}`),
+    el('p', { style: 'font-size:0.75rem;color:#64748b' }, '※ 본 견적서는 AX-CRM 초안/승인 문서이며 확정 가격·여신·세금·수주 원장은 ERP에서 관리됩니다.')));
+  dlg.showModal();
+};
+
 let quoteDealId = null; // 대화상자 처리 후 화면을 다시 그려도 열려 있던 견적 패널을 유지한다.
 views.partner = { menu: '파트너', async draw() {
-  const [deals, assignments, managed, pending, handoffs, handoffSummary] = await Promise.all([api('/partner/deal-registrations?size=100'), api('/partner/lead-assignments'),
+  const [deals, assignments, managed, pending, handoffs, handoffSummary, mdfPage] = await Promise.all([api('/partner/deal-registrations?size=100'), api('/partner/lead-assignments'),
     isManager() ? api('/partner/lead-assignments/managed') : null, isManager() ? api('/partner/quotes?status=SUBMITTED') : null,
-    isManager() ? api('/partner/handoffs?size=100') : null, isManager() ? api('/partner/handoffs/summary') : null]);
+    isManager() ? api('/partner/handoffs?size=100') : null, isManager() ? api('/partner/handoffs/summary') : null,
+    api('/partner/mdf-requests?size=100').catch(() => ({ items: [] }))]);
   const quotes = el('div', {});
   const showQuotes = async (deal) => {
     quoteDealId = deal.id;
@@ -327,6 +465,7 @@ views.partner = { menu: '파트너', async draw() {
       history.replaceChildren(el('ul', { class: 'timeline' }, ...page.items.map((h) => el('li', {}, `${fmt(h.createdAt)} ${h.action} · ${h.actorId}${h.reason ? ` · ${h.reason}` : ''}`))));
     };
     quotes.replaceChildren(card(`견적 · ${deal.prospectName}`, el('div', {}, table(rows, [['status', '상태'], ['currency', '통화'], ['lineCount', '품목 수'], ['fxRate', '환율'], ['totalAmountKrw', 'KRW 환산'], ['orderStatus', 'ERP 주문'], ['updatedAt', '수정']], (q) => [
+      ['인쇄', () => printQuote(q, deal.prospectName)],
       ['이력', () => showHistory(q)],
       ...(quoteEditable(q) ? [['수정', () => ask('견적 수정', quoteFields(q), (v) => fxHint(api(`/partner/quotes/${q.id}`, { method: 'PATCH', version: q.version, body: quoteBody(v) })))]] : []),
       ...(q.status === 'DRAFT' ? [['제출', async () => { await api(`/partner/quotes/${q.id}/submit`, { method: 'POST', version: q.version }); await render(current); say('견적 제출 완료'); }]] : []),
@@ -381,7 +520,31 @@ views.partner = { menu: '파트너', async draw() {
   const handoffList = handoffs && card('ERP Handoff 운영', table(handoffs.items, [
     ['status', '상태'], ['orderStatus', 'ERP 주문'], ['rejectionCode', '거절 코드'], ['rejectionReason', '거절 사유'], ['attemptCount', '시도'], ['requestedAt', '요청 시각'], ['completedAt', '완료 시각'],
   ], () => []));
-  return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, dealList, ...(pendingList ? [pendingList] : []), assignmentList, ...(managedList ? [managedList] : []), ...(handoffMetrics ? [handoffMetrics] : []), ...(handoffList ? [handoffList] : []), quotes);
+  const mdfList = card('파트너 MDF 신청·집행 증적', table(mdfPage?.items || [], [
+    ['title', '캠페인명'], ['campaignType', '유형'], ['requestedAmount', '신청액'], ['currency', '통화'], ['requestedAmountKrw', 'KRW 환산'], ['actualSpendAmount', '집행액'], ['status', '상태'], ['plannedStartDate', '시작'], ['plannedEndDate', '종료'],
+  ], (m) => [
+    ...(m.status === 'DRAFT' || m.status === 'REJECTED' ? [['제출', async () => { await api(`/partner/mdf-requests/${m.id}/submit`, { method: 'POST', version: m.version }); await render(current); say('MDF 제출 완료'); }]] : []),
+    ...(m.status === 'SUBMITTED' && isManager() ? [
+      ['승인', () => ask('MDF 승인', [{ name: 'note', label: '메모' }], (v) => api(`/partner/mdf-requests/${m.id}/review`, { method: 'POST', version: m.version, body: { decision: 'APPROVE', ...v } }))],
+      ['반려', () => ask('MDF 반려', [{ name: 'note', label: '사유', required: true }], (v) => api(`/partner/mdf-requests/${m.id}/review`, { method: 'POST', version: m.version, body: { decision: 'REJECT', ...v } }))],
+    ] : []),
+    ...(m.status === 'APPROVED' ? [['증적 제출', () => ask('MDF 집행 증적 제출', [
+      { name: 'actualSpendAmount', label: '실집행액', required: true },
+      { name: 'evidenceNote', label: '증적 내용', multiline: true, required: true },
+    ], (v) => api(`/partner/mdf-requests/${m.id}/claim`, { method: 'POST', version: m.version, body: v }))]] : []),
+    ...(m.status === 'CLAIM_SUBMITTED' && isManager() ? [['종결', async () => { await api(`/partner/mdf-requests/${m.id}/close`, { method: 'POST', version: m.version }); await render(current); say('MDF 종결 완료'); }]] : []),
+  ]), button('+ MDF 신청', () => ask('MDF 신청 등록', [
+    { name: 'title', label: '캠페인명', required: true },
+    { name: 'campaignType', label: '유형', options: ['EXHIBITION', 'SEMINAR', 'DIGITAL', 'CO_MARKETING', 'OTHER'], value: 'EXHIBITION', required: true },
+    { name: 'currency', label: '통화', value: 'KRW', required: true },
+    { name: 'requestedAmount', label: '신청 금액', required: true },
+    { name: 'plannedStartDate', label: '시작일', type: 'date', required: true },
+    { name: 'plannedEndDate', label: '종료일', type: 'date', required: true },
+    { name: 'salesOrgCode', label: '영업 조직 코드' },
+    { name: 'businessUnitCode', label: '사업부 코드' },
+    { name: 'description', label: '상세 계획', multiline: true, required: true },
+  ], (v) => fxHint(api('/partner/mdf-requests', { method: 'POST', body: v })))));
+  return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, dealList, ...(pendingList ? [pendingList] : []), assignmentList, ...(managedList ? [managedList] : []), mdfList, ...(handoffMetrics ? [handoffMetrics] : []), ...(handoffList ? [handoffList] : []), quotes);
 } };
 
 // ---------- 알림 (STD-UI-09 훅) ----------
@@ -434,6 +597,10 @@ async function show(tab, push = true) {
 document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab)));
 window.addEventListener('popstate', () => show(location.hash.slice(1), false));
 $('#login').addEventListener('click', () => login().catch((e) => { $('#gate-error').textContent = e.message; }));
+$('#quote-print-close')?.addEventListener('click', () => $('#quote-print-dialog').close());
+$('#quote-print-btn')?.addEventListener('click', () => window.print());
+$('#lang-toggle')?.addEventListener('click', () => { toggleLang(); applyStaticI18n(); render(current); });
+applyStaticI18n();
 
 try {
   const user = await start();

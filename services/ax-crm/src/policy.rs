@@ -61,6 +61,66 @@ pub fn assert_handoff(stage: &str, erp_customer_id: Option<&str>, status: &str) 
     None
 }
 
+pub const PIPELINES: &[&str] = &["STANDARD", "ENTERPRISE_OEM", "CHANNEL", "PROCUREMENT"];
+
+/// 멀티 파이프라인 유형별 단계 라벨을 반환한다. 상태 전이는 공통 OpportunityStage 정본을 사용한다.
+pub fn pipeline_metadata() -> serde_json::Value {
+    serde_json::json!([
+        {
+            "code": "STANDARD",
+            "nameKo": "표준 영업",
+            "nameEn": "Standard Sales",
+            "stages": [
+                { "code": "OPEN", "labelKo": "오픈", "labelEn": "Open" },
+                { "code": "DISCOVERY", "labelKo": "탐색", "labelEn": "Discovery" },
+                { "code": "PROPOSAL", "labelKo": "제안", "labelEn": "Proposal" },
+                { "code": "NEGOTIATION", "labelKo": "협상", "labelEn": "Negotiation" },
+                { "code": "WON", "labelKo": "수주", "labelEn": "Won" },
+                { "code": "LOST", "labelKo": "실주", "labelEn": "Lost" }
+            ]
+        },
+        {
+            "code": "ENTERPRISE_OEM",
+            "nameKo": "대기업 OEM/ODM",
+            "nameEn": "Enterprise OEM/ODM",
+            "stages": [
+                { "code": "OPEN", "labelKo": "접수/사양 검토", "labelEn": "Specification" },
+                { "code": "DISCOVERY", "labelKo": "샘플 제출", "labelEn": "Sample Submission" },
+                { "code": "PROPOSAL", "labelKo": "승인원 심사", "labelEn": "Approval Review" },
+                { "code": "NEGOTIATION", "labelKo": "초도양산 협의", "labelEn": "Pilot Production" },
+                { "code": "WON", "labelKo": "본수주", "labelEn": "Mass Production Order" },
+                { "code": "LOST", "labelKo": "실주", "labelEn": "Lost" }
+            ]
+        },
+        {
+            "code": "CHANNEL",
+            "nameKo": "채널/리셀러",
+            "nameEn": "Channel/Reseller",
+            "stages": [
+                { "code": "OPEN", "labelKo": "문의", "labelEn": "Inquiry" },
+                { "code": "DISCOVERY", "labelKo": "데모/검토", "labelEn": "Demo & Review" },
+                { "code": "PROPOSAL", "labelKo": "견적", "labelEn": "Quotation" },
+                { "code": "NEGOTIATION", "labelKo": "대리점 계약", "labelEn": "Partner Agreement" },
+                { "code": "WON", "labelKo": "발주", "labelEn": "Order Placed" },
+                { "code": "LOST", "labelKo": "실주", "labelEn": "Lost" }
+            ]
+        },
+        {
+            "code": "PROCUREMENT",
+            "nameKo": "공공/조달",
+            "nameEn": "Public Procurement",
+            "stages": [
+                { "code": "OPEN", "labelKo": "공고 확인", "labelEn": "Notice Review" },
+                { "code": "DISCOVERY", "labelKo": "규격 검토", "labelEn": "Spec Check" },
+                { "code": "PROPOSAL", "labelKo": "입찰 제출", "labelEn": "Bid Submitted" },
+                { "code": "NEGOTIATION", "labelKo": "적격심사", "labelEn": "Qualification" },
+                { "code": "WON", "labelKo": "낙찰", "labelEn": "Awarded" },
+                { "code": "LOST", "labelKo": "유찰", "labelEn": "Failed Bid" }
+            ]
+        }
+    ])
+}
+
 pub fn insight_decision(current: &str, next: &str) -> bool {
     current == "PROPOSED" && (next == "ACCEPTED" || next == "REJECTED")
 }
@@ -111,5 +171,17 @@ mod tests {
         assert!(assert_handoff("WON", None, "NOT_REQUESTED").is_some_and(|m| m.contains("Customer")));
         assert!(assert_handoff("WON", Some("customer"), "PENDING").is_some_and(|m| m.contains("already")));
         assert!(assert_handoff("WON", Some("customer"), "NOT_REQUESTED").is_none());
+    }
+
+    #[test]
+    fn pipeline_metadata_covers_all_types() {
+        let meta = pipeline_metadata();
+        let arr = meta.as_array().unwrap();
+        assert_eq!(arr.len(), PIPELINES.len());
+        for p in arr {
+            let code = p["code"].as_str().unwrap();
+            assert!(PIPELINES.contains(&code));
+            assert_eq!(p["stages"].as_array().unwrap().len(), 6);
+        }
     }
 }

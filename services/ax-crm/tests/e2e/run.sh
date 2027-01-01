@@ -221,5 +221,36 @@ check "metrics quote rate" "$(j "d['quotes']['approvalRate']")" 100.0
 check "metrics out of scope" "$(call pmgr2 GET /partner/metrics)" 200
 check "metrics out of scope empty" "$(j "(d['dealRegistrations']['byStatus'], d['dealRegistrations']['approvalRate'])")" "([], None)"
 check "metrics admin" "$(call admin GET /partner/metrics)" 200
+# 멀티 파이프라인: 메타데이터 4종, 생성·필터·대시보드 byPipeline
+check "pipelines list" "$(call rep GET /pipelines)" 200
+check "pipelines count" "$(j "len(d['items'])")" 4
+check "opp enterprise oem" "$(call rep POST /opportunities '' '{"name":"OEM Battery Deal","pipelineType":"ENTERPRISE_OEM","expectedAmount":"1000","currency":"KRW","salesOrgCode":"KR01"}')" 201
+check "opp oem type" "$(j "d['pipelineType']")" "ENTERPRISE_OEM"
+check "opp filter oem" "$(call rep GET '/opportunities?pipelineType=ENTERPRISE_OEM')" 200
+check "opp filter oem found" "$(j "all(i['pipelineType']=='ENTERPRISE_OEM' for i in d['items']) and len(d['items'])>=1")" True
+check "dashboard byPipeline" "$(call rep GET /dashboards/pipeline)" 200
+check "dashboard has oem" "$(j "any(i['pipelineType']=='ENTERPRISE_OEM' for i in d['byPipeline'])")" True
+# 리드 자동 배정 규칙 (리캐치 벤치마킹)
+check "routing rule partner 403" "$(call p1 GET /lead-routing-rules)" 403
+check "routing rule create" "$(call pmgr POST /lead-routing-rules '' '{"name":"Web Auto","priority":10,"source":"EXHIBITION_E2E","assignMode":"INTERNAL","assignOwnerId":"routed-rep"}')" 201; RID=$(j "d['id']"); RV=$(j "d['version']")
+check "routing lead create" "$(call rep POST /leads '' '{"prospectName":"Route Co","source":"EXHIBITION_E2E","salesOrgCode":"KR01"}')" 201; RLD=$(j "d['id']"); RLV=$(j "d['version']")
+check "routing lead execute" "$(call pmgr POST /leads/$RLD/auto-route $RLV '{}')" 200
+check "routing lead owner" "$(j "d['lead']['ownerId']")" "routed-rep"
+check "routing rule deactivate" "$(call pmgr PATCH /lead-routing-rules/$RID $RV '{"active":false}')" 200
+# 한국형 영업일보 (세일즈포인트 벤치마킹)
+check "daily report create" "$(call rep POST /daily-reports '' "{\"reportDate\":\"$TDAY\",\"salesOrgCode\":\"KR01\",\"summary\":\"고객 미팅 완료\",\"nextPlan\":\"견적 발송\"}")" 201; DR=$(j "d['id']"); DRV=$(j "d['version']")
+check "daily report dup 409" "$(call rep POST /daily-reports '' "{\"reportDate\":\"$TDAY\",\"salesOrgCode\":\"KR01\",\"summary\":\"중복\"}")" 409
+check "daily report patch" "$(call rep PATCH /daily-reports/$DR $DRV '{"summary":"고객 미팅 및 샘플 협의"}')" 200; DRV=$(j "d['version']")
+check "daily report submit" "$(call rep POST /daily-reports/$DR/submit $DRV)" 200; DRV=$(j "d['version']")
+check "daily report review" "$(call pmgr POST /daily-reports/$DR/review $DRV '{"comment":"확인했습니다"}')" 200
+check "daily report reviewed" "$(j "d['status']")" "REVIEWED"
+# 파트너 MDF 신청·승인·집행 증적 워크플로우
+check "mdf create usd" "$(call p1 POST /partner/mdf-requests '' '{"title":"2027 Exhibition","campaignType":"EXHIBITION","currency":"USD","requestedAmount":"100","plannedStartDate":"2027-02-01","plannedEndDate":"2027-02-03","salesOrgCode":"KR01","description":"부스 공동 운영"}')" 201; MDF=$(j "d['id']"); MV=$(j "d['version']")
+check "mdf fx locked" "$(j "d['requestedAmountKrw']")" "140000.0000"
+check "mdf submit" "$(call p1 POST /partner/mdf-requests/$MDF/submit $MV)" 200; MV=$(j "d['version']")
+check "mdf approve" "$(call pmgr POST /partner/mdf-requests/$MDF/review $MV '{"decision":"APPROVE","note":"승인"}')" 200; MV=$(j "d['version']")
+check "mdf claim" "$(call p1 POST /partner/mdf-requests/$MDF/claim $MV '{"actualSpendAmount":"95","evidenceNote":"영수증 첨부 완료"}')" 200; MV=$(j "d['version']")
+check "mdf close" "$(call pmgr POST /partner/mdf-requests/$MDF/close $MV)" 200
+check "mdf closed" "$(j "d['status']")" "CLOSED"
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

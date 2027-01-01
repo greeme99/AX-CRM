@@ -46,6 +46,15 @@ pub async fn fix_quote(conn: &mut PgConnection, id: Uuid) -> ApiResult<()> {
     fixed.map(|_| ()).ok_or_else(rate_missing)
 }
 
+/// 파트너 MDF 신청액의 환율·환율일·KRW 환산액을 고정한다.
+pub async fn fix_mdf(conn: &mut PgConnection, id: Uuid) -> ApiResult<()> {
+    let fixed: Option<Uuid> = sqlx::query_scalar(&format!("update crm.partner_mdf_requests m set fx_rate=r.rate, fx_rate_date=r.rate_date, requested_amount_krw=round(m.requested_amount*r.rate, 4) from crm.partner_mdf_requests s {RATE_PICK} where m.id=$1 and s.id=m.id returning m.id"))
+        .bind(id)
+        .fetch_optional(conn)
+        .await?;
+    fixed.map(|_| ()).ok_or_else(rate_missing)
+}
+
 /// 양수 decimal 문자열(정수 12자리, 소수 6자리 이내)만 허용한다.
 fn rate(value: &str) -> ApiResult<()> {
     let (int, frac) = value

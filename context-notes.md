@@ -262,3 +262,12 @@
 - 연락처 목록 API가 페이지 응답(`{items,page,size,total}`, e5b30bf)으로 바뀌어 포털 [고객 정보] 탭이 배열로 읽다 깨질 상태였다. `items`를 쓰도록 고쳤다.
 - 포털이 호출하는 목록 API 응답 형태를 로컬 스택에서 전수 점검했다. 연락처 외(Lead·Opportunity·Deal·견적·견적 이력·환율·배정·배정 현황·타임라인)는 포털 읽기 방식과 일치했다.
 - 검증: `node --check`, 로컬 포털 admin으로 8개 탭 전부 오류 없이 표시, 연락처 → Account 360 표시 확인.
+
+## 2027-01-01 벤치마킹 동등성 기능 증분·UI/UX 보완
+
+- **멀티 파이프라인**: `opportunities.pipeline_type`(`STANDARD`·`ENTERPRISE_OEM`·`CHANNEL`·`PROCUREMENT`) migration·필터·`GET /api/v1/pipelines`·대시보드 `byPipeline` 집계를 추가했다.
+- **리드 자동 배정(리캐치)**: `crm.lead_routing_rules`·`/api/v1/lead-routing-rules`(등록·수정·조회)·`POST /api/v1/leads/:id/auto-route`(내부 담당 또는 파트너 배정, 감사 로그·Outbox 발행)를 추가했다.
+- **한국형 영업일보(세일즈포인트)**: `crm.sales_daily_reports`·`/api/v1/daily-reports`(일별 활동 건수 자동 집계·초안·수정·제출·매니저 검토)를 추가했다. E2E에서 발견된 `crm:sales` 역할 상수 불일치를 `crm:sales-representative`로 정정했다.
+- **파트너 MDF(PRM Phase 4)**: `crm.partner_mdf_requests`·`/api/v1/partner/mdf-requests`(FX 환율 고정·제출·승인/반려·증적 제출·종결, 회계·지급은 ERP 경계 유지)를 추가했다.
+- **포털 UI/UX**: 다국어(`portal/i18n.js`, KO/EN 전환), Opportunity 칸반 보드·파이프라인 필터, 영업일보 탭, MDF 패널, 한국형 견적서 인쇄 미리보기(`@media print`), Account 360 하위 계층 트리, Forecast 수주·출하 달성률 바, 좁은 창 반응형 레이아웃·대화상자 중앙 정렬을 반영했다.
+- 검증: `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 43/43 통과, 격리 PostgreSQL + 임시 JWKS E2E `RESULT pass=205 fail=0` 통과.
