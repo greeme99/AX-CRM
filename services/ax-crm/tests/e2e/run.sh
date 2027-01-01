@@ -274,5 +274,17 @@ check "approval status approved" "$(j "d['status']")" "APPROVED"
 # AI 룰 엔진 인사이트 자동 생성 (Human-in-the-loop)
 check "insights generate" "$(call rep POST /insights/generate)" 200
 check "insights generate engine" "$(j "d['engine']")" "crm-rule-engine-v1"
+# 서비스 요청 SLA 요약·이력, 클레임 Triage·요약, 통합 경영 대시보드
+check "sr summary" "$(call rep GET /service-requests/summary)" 200
+check "sr summary has total" "$(j "d['total'] >= 1")" True
+check "sr sla events" "$(call rep GET /service-requests/$SR/sla-events)" 200
+check "sr sla events count" "$(j "len(d['items']) >= 1")" True
+check "claim triage create" "$(call agent POST /customer-claims '' '{"erpCustomerId":"'$CUST'","title":"분류 테스트","description":"외관 스크래치","severity":"HIGH"}')" 201; TCL=$(j "d['id']"); TCLV=$(j "d['version']")
+check "claim triage" "$(call agent POST /customer-claims/$TCL/triage $TCLV)" 200
+check "claim triage status" "$(j "d['status']")" "TRIAGED"
+check "claim summary" "$(call rep GET /customer-claims/summary)" 200
+check "claim summary triaged" "$(j "d['triagedCount'] >= 1")" True
+check "executive dashboard" "$(call rep GET /dashboards/executive)" 200
+check "executive has keys" "$(j "all(k in d for k in ('activeAgreements','pendingApprovals','proposedInsights','activeRoutingRules'))")" True
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

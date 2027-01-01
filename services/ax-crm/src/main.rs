@@ -203,6 +203,7 @@ fn api(app: App) -> Router {
         .route("/opportunities/:id/handoff", post(s::request_handoff))
         .route("/pipelines", get(s::list_pipelines))
         .route("/dashboards/pipeline", get(s::pipeline_dashboard))
+        .route("/dashboards/executive", get(v::executive_summary))
         .route("/contacts", get(s::list_contacts).post(s::create_contact))
         .route(
             "/contacts/:id",
@@ -219,7 +220,9 @@ fn api(app: App) -> Router {
             "/service-requests",
             get(v::list_requests).post(v::create_request),
         )
+        .route("/service-requests/summary", get(v::requests_summary))
         .route("/service-requests/:id", get(v::get_request))
+        .route("/service-requests/:id/sla-events", get(v::list_sla_events))
         .route("/service-requests/:id/assign", post(v::assign_request))
         .route(
             "/service-requests/:id/status",
@@ -231,7 +234,9 @@ fn api(app: App) -> Router {
             "/customer-claims",
             get(v::list_claims).post(v::create_claim),
         )
+        .route("/customer-claims/summary", get(v::claims_summary))
         .route("/customer-claims/:id", get(v::get_claim))
+        .route("/customer-claims/:id/triage", post(v::triage_claim))
         .route("/customer-claims/:id/refer-to-qms", post(v::refer_claim))
         .route("/customer-claims/:id/close", post(v::close_claim))
         .route("/insights", get(v::list_insights))

@@ -280,3 +280,10 @@
 - **AI 인사이트 룰 엔진**: `POST /api/v1/insights/generate`(14일 이상 정체 기회, SLA 초과 요청, 협상 단계 기회 분석 → Human-in-the-loop 제안 생성).
 - **포털 UX**: HTML5 드래그앤드롭 칸반, 4개 국어(KO/EN/ZH/ES) 선택기(`portal/i18n.js`), 견적서 인쇄(정식 번호·공급가액·VAT 10%·합계), Sales Agreement 달성률, 품의·승인원, 파트너 등급/리베이트 카드 반영.
 - 검증: `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 43/43 통과, 격리 PostgreSQL + 임시 JWKS E2E `RESULT pass=223 fail=0` 통과.
+
+## 2027-01-01 서비스 요청·클레임·영업 분석 100% 완성 (v0.4.0)
+
+- **서비스 요청·SLA**: `GET /api/v1/service-requests/summary`(전체·미해결·초과·SLA 준수율), `GET /api/v1/service-requests/:id/sla-events`(SLA 이력 타임라인) 추가 및 포털 KPI·이력 패널 반영.
+- **고객 클레임·QMS 이관**: `POST /api/v1/customer-claims/:id/triage`(분류 전이), `GET /api/v1/customer-claims/summary`(상태별 요약) 추가 및 포털 KPI·분류 버튼 반영.
+- **영업 분석·통합 대시보드**: `GET /api/v1/dashboards/executive`(활성 장기 공급 계약·결재 대기 품의·AI 제안·활성 자동 배정 규칙 집계), 포털 통합 KPI·CSV 내보내기 추가.
+- 검증: `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 43/43 통과, 격리 PostgreSQL + 임시 JWKS E2E `RESULT pass=234 fail=0` 통과.

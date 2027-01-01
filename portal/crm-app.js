@@ -405,8 +405,25 @@ const views = {
   } },
 
   requests: { menu: '서비스 요청', async draw() {
-    const { items } = await api('/service-requests?size=100');
-    return card('서비스 요청·SLA', table(items, [['title', '제목'], ['priority', '우선순위'], ['status', '상태'], ['assigneeId', '담당'], ['responseDueAt', '응답 기한'], ['resolutionDueAt', '해결 기한']], (r) => [
+    const [{ items }, summary] = await Promise.all([
+      api('/service-requests?size=100'),
+      api('/service-requests/summary').catch(() => ({ total: 0, openCount: 0, overdueCount: 0, slaComplianceRate: null })),
+    ]);
+    const slaPanel = el('div', {});
+    const kpi = (label, value, note) => el('div', { class: 'ep-kpi-card' }, el('span', {}, label), el('strong', {}, String(value)), el('small', {}, note));
+    const kpis = el('div', { class: 'ep-kpi-grid' },
+      kpi('전체 요청', summary.total ?? 0, '범위 내 전체'),
+      kpi('미해결 요청', summary.openCount ?? 0, 'SLA 관리 대상'),
+      kpi('SLA 초과', summary.overdueCount ?? 0, '해결 기한 경과'),
+      kpi('SLA 준수율', summary.slaComplianceRate == null ? '-' : `${summary.slaComplianceRate}%`, '전체 대비'));
+    const showSla = async (r) => {
+      const res = await api(`/service-requests/${r.id}/sla-events`);
+      slaPanel.replaceChildren(card(`SLA 이력 · ${r.title}`, (res.items || []).length
+        ? el('ul', { class: 'timeline' }, ...res.items.map((e) => el('li', {}, `${fmt(e.occurredAt)} [${e.eventType}] ${JSON.stringify(e.detail || {})}`)))
+        : el('p', { class: 'status-line' }, 'SLA 이력이 없습니다')));
+    };
+    const list = card('서비스 요청·SLA', table(items, [['title', '제목'], ['priority', '우선순위'], ['status', '상태'], ['assigneeId', '담당'], ['responseDueAt', '응답 기한'], ['resolutionDueAt', '해결 기한']], (r) => [
+      ['SLA 이력', () => showSla(r)],
       ['배정', () => ask('서비스 요청 배정', [{ name: 'queue', label: '큐', required: true }, { name: 'assigneeId', label: '담당자 ID', required: true }],
         (v) => api(`/service-requests/${r.id}/assign`, { method: 'POST', version: r.version, body: v }))],
       ['상태 변경', () => ask('상태 변경', [{ name: 'status', label: '상태', options: ['IN_PROGRESS', 'WAITING_CUSTOMER'] }, { name: 'reason', label: '사유' }],
@@ -418,11 +435,22 @@ const views = {
       { name: 'erpCustomerId', label: 'ERP 고객 ID (UUID)', required: true }, { name: 'title', label: '제목', required: true },
       { name: 'description', label: '내용', multiline: true, required: true }, { name: 'priority', label: '우선순위', options: PRIORITY },
     ], (v) => api('/service-requests', { method: 'POST', body: v }))));
+    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, kpis, list, slaPanel);
   } },
 
   claims: { menu: '고객 클레임', async draw() {
-    const { items } = await api('/customer-claims?size=100');
-    return card('고객 클레임·QMS 이관', table(items, [['title', '제목'], ['severity', '심각도'], ['status', '상태'], ['qmsCaseId', 'QMS 사례'], ['customerCommunicationStatus', '고객 회신']], (r) => [
+    const [{ items }, summary] = await Promise.all([
+      api('/customer-claims?size=100'),
+      api('/customer-claims/summary').catch(() => ({ total: 0, receivedCount: 0, triagedCount: 0, referredCount: 0, responseReadyCount: 0, closedCount: 0 })),
+    ]);
+    const kpi = (label, value, note) => el('div', { class: 'ep-kpi-card' }, el('span', {}, label), el('strong', {}, String(value)), el('small', {}, note));
+    const kpis = el('div', { class: 'ep-kpi-grid' },
+      kpi('전체 클레임', summary.total ?? 0, '범위 내 전체'),
+      kpi('접수/분류', (summary.receivedCount ?? 0) + (summary.triagedCount ?? 0), `접수 ${summary.receivedCount ?? 0} · 분류 ${summary.triagedCount ?? 0}`),
+      kpi('QMS 조사 중', summary.referredCount ?? 0, 'QMS Case 연계'),
+      kpi('회신 준비', summary.responseReadyCount ?? 0, `종결 ${summary.closedCount ?? 0}건`));
+    const list = card('고객 클레임·QMS 이관', table(items, [['title', '제목'], ['severity', '심각도'], ['status', '상태'], ['qmsCaseId', 'QMS 사례'], ['customerCommunicationStatus', '고객 회신']], (r) => [
+      ...(r.status === 'RECEIVED' ? [['분류(Triage)', async () => { await api(`/customer-claims/${r.id}/triage`, { method: 'POST', version: r.version }); await render(current); say('클레임 분류 완료'); }]] : []),
       ['QMS 이관', async () => { await api(`/customer-claims/${r.id}/refer-to-qms`, { method: 'POST', version: r.version }); await render(current); say('QMS 이관 요청 완료'); }],
       ['종결', () => ask('클레임 종결', [{ name: 'customerResponse', label: '고객 회신 내용', multiline: true, required: true }],
         (v) => api(`/customer-claims/${r.id}/close`, { method: 'POST', version: r.version, body: v }))],
@@ -431,13 +459,18 @@ const views = {
       { name: 'title', label: '제목', required: true }, { name: 'description', label: '내용', multiline: true, required: true },
       { name: 'severity', label: '심각도', options: PRIORITY },
     ], (v) => api('/customer-claims', { method: 'POST', body: v }))));
+    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, kpis, list);
   } },
 
   analytics: { menu: '영업 분석', async draw() {
-    // 기회는 /dashboards/pipeline 집계를 쓰고, 서비스 요청·클레임·인사이트는 페이지 응답({ items })이다(최대 100건 기준 집계).
-    const [pipeline, requestsPage, claimsPage, insightsPage] = await Promise.all([api('/dashboards/pipeline'), api('/service-requests?size=100'), api('/customer-claims?size=100'), api('/insights?size=100')]);
-    const requests = requestsPage.items;
-    const claims = claimsPage.items;
+    // 기회는 /dashboards/pipeline·/dashboards/executive 집계를 쓰고, 서비스 요청·클레임·인사이트는 페이지 응답({ items })이다.
+    const [pipeline, exec, srSum, clSum, insightsPage] = await Promise.all([
+      api('/dashboards/pipeline'),
+      api('/dashboards/executive').catch(() => ({ activeAgreements: 0, pendingApprovals: 0, proposedInsights: 0, activeRoutingRules: 0 })),
+      api('/service-requests/summary').catch(() => ({ openCount: 0, slaComplianceRate: null })),
+      api('/customer-claims/summary').catch(() => ({ referredCount: 0, responseReadyCount: 0 })),
+      api('/insights?size=100'),
+    ]);
     const insights = insightsPage.items;
     const open = pipeline.items.filter((o) => o.status === 'OPEN');
     const openCount = open.reduce((sum, row) => sum + Number(row.opportunityCount || 0), 0);
@@ -446,11 +479,20 @@ const views = {
     const kpis = el('div', { class: 'ep-kpi-grid' },
       kpi('진행 중 기회', openCount, `전체 ${pipeline.total.opportunityCount}건`),
       kpi('수주(WON)', wonCount, 'CRM 전체 원장 기준'),
-      kpi('미해결 서비스 요청', requests.filter((r) => !['RESOLVED', 'CLOSED'].includes(r.status)).length, 'SLA 관리 대상'),
-      kpi('진행 중 클레임', claims.filter((c) => c.status !== 'CLOSED').length, 'QMS 연계 포함'));
+      kpi('SLA 준수율', srSum.slaComplianceRate == null ? '-' : `${srSum.slaComplianceRate}%`, `미해결 ${srSum.openCount ?? 0}건`),
+      kpi('QMS 회신 대기/준비', `${clSum.referredCount ?? 0} / ${clSum.responseReadyCount ?? 0}`, '클레임 연계 현황'),
+      kpi('활성 장기 공급 계약', exec.activeAgreements ?? 0, `자동 배정 규칙 ${exec.activeRoutingRules ?? 0}건`),
+      kpi('결재 대기 품의', exec.pendingApprovals ?? 0, `AI 검토 대기 ${exec.proposedInsights ?? 0}건`));
+    const exportCsv = () => {
+      const lines = [['stage', 'status', 'opportunityCount', 'expectedAmount', 'weightedAmount'].join(',')];
+      for (const r of pipeline.items) lines.push([r.stage, r.status, r.opportunityCount, r.expectedAmount, r.weightedAmount].join(','));
+      const url = URL.createObjectURL(new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8;' }));
+      const a = el('a', { href: url, download: 'ax-crm-pipeline-summary.csv' });
+      document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    };
     const pipelineSummary = card('파이프라인 단계별 요약', table(pipeline.items, [
       ['stage', '단계'], ['status', '상태'], ['opportunityCount', '기회 수'], ['expectedAmount', '예상 금액'], ['weightedAmount', '가중 금액'],
-    ], () => []));
+    ], () => []), button('CSV 내보내기', exportCsv));
     const byPipelineSummary = card('파이프라인 유형별 현황', table(pipeline.byPipeline || [], [
       ['pipelineType', '파이프라인'], ['opportunityCount', '전체'], ['openCount', '진행 중'], ['wonCount', '수주'], ['expectedAmount', '예상 금액'], ['weightedAmount', '가중 금액'],
     ], () => []));

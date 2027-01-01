@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     auth::Actor,
-    db::{audit, event, new_id, one_of, opt_text, text, version, INSIGHT_ROW, ROW},
+    db::{audit, camel, event, new_id, one_of, opt_text, text, version, INSIGHT_ROW, ROW},
     policy,
     problem::{problem, ApiResult, Body},
     sales::{conflict, find, find_customer_scoped, find_scoped, out, page, require_customer_scope, s, status_filter, uuid_filter, Q},
@@ -181,6 +181,42 @@ pub async fn close_request(State(a): State<App>, actor: Actor, Path(id): Path<Uu
     out(StatusCode::OK, find_customer_scoped(&a.pool, ROW, "service_requests", "Service Request", id, &actor).await?)
 }
 
+/// 서비스 요청의 SLA 이벤트 이력을 조회한다.
+pub async fn list_sla_events(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    actor.read()?;
+    find_customer_scoped(&a.pool, ROW, "service_requests", "Service Request", id, &actor).await?;
+    let items: Vec<Value> = sqlx::query_scalar(
+        "select to_jsonb(e) from crm.sla_events e where e.service_request_id=$1 order by e.occurred_at asc",
+    )
+    .bind(id)
+    .fetch_all(&a.pool)
+    .await?;
+    out(StatusCode::OK, json!({ "items": camel(Value::Array(items)) }))
+}
+
+/// 서비스 요청 SLA 요약(전체·미해결·초과·준수율)을 반환한다.
+pub async fn requests_summary(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+    actor.read()?;
+    let scope = "company_code=$1 and ($2 or exists (select 1 from crm.account_hierarchy h where h.company_code=service_requests.company_code and h.erp_customer_id=service_requests.erp_customer_id and (h.sales_org_code = any($3) or h.business_unit_code = any($4))))";
+    let row: Value = sqlx::query_scalar(&format!(
+        "select jsonb_build_object(\
+            'total', count(*), \
+            'openCount', count(*) filter (where status not in ('RESOLVED','CLOSED')), \
+            'resolvedCount', count(*) filter (where status='RESOLVED'), \
+            'closedCount', count(*) filter (where status='CLOSED'), \
+            'overdueCount', count(*) filter (where status not in ('RESOLVED','CLOSED') and resolution_due_at < now()), \
+            'slaComplianceRate', case when count(*) = 0 then null else round((count(*) filter (where (resolved_at is not null and resolved_at <= resolution_due_at) or (resolved_at is null and status not in ('RESOLVED','CLOSED') and resolution_due_at >= now())))::numeric * 100 / count(*), 1)::float8 end\
+         ) from crm.service_requests where {scope}"
+    ))
+    .bind(&actor.company_code)
+    .bind(actor.unrestricted_scope())
+    .bind(&actor.sales_org_codes)
+    .bind(&actor.business_unit_codes)
+    .fetch_one(&a.pool)
+    .await?;
+    out(StatusCode::OK, row)
+}
+
 // ---------- Customer Claim ----------
 
 pub async fn list_claims(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
@@ -276,6 +312,47 @@ pub async fn close_claim(State(a): State<App>, actor: Actor, Path(id): Path<Uuid
     let row = find_customer_scoped(&mut *tx, ROW, "customer_claims", "Customer Claim", id, &actor).await?;
     event(&mut *tx, "com.ax.crm.customer-claim.closed.v1", json!({ "claimId": id, "qmsCaseId": current.get("qms_case_id"), "closedAt": row.get("closed_at"), "companyCode": actor.company_code })).await?;
     tx.commit().await?;
+    out(StatusCode::OK, row)
+}
+
+/// 고객 클레임 분류(RECEIVED → TRIAGED) 전이를 처리한다.
+pub async fn triage_claim(State(a): State<App>, actor: Actor, Path(id): Path<Uuid>, h: HeaderMap) -> ApiResult<Response> {
+    actor.require(SERVICE)?;
+    let current = find_customer_scoped(&a.pool, ROW, "customer_claims", "Customer Claim", id, &actor).await?;
+    let v = version(&h)?;
+    if !policy::can_transition(policy::CLAIM, s(&current, "status"), "TRIAGED") {
+        return Err(problem(409, "Only RECEIVED claim can be triaged"));
+    }
+    let mut tx = a.pool.begin().await?;
+    let r = sqlx::query("update crm.customer_claims set status='TRIAGED',version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).execute(&mut *tx).await?;
+    conflict(r.rows_affected(), "Customer Claim")?;
+    audit(&mut *tx, &actor, "CUSTOMER_CLAIM_TRIAGED", "CustomerClaim", id, None).await?;
+    let row = find_customer_scoped(&mut *tx, ROW, "customer_claims", "Customer Claim", id, &actor).await?;
+    tx.commit().await?;
+    out(StatusCode::OK, row)
+}
+
+/// 고객 클레임 상태별 요약(접수·분류·QMS 조사·회신 준비·종결)을 반환한다.
+pub async fn claims_summary(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+    actor.read()?;
+    let scope = "company_code=$1 and ($2 or exists (select 1 from crm.account_hierarchy h where h.company_code=customer_claims.company_code and h.erp_customer_id=customer_claims.erp_customer_id and (h.sales_org_code = any($3) or h.business_unit_code = any($4))))";
+    let row: Value = sqlx::query_scalar(&format!(
+        "select jsonb_build_object(\
+            'total', count(*), \
+            'receivedCount', count(*) filter (where status='RECEIVED'), \
+            'triagedCount', count(*) filter (where status='TRIAGED'), \
+            'referredCount', count(*) filter (where status='REFERRED_TO_QMS'), \
+            'responseReadyCount', count(*) filter (where status='RESPONSE_READY'), \
+            'closedCount', count(*) filter (where status='CLOSED')\
+         ) from crm.customer_claims where {scope}"
+    ))
+    .bind(&actor.company_code)
+    .bind(actor.unrestricted_scope())
+    .bind(&actor.sales_org_codes)
+    .bind(&actor.business_unit_codes)
+    .fetch_one(&a.pool)
+    .await?;
     out(StatusCode::OK, row)
 }
 
@@ -378,5 +455,22 @@ pub async fn generate_insights(State(a): State<App>, actor: Actor) -> ApiResult<
     }
 
     out(StatusCode::OK, json!({ "generatedCount": created, "engine": "crm-rule-engine-v1" }))
+}
+
+/// 경영진·영업 분석용 통합 요약(장기 공급 계약·결재 대기·AI 제안)을 반환한다.
+pub async fn executive_summary(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+    actor.read()?;
+    let row: Value = sqlx::query_scalar(
+        "select jsonb_build_object(\
+            'activeAgreements', (select count(*) from crm.sales_agreements where company_code=$1 and status='ACTIVE'), \
+            'pendingApprovals', (select count(*) from crm.approval_requests where company_code=$1 and status='PENDING'), \
+            'proposedInsights', (select count(*) from crm.insights where company_code=$1 and status='PROPOSED'), \
+            'activeRoutingRules', (select count(*) from crm.lead_routing_rules where company_code=$1 and active=true)\
+         )",
+    )
+    .bind(&actor.company_code)
+    .fetch_one(&a.pool)
+    .await?;
+    out(StatusCode::OK, row)
 }
 
