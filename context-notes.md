@@ -329,3 +329,10 @@
 - `kpi.rs` (`GET /kpis/targets`, `DELETE /kpis/targets/:id`), `report.rs` (`PUT /win-loss-codes`, `DELETE /win-loss-codes/:id`, 기본 14종 자동 시드), `activity.rs` (`GET·PUT /stage-templates`, `DELETE /stage-templates/:id`, 기본 15종 자동 시드).
 - 포털 `MDM > 영업 기준정보 (KPI·사유·체크리스트)` 7번째 서브 탭 추가 (`portal/crm-app.js`) — 등록·수정·삭제 지원.
 - 검증: JS 6/6 균형, `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 44/44 통과, 격리 E2E `RESULT pass=292 fail=0`, 라이브 데몬 재기동(`4060` 200, `3003` 200).
+
+## 2027-01-02 전용 KPI 리포트 페이지 (`kpi-report.html` / `kpi-report.js`)
+
+- `대시보드` 상단 및 `영업 분석 > KPI 관리` 카드에 **`KPI 리포트 ↗`** 버튼 추가 (전체 로그인 사용자 노출, 파트너 전용 계정 숨김).
+- 새 창 오픈 (`window.open`), 상단 **`메인으로 돌아가기`** 버튼 (`window.close()` + 미닫힘 시 `./crm.html#dashboard` 복귀).
+- 2페이지 A4 가로 인쇄(`@media print`): 1p(5대 KPI 스파크라인/바늘 게이지 + 12개월 목표 대비 실적 막대/목표선 + 전환·SLA 미니 도넛), 2p(파이프라인 레이더 차트 + Deal Class A/B/C + Win/Loss 반원 게이지/표 + MDM 3대 품질 게이지 + 전망 vs 실적 이중 영역 + Sales/Partner 랭킹).
+- 검증: JS 7/7 균형, 라이브 `kpi-report.html=200`, `kpi-report.js=200`, API `ready`.

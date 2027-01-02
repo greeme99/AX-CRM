@@ -130,7 +130,7 @@ const fxHint = (request) => request.catch((err) => {
 });
 
 const views = {
-  dashboard: { menu: '대시보드', draw: () => drawCombinedDashboard(api, { el, card, pill, fmt }, isPartnerOnly() ? 'prm' : 'crm') },
+  dashboard: { menu: '대시보드', draw: () => drawCombinedDashboard(api, { el, card, pill, fmt }, isPartnerOnly() ? 'prm' : 'crm', { showKpiReport: !isPartnerOnly() }) },
   leads: { menu: 'Lead', async draw() {
     const [page, rulesPage] = await Promise.all([
       api('/leads?size=100'),
@@ -845,7 +845,10 @@ const views = {
         method: 'PUT',
         body: { kpiCode: k.kpiCode, period: v.period, targetValue: Number(v.targetValue), warnThresholdPct: Number(v.warnThresholdPct || 80) },
       }))]] : []),
-    ]));
+    ]), ...(!isPartnerOnly() ? [button('KPI 리포트 ↗', () => {
+      const p = kpiSum.period || new Date().toISOString().slice(0, 7);
+      window.open(`./kpi-report.html?period=${encodeURIComponent(p)}`, 'axCrmKpiReport', 'width=1440,height=920,noopener=no');
+    })] : []));
     const meetingCard = card('Sales Meeting 지원 (Deal Class A/B/C · Top 10 · Win/Loss)', el('div', { style: 'display:flex;flex-direction:column;gap:14px' },
       table(meeting.stages || [], [['stage', '단계'], ['count', '건수'], ['amountKrw', '금액(KRW)'], ['classA', 'Class A (≥1.4억)'], ['classB', 'Class B (≥1,400만)'], ['classC', 'Class C']], () => []),
       el('strong', { style: 'font-size:0.86rem' }, 'Top 10 오픈 Deal'),

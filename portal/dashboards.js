@@ -331,7 +331,7 @@ export async function drawPrmDashboard(api, { el, card, pill }) {
 let activeDashMode = null;
 
 /** 단일 대시보드 화면 안에서 CRM / PRM 서브 탭을 전환한다. */
-export async function drawCombinedDashboard(api, helpers, defaultMode = 'crm') {
+export async function drawCombinedDashboard(api, helpers, defaultMode = 'crm', { showKpiReport = true } = {}) {
   const { el } = helpers;
   if (!activeDashMode) activeDashMode = defaultMode;
   const content = el('div', { class: 'dash-root' });
@@ -351,6 +351,15 @@ export async function drawCombinedDashboard(api, helpers, defaultMode = 'crm') {
   prmBtn.addEventListener('click', () => load('prm'));
 
   const switcher = el('div', { class: 'dash-tabs', role: 'tablist', 'aria-label': '대시보드 구분' }, crmBtn, prmBtn);
+  const kpiBtn = showKpiReport ? el('button', {
+    type: 'button',
+    class: 'btn btn-primary',
+    onclick: () => {
+      const p = new Date().toISOString().slice(0, 7);
+      window.open(`./kpi-report.html?period=${encodeURIComponent(p)}`, 'axCrmKpiReport', 'width=1440,height=920,noopener=no');
+    },
+  }, 'KPI 리포트 ↗') : null;
+  const topBar = el('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;' }, switcher, ...(kpiBtn ? [kpiBtn] : []));
   await load(activeDashMode);
-  return el('div', { class: 'dash-root' }, switcher, content);
+  return el('div', { class: 'dash-root' }, topBar, content);
 }
