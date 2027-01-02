@@ -208,7 +208,7 @@ export async function drawCrmDashboard(api, { el, card, pill, fmt }) {
   const recentLeads = card('최근 Lead', (d.recentLeads || []).length
     ? el('div', { class: 'ep-table-wrap' }, el('table', { class: 'ep-table' },
       el('thead', {}, el('tr', {}, ...['잠재 고객', '소스', '상태', '담당'].map((h) => el('th', {}, h)))),
-      el('tbody', {}, ...d.recentLeads.map((r) => el('tr', {}, el('td', {}, r.prospectName), el('td', {}, r.source || '-'), el('td', {}, pill(r.status)), el('td', { title: r.ownerId || '' }, userDisplay(r.ownerId, r.ownerName || r.contactName))))))
+      el('tbody', {}, ...d.recentLeads.map((r) => el('tr', {}, el('td', {}, r.prospectName), el('td', {}, r.source || '-'), el('td', {}, pill(r.status)), el('td', { title: r.ownerId || '' }, userDisplay(r.ownerId, r.ownerName || r.contactName)))))))
     : el('p', { class: 'status-line' }, '최근 Lead가 없습니다'));
 
   const recentOpps = card('최근 Opportunity', (d.recentOpportunities || []).length
@@ -243,7 +243,7 @@ export async function drawCrmDashboard(api, { el, card, pill, fmt }) {
     const topLeadsCard = card(`Top ${crmTopN} Lead`, (data.topLeads || []).length
       ? el('div', { class: 'ep-table-wrap' }, el('table', { class: 'ep-table' },
         el('thead', {}, el('tr', {}, ...['잠재 고객', '소스', '상태', '담당'].map((h) => el('th', {}, h)))),
-        el('tbody', {}, ...data.topLeads.map((r) => el('tr', {}, el('td', {}, r.prospectName), el('td', {}, r.source || '-'), el('td', {}, pill(r.status)), el('td', { title: r.ownerId || '' }, userDisplay(r.ownerId, r.ownerName || r.contactName))))))
+        el('tbody', {}, ...data.topLeads.map((r) => el('tr', {}, el('td', {}, r.prospectName), el('td', {}, r.source || '-'), el('td', {}, pill(r.status)), el('td', { title: r.ownerId || '' }, userDisplay(r.ownerId, r.ownerName || r.contactName)))))))
       : el('p', { class: 'status-line' }, '진행 중 Lead가 없습니다'), makeTopSel(changeTopN));
 
     const topOppsCard = card(`Top ${crmTopN} Opportunity`, (data.topOpportunities || []).length
