@@ -1,7 +1,7 @@
 // D4 환율표: CRM 관리자 일자별 KRW 환율 입력·조회와 저장 시점 환율 고정.
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{header, HeaderMap, StatusCode},
     response::Response,
 };
 use chrono::NaiveDate;
@@ -128,6 +128,144 @@ pub async fn put(
     .await?;
     tx.commit().await?;
     out(StatusCode::OK, row)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BulkRateRow {
+    currency: String,
+    rate_date: NaiveDate,
+    rate_to_krw: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BulkRateInput {
+    rows: Vec<BulkRateRow>,
+}
+
+async fn upsert_batch(
+    a: &App,
+    actor: &Actor,
+    rows: &[BulkRateRow],
+    source_tag: &str,
+    audit_action: &str,
+) -> ApiResult<Response> {
+    if rows.is_empty() || rows.len() > 500 {
+        return Err(problem(400, "Invalid request").detail("rows must contain 1..500 items"));
+    }
+    let mut tx = a.pool.begin().await?;
+    let mut applied = 0i64;
+    let mut skipped_krw = 0i64;
+    for r in rows {
+        let cur = currency(&r.currency)?;
+        if cur == BASE {
+            skipped_krw += 1;
+            continue;
+        }
+        rate(&r.rate_to_krw)?;
+        let by = format!("{source_tag}:{}", actor.actor_id);
+        let by_trunc: String = by.chars().take(100).collect();
+        sqlx::query(
+            "insert into crm.exchange_rates(id,company_code,currency,rate_date,rate_to_krw,updated_by) \
+             values($1,$2,$3,$4,$5::numeric,$6) \
+             on conflict (company_code,currency,rate_date) do update \
+             set rate_to_krw=excluded.rate_to_krw, updated_by=excluded.updated_by, updated_at=now()",
+        )
+        .bind(new_id())
+        .bind(&actor.company_code)
+        .bind(&cur)
+        .bind(r.rate_date)
+        .bind(&r.rate_to_krw)
+        .bind(&by_trunc)
+        .execute(&mut *tx)
+        .await?;
+        applied += 1;
+    }
+    let note = format!("source={source_tag} applied={applied} skippedKrw={skipped_krw}");
+    audit(&mut *tx, actor, audit_action, "ExchangeRate", new_id(), Some(&note)).await?;
+    tx.commit().await?;
+    out(
+        StatusCode::OK,
+        json!({ "source": source_tag, "applied": applied, "skippedKrw": skipped_krw }),
+    )
+}
+
+/// CSV 업로드 파싱 결과(일괄 환율 배열)를 검증·저장한다 (crm:admin 전용).
+pub async fn import_rates(
+    State(a): State<App>,
+    actor: Actor,
+    Body(input): Body<BulkRateInput>,
+) -> ApiResult<Response> {
+    actor.require(&["crm:admin"])?;
+    upsert_batch(&a, &actor, &input.rows, "CSV", "EXCHANGE_RATE_IMPORTED").await
+}
+
+/// AX-ERP 환율 응답(base_currency/quote_currency/rate/rate_date) 또는 CRM 표준 행을 BulkRateRow로 변환한다.
+fn parse_erp_rate(v: &Value) -> Option<BulkRateRow> {
+    if let (Some(c), Some(d), Some(r)) = (
+        v.get("currency").and_then(Value::as_str),
+        v.get("rateDate").or_else(|| v.get("rate_date")).and_then(Value::as_str).and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()),
+        v.get("rateToKrw").or_else(|| v.get("rate_to_krw")).map(|x| x.as_str().map(str::to_owned).unwrap_or_else(|| x.to_string())),
+    ) {
+        return Some(BulkRateRow { currency: c.to_owned(), rate_date: d, rate_to_krw: r });
+    }
+    let base = v.get("baseCurrency").or_else(|| v.get("base_currency")).and_then(Value::as_str)?.to_ascii_uppercase();
+    let quote = v.get("quoteCurrency").or_else(|| v.get("quote_currency")).and_then(Value::as_str)?.to_ascii_uppercase();
+    let rate_date = v.get("rateDate").or_else(|| v.get("rate_date")).and_then(Value::as_str).and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())?;
+    let raw_rate = v.get("rate")?.as_str().map(str::to_owned).unwrap_or_else(|| v.get("rate").unwrap().to_string());
+    if quote == BASE {
+        Some(BulkRateRow { currency: base, rate_date, rate_to_krw: raw_rate })
+    } else if base == BASE {
+        let num: f64 = raw_rate.parse().ok()?;
+        if num <= 0.0 { return None; }
+        Some(BulkRateRow { currency: quote, rate_date, rate_to_krw: format!("{:.6}", 1.0 / num).trim_end_matches('0').trim_end_matches('.').to_owned() })
+    } else {
+        None
+    }
+}
+
+/// ERP 환율 테이블 인터페이스 동기화 (crm:admin 전용).
+/// 요청 본문에 rows가 있으면 즉시 반영하고, 없으면 ERP_FX_URL(기본 AX-ERP :4020)에서 호출자 Bearer 토큰으로 Pull한다.
+pub async fn sync_erp(
+    State(a): State<App>,
+    actor: Actor,
+    headers: HeaderMap,
+    Body(input): Body<Option<BulkRateInput>>,
+) -> ApiResult<Response> {
+    actor.require(&["crm:admin"])?;
+    if let Some(payload) = input {
+        if !payload.rows.is_empty() {
+            return upsert_batch(&a, &actor, &payload.rows, "ERP_SYNC", "EXCHANGE_RATE_ERP_SYNCED").await;
+        }
+    }
+    let url = std::env::var("ERP_FX_URL")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:4020/api/v1/finance/exchange-rates".into());
+    let mut req = a.http.get(&url);
+    if let Some(auth) = headers.get(header::AUTHORIZATION) {
+        req = req.header(header::AUTHORIZATION, auth);
+    }
+    let raw: Value = req
+        .send()
+        .await
+        .map_err(|_| problem(502, "ERP FX request failed").detail(format!("failed to reach {url}")))?
+        .error_for_status()
+        .map_err(|e| problem(502, "ERP FX upstream error").detail(e.to_string()))?
+        .json()
+        .await
+        .map_err(|_| problem(502, "Invalid ERP FX response"))?;
+    let list = raw
+        .as_array()
+        .or_else(|| raw.get("items").and_then(Value::as_array))
+        .or_else(|| raw.get("rows").and_then(Value::as_array))
+        .ok_or_else(|| problem(502, "Invalid ERP FX response").detail("expected JSON array"))?;
+    let rows: Vec<BulkRateRow> = list.iter().filter_map(parse_erp_rate).collect();
+    if rows.is_empty() {
+        return out(StatusCode::OK, json!({ "source": "ERP_SYNC", "applied": 0, "skippedKrw": 0 }));
+    }
+    upsert_batch(&a, &actor, &rows, "ERP_SYNC", "EXCHANGE_RATE_ERP_SYNCED").await
 }
 
 #[cfg(test)]

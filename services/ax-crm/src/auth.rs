@@ -62,6 +62,9 @@ struct Claims {
     sales_org_codes: Vec<String>,
     #[serde(default)]
     business_unit_codes: Vec<String>,
+    name: Option<String>,
+    preferred_username: Option<String>,
+    email: Option<String>,
 }
 
 /// 요청 행위자. 업무 데이터는 항상 `company_code` 경계 안에서만 다룬다.
@@ -166,6 +169,28 @@ pub async fn authenticate(State(app): State<App>, mut req: Request, next: Next) 
     .await;
     match result {
         Ok(claims) => {
+            let display_name = claims
+                .name
+                .as_deref()
+                .filter(|v| !v.trim().is_empty())
+                .or_else(|| claims.preferred_username.as_deref().filter(|v| !v.trim().is_empty()))
+                .or_else(|| claims.email.as_deref().filter(|v| !v.trim().is_empty()))
+                .map(|v| v.trim().chars().take(200).collect::<String>());
+            if display_name.is_some() || claims.email.is_some() {
+                let email = claims.email.as_deref().map(|v| v.trim().chars().take(320).collect::<String>());
+                let _ = sqlx::query(
+                    "insert into crm.user_profiles(company_code,user_id,display_name,email,updated_at) values($1,$2,$3,$4,now()) \
+                     on conflict (company_code,user_id) do update set display_name=coalesce(excluded.display_name,crm.user_profiles.display_name), \
+                     email=coalesce(excluded.email,crm.user_profiles.email), updated_at=now() \
+                     where crm.user_profiles.display_name is distinct from excluded.display_name or crm.user_profiles.email is distinct from excluded.email",
+                )
+                .bind(&claims.company_code)
+                .bind(&claims.sub)
+                .bind(&display_name)
+                .bind(&email)
+                .execute(&app.pool)
+                .await;
+            }
             let trace_id = req.headers().get("x-trace-id").and_then(|h| h.to_str().ok()).map(|s| s.chars().take(100).collect());
             req.extensions_mut().insert(Actor {
                 actor_id: claims.sub,

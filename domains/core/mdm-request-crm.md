@@ -58,3 +58,9 @@ AX-Platform 원격 `@ax/event-schema` 0.9.0의 `mdm-events.ts`에 `partner.creat
 
 - ERP `POST /customers` 직접 생성: 기본 경로는 MDM이며, 직접 생성 경로는 예외용으로 유지한다(사용자 결정). 직접 생성 고객은 MDM ID와 연결되지 않으므로 CRM은 ERP `customer.updated.v1`로만 받는다.
 - 기존 dev 고객 `CUST-E2E-001`은 ERP·CRM 참조(ERP 수주 10, CRM 8개 테이블 35행)를 MDM 거래처 ID로 재정렬했다(2026-12-12). `scripts/verify-master-sync.sh`에 MDM=ERP=CRM ID 일치 검사를 추가했다.
+
+## 2027-01-01 ADR-CRM-001 (3단계) `PARTNER` 역할 동보 계약 요청
+
+- CRM은 `com.ax.mdm.partner.created.v1` / `updated.v1` 소비 시 활성 `CUSTOMER` 뿐 아니라 활성 `PARTNER` 역할도 단일 `crm.account_projections`에 반영하도록 확장했다.
+- MDM 정본 이벤트 `data.roles[]`에 대리점·리셀러·SI·에이전시 거래처의 `{ "role": "PARTNER", "isActive": true, "currency": "KRW" }` 발행 계약을 공식 포함해 달라.
+- 동일 법인이 고객이자 파트너인 경우 `CUSTOMER`와 `PARTNER` 두 역할을 동시에 포함해 발행한다.

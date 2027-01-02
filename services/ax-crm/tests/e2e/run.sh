@@ -292,5 +292,67 @@ check "crm dashboard keys" "$(j "all(k in d for k in ('kpis','leadFunnel','leadS
 check "prm dashboard" "$(call pmgr GET /dashboards/prm-overview)" 200
 check "prm dashboard keys" "$(j "all(k in d for k in ('kpis','dealFunnel','assignments','quotes','mdf','partnerBoard','recentDeals','recentRebates'))")" True
 check "prm dashboard partner" "$(call p1 GET /dashboards/prm-overview)" 200
+# ADR-CRM-001 통합 거래처 마스터 (Customer / Partner / BOTH + MDM PARTNER 역할 수신)
+check "unified accounts all" "$(call rep GET /accounts)" 200
+check "unified accounts role update" "$(call pmgr PATCH /accounts/$CUST/roles '' '{"isCustomer":true,"isPartner":true,"customerSegment":"ENTERPRISE_OEM","partnerTier":"GOLD","partnerChannelType":"RESELLER"}')" 200
+check "unified accounts filter both" "$(call rep GET '/accounts?role=BOTH')" 200
+check "unified accounts both found" "$(j "any(i['erpCustomerId']=='$CUST' and i['isBoth'] for i in d['items'])")" True
+check "unified account detail rel" "$(call rep GET /accounts/$CUST)" 200
+check "unified account isPartner" "$(j "d['relationship']['isPartner']")" True
+PTNR_ONLY=0193a000-0000-7000-8000-0000000000f9
+check "mdm partner only event" "$(call admin POST /internal/events '' "{\"specversion\":\"1.0\",\"id\":\"$(python -c 'import uuid;print(uuid.uuid4())')\",\"source\":\"/domains/mdm\",\"type\":\"com.ax.mdm.partner.created.v1\",\"time\":\"2027-01-01T12:00:00Z\",\"datacontenttype\":\"application/json\",\"data\":{\"companyCode\":\"C100\",\"id\":\"$PTNR_ONLY\",\"partnerCode\":\"PTN-001\",\"partnerName\":\"Partner Only Co\",\"status\":\"ACTIVE\",\"countryCode\":\"KR\",\"roles\":[{\"role\":\"PARTNER\",\"currency\":\"KRW\",\"isActive\":true}]}}")" 200
+check "unified accounts filter partner" "$(call rep GET '/accounts?role=PARTNER')" 200
+check "unified accounts partner found" "$(j "any(i['erpCustomerId']=='$PTNR_ONLY' and i['isPartner'] for i in d['items'])")" True
+# MDM 데이터 품질·중복 탐지·담당자 병합
+check "mdm quality" "$(call rep GET /mdm/quality)" 200
+check "mdm quality keys" "$(j "all(k in d for k in ('accounts','contacts','items','userProfilesCached','recentAudits'))")" True
+check "mdm dup contact 1" "$(call rep POST /contacts '' '{"fullName":"Dup A","email":"dup-merge@ax.test","salesOrgCode":"KR01"}')" 201; DC1=$(j "d['id']")
+check "mdm dup contact 2" "$(call rep POST /contacts '' '{"fullName":"Dup B","email":"DUP-MERGE@ax.test","salesOrgCode":"KR01"}')" 201; DC2=$(j "d['id']")
+check "mdm duplicates" "$(call rep GET /mdm/duplicates)" 200
+check "mdm duplicates found" "$(j "any(i['matchKey']=='dup-merge@ax.test' and i['count']==2 for i in d['contacts'])")" True
+check "mdm merge contacts" "$(call pmgr POST /mdm/contacts/merge '' "{\"masterContactId\":\"$DC1\",\"duplicateContactId\":\"$DC2\"}")" 200
+check "mdm merge status" "$(j "d['status']")" "MERGED"
+# FX 일괄 CSV 업로드 및 ERP 환율 인터페이스 동기화
+check "fx import non-admin 403" "$(call pmgr POST /exchange-rates/import '' '{"rows":[{"currency":"JPY","rateDate":"'$TDAY'","rateToKrw":"9.5"}]}')" 403
+check "fx import admin" "$(call admin POST /exchange-rates/import '' '{"rows":[{"currency":"JPY","rateDate":"'$TDAY'","rateToKrw":"9.5"},{"currency":"KRW","rateDate":"'$TDAY'","rateToKrw":"1"}]}')" 200
+check "fx import counts" "$(j "(d['applied'], d['skippedKrw'])")" "(1, 1)"
+check "fx sync erp payload" "$(call admin POST /exchange-rates/sync-erp '' '{"rows":[{"currency":"CNY","rateDate":"'$TDAY'","rateToKrw":"195.25"}]}')" 200
+check "fx sync erp applied" "$(j "d['source']+' '+str(d['applied'])")" "ERP_SYNC 1"
+# B2B To-Be Manual Phase 1~4: KPI·Sales Meeting·영업리포트·BANT·Stage 체크리스트·My Task·MDM 3대 지표
+check "mdm quality scores" "$(call rep GET /mdm/quality)" 200
+check "mdm quality scores keys" "$(j "all(k in d['scores'] for k in ('completeness','validity','accuracy'))")" True
+check "kpi target set" "$(call pmgr PUT /kpis/targets '' '{"kpiCode":"LEAD_CREATED_CNT","period":"2027-01","targetValue":50,"warnThresholdPct":80}')" 200
+check "kpi summary" "$(call rep GET '/kpis/summary?period=2027-01')" 200
+check "kpi summary has items" "$(j "len(d['items']) >= 7 and all('status' in i for i in d['items'])")" True
+check "kpi trend" "$(call rep GET '/kpis/LEAD_CREATED_CNT/trend?year=2027')" 200
+check "kpi trend 12 months" "$(j "len(d['months']) == 12")" True
+check "sales meeting" "$(call rep GET /sales-meeting)" 200
+check "sales meeting keys" "$(j "all(k in d for k in ('stages','topDeals','winLoss'))")" True
+check "win loss codes" "$(call rep GET /win-loss-codes)" 200
+check "win loss codes count" "$(j "len(d['items']) == 14")" True
+check "report generate" "$(call rep POST /reports '' '{"reportType":"WEEKLY_PIPELINE","title":"주간 파이프라인 리포트","periodFrom":"2027-01-01","periodTo":"2027-01-07","executiveSummary":"정상 진행"}')" 201; RPT=$(j "d['id']"); RPTV=$(j "d['version']")
+check "report publish" "$(call pmgr POST /reports/$RPT/publish $RPTV)" 200
+check "report published status" "$(j "d['status']")" "PUBLISHED"
+check "report list" "$(call rep GET /reports)" 200
+check "bant lead create" "$(call rep POST /leads '' '{"prospectName":"BANT Test Co","salesOrgCode":"KR01"}')" 201; BLD=$(j "d['id']")
+check "bant evaluate hot" "$(call rep POST /leads/$BLD/bant '' '{"need":true,"budget":true,"timing":"WITHIN_6M","partnerContactIntention":true}')" 200
+check "bant grade hot" "$(j "d['grade']+' '+str(d['score'])")" "HOT 4"
+check "opp activities seed" "$(call rep GET /opportunities/$OPP/activities)" 200
+check "opp activities count" "$(j "len(d['items']) == 15")" True; ACT=$(j "d['items'][0]['id']")
+check "opp activity complete" "$(call rep POST /opportunities/$OPP/activities/$ACT/complete '' '{"status":"DONE","resultNote":"완료"}')" 200
+check "opp activity status" "$(j "d['status']")" "DONE"
+check "my tasks" "$(call rep GET /my-tasks)" 200
+# MDM 영업 기준정보(KPI 목표·Win/Loss 코드·Stage 체크리스트 템플릿) 등록·수정·삭제
+check "kpi targets list" "$(call rep GET /kpis/targets)" 200
+KTI=$(j "d['items'][0]['id']")
+check "kpi target delete" "$(call pmgr DELETE /kpis/targets/$KTI)" 200
+check "wl code upsert" "$(call pmgr PUT /win-loss-codes '' '{"code":"WIN_CUSTOM","group":"WIN","factor":"INTERNAL","label":"커스텀 수주 사유","sortOrder":200,"isActive":true}')" 200
+WLI=$(j "d['id']")
+check "wl code delete" "$(call pmgr DELETE /win-loss-codes/$WLI)" 200
+check "stage templates list" "$(call rep GET /stage-templates)" 200
+check "stage templates count" "$(j "len(d['items']) == 15")" True
+check "stage template upsert" "$(call pmgr PUT /stage-templates '' '{"stage":"PROPOSAL","activityCode":"CUSTOM_CHECK","title":"커스텀 점검","responsibility":"INTERNAL","isExitRequired":false,"sortOrder":200,"isActive":true}')" 200
+STI=$(j "d['id']")
+check "stage template delete" "$(call pmgr DELETE /stage-templates/$STI)" 200
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

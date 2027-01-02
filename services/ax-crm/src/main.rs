@@ -1,5 +1,6 @@
 // AX-CRM Rust 서비스 진입점: 설정, 스키마 마이그레이션, API(4060)·포털(3003) 라우팅을 구성한다.
 mod account;
+mod activity;
 mod agreement;
 mod approval;
 mod auth;
@@ -10,12 +11,15 @@ mod forecast;
 mod fx;
 mod idempotency;
 mod integration;
+mod kpi;
 mod mdf;
+mod mdm;
 mod partner_ext;
 mod policy;
 mod playbook;
 mod prm;
 mod problem;
+mod report;
 mod routing;
 mod sales;
 mod service;
@@ -25,7 +29,7 @@ use std::{env, net::SocketAddr, sync::Arc};
 use axum::{
     http::{header, HeaderName, HeaderValue, Method},
     middleware,
-    routing::{get, patch, post, put},
+    routing::{delete, get, patch, post, put},
     Json, Router,
 };
 use serde_json::json;
@@ -142,6 +146,7 @@ fn api(app: App) -> Router {
     use service as v;
     let protected = Router::new()
         .route("/accounts/:customer", get(account::get))
+        .route("/accounts/:customer/roles", patch(account::update_roles))
         .route(
             "/accounts/hierarchy",
             get(account::list).post(account::create),
@@ -156,6 +161,7 @@ fn api(app: App) -> Router {
         .route("/leads/:id/qualify", post(s::qualify_lead))
         .route("/leads/:id/convert", post(s::convert_lead))
         .route("/leads/:id/auto-route", post(routing::auto_route_lead))
+        .route("/leads/:id/bant", post(activity::evaluate_bant))
         .route(
             "/lead-routing-rules",
             get(routing::list_rules).post(routing::create_rule),
@@ -183,6 +189,8 @@ fn api(app: App) -> Router {
         .route("/partner/mdf-requests/:id/claim", post(mdf::claim_mdf))
         .route("/partner/mdf-requests/:id/close", post(mdf::close_mdf))
         .route("/exchange-rates", get(fx::list))
+        .route("/exchange-rates/import", post(fx::import_rates))
+        .route("/exchange-rates/sync-erp", post(fx::sync_erp))
         .route("/exchange-rates/:currency/:rateDate", put(fx::put))
         .route(
             "/sales-forecasts",
@@ -203,12 +211,45 @@ fn api(app: App) -> Router {
         )
         .route("/opportunities/:id/stage", post(s::change_stage))
         .route("/opportunities/:id/handoff", post(s::request_handoff))
+        .route(
+            "/opportunities/:id/activities",
+            get(activity::list_activities),
+        )
+        .route(
+            "/opportunities/:id/activities/:activityId/complete",
+            post(activity::complete_activity),
+        )
+        .route("/my-tasks", get(activity::my_tasks))
+        .route("/kpis/summary", get(kpi::summary))
+        .route("/kpis/targets", get(kpi::list_targets).put(kpi::upsert_target))
+        .route("/kpis/targets/:id", delete(kpi::delete_target))
+        .route("/kpis/:code/trend", get(kpi::trend))
+        .route("/sales-meeting", get(kpi::sales_meeting))
+        .route(
+            "/win-loss-codes",
+            get(report::win_loss_codes).put(report::upsert_win_loss_code),
+        )
+        .route("/win-loss-codes/:id", delete(report::delete_win_loss_code))
+        .route(
+            "/stage-templates",
+            get(activity::list_templates).put(activity::upsert_template),
+        )
+        .route("/stage-templates/:id", delete(activity::delete_template))
+        .route(
+            "/reports",
+            get(report::list_reports).post(report::generate_report),
+        )
+        .route("/reports/:id", patch(report::update_report))
+        .route("/reports/:id/publish", post(report::publish_report))
         .route("/pipelines", get(s::list_pipelines))
         .route("/me/playbook-progress", get(playbook::get).patch(playbook::patch))
         .route("/dashboards/pipeline", get(s::pipeline_dashboard))
         .route("/dashboards/executive", get(v::executive_summary))
         .route("/dashboards/crm-overview", get(dashboard::crm_overview))
         .route("/dashboards/prm-overview", get(dashboard::prm_overview))
+        .route("/mdm/quality", get(mdm::quality_summary))
+        .route("/mdm/duplicates", get(mdm::duplicates))
+        .route("/mdm/contacts/merge", post(mdm::merge_contacts))
         .route("/contacts", get(s::list_contacts).post(s::create_contact))
         .route(
             "/contacts/:id",

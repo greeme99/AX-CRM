@@ -10,13 +10,18 @@ use crate::{
     auth::Actor,
     db::camel,
     problem::ApiResult,
-    sales::out,
+    sales::{out, Q},
     App,
 };
 
-/// CRM 대시보드(리드·파이프라인·전망·소스·팀 성과·최근 활동)를 반환한다.
-pub async fn crm_overview(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+/// CRM 대시보드(리드·파이프라인·전망·소스·팀 성과·최근/Top N·최근 활동)를 반환한다.
+pub async fn crm_overview(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.read()?;
+    let top_n: i64 = q
+        .get("topN")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(5)
+        .clamp(1, 50);
     let scope = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4))))";
     let un = actor.unrestricted_scope();
 
@@ -92,34 +97,83 @@ pub async fn crm_overview(State(a): State<App>, actor: Actor) -> ApiResult<Respo
     .bind(&actor.company_code).bind(un).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
     .fetch_all(&a.pool).await?;
 
-    let team_performance: Vec<Value> = sqlx::query_scalar(&format!(
+    let team_performance: Vec<Value> = sqlx::query_scalar(
         "select jsonb_build_object(\
-            'ownerId', owner_id, \
+            'ownerId', o.owner_id, \
+            'ownerName', up.display_name, \
             'deals', count(*), \
-            'wonDeals', count(*) filter (where status='WON'), \
-            'amount', coalesce(sum(coalesce(expected_amount_krw, expected_amount)), 0)::text, \
-            'winRate', case when count(*)=0 then 0 else round(count(*) filter (where status='WON')::numeric * 100 / count(*), 1)::float8 end\
-         ) from crm.opportunities where {scope} group by owner_id order by sum(coalesce(expected_amount_krw, expected_amount)) desc nulls last limit 6"
-    ))
+            'wonDeals', count(*) filter (where o.status='WON'), \
+            'amount', coalesce(sum(coalesce(o.expected_amount_krw, o.expected_amount)), 0)::text, \
+            'winRate', case when count(*)=0 then 0 else round(count(*) filter (where o.status='WON')::numeric * 100 / count(*), 1)::float8 end\
+         ) from crm.opportunities o \
+         left join crm.user_profiles up on up.company_code=o.company_code and up.user_id=o.owner_id \
+         where o.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) \
+         group by o.owner_id, up.display_name order by sum(coalesce(o.expected_amount_krw, o.expected_amount)) desc nulls last limit 6",
+    )
     .bind(&actor.company_code).bind(un).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
     .fetch_all(&a.pool).await?;
 
-    let recent_leads: Vec<Value> = sqlx::query_scalar(&format!(
-        "select to_jsonb(t) from (select id, prospect_name, contact_name, source, status::text, owner_id, updated_at from crm.leads where {scope} order by updated_at desc limit 6) t"
-    ))
+    let recent_leads: Vec<Value> = sqlx::query_scalar(
+        "select to_jsonb(t) from (\
+            select l.id, l.prospect_name, l.contact_name, l.source, l.status::text, l.owner_id, up.display_name as owner_name, l.updated_at \
+            from crm.leads l left join crm.user_profiles up on up.company_code=l.company_code and up.user_id=l.owner_id \
+            where l.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (l.sales_org_code = any($3) or l.business_unit_code = any($4)))) \
+            order by l.updated_at desc limit 6\
+         ) t",
+    )
     .bind(&actor.company_code).bind(un).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
     .fetch_all(&a.pool).await?;
 
-    let recent_opportunities: Vec<Value> = sqlx::query_scalar(&format!(
-        "select to_jsonb(t) from (select id, name, pipeline_type, stage::text, status::text, expected_amount::text, currency, expected_amount_krw::text, probability, expected_close_date, owner_id from crm.opportunities where {scope} order by updated_at desc limit 6) t"
-    ))
+    let recent_opportunities: Vec<Value> = sqlx::query_scalar(
+        "select to_jsonb(t) from (\
+            select o.id, o.name, o.pipeline_type, o.stage::text, o.status::text, o.expected_amount::text, o.currency, o.expected_amount_krw::text, o.probability, o.expected_close_date, o.owner_id, up.display_name as owner_name \
+            from crm.opportunities o left join crm.user_profiles up on up.company_code=o.company_code and up.user_id=o.owner_id \
+            where o.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (o.sales_org_code = any($3) or o.business_unit_code = any($4)))) \
+            order by o.updated_at desc limit 6\
+         ) t",
+    )
     .bind(&actor.company_code).bind(un).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes)
     .fetch_all(&a.pool).await?;
 
     let recent_activities: Vec<Value> = sqlx::query_scalar(
-        "select to_jsonb(t) from (select id, channel::text, subject, created_by, occurred_at from crm.interactions where company_code=$1 order by occurred_at desc limit 6) t",
+        "select to_jsonb(t) from (\
+            select i.id, i.channel::text, i.subject, i.created_by, up.display_name as created_by_name, i.occurred_at, \
+                   c.full_name as contact_name, \
+                   ap.customer_name, \
+                   o.name as opportunity_name \
+            from crm.interactions i \
+            left join crm.user_profiles up on up.company_code=i.company_code and up.user_id=i.created_by \
+            left join crm.contacts c on c.id=i.contact_id and c.company_code=i.company_code \
+            left join crm.account_projections ap on ap.erp_customer_id=i.erp_customer_id and ap.company_code=i.company_code \
+            left join crm.opportunities o on o.id=i.opportunity_id and o.company_code=i.company_code \
+            where i.company_code=$1 order by i.occurred_at desc limit 6\
+         ) t",
     )
     .bind(&actor.company_code)
+    .fetch_all(&a.pool).await?;
+
+    let top_leads: Vec<Value> = sqlx::query_scalar(
+        "select to_jsonb(t) from (\
+            select l.id, l.prospect_name, l.contact_name, l.source, l.status::text, l.owner_id, up.display_name as owner_name, l.updated_at \
+            from crm.leads l left join crm.user_profiles up on up.company_code=l.company_code and up.user_id=l.owner_id \
+            where l.company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (l.sales_org_code = any($3) or l.business_unit_code = any($4)))) \
+              and l.status not in ('DISQUALIFIED','CONVERTED') \
+            order by case l.status::text when 'QUALIFIED' then 1 when 'QUALIFYING' then 2 else 3 end, l.updated_at desc \
+            limit $5\
+         ) t",
+    )
+    .bind(&actor.company_code).bind(un).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(top_n)
+    .fetch_all(&a.pool).await?;
+
+    let top_opportunities: Vec<Value> = sqlx::query_scalar(&format!(
+        "select to_jsonb(t) from (\
+            select id, name, pipeline_type, stage::text, status::text, expected_amount::text, currency, expected_amount_krw::text, probability, expected_close_date, owner_id \
+            from crm.opportunities where {scope} and status='OPEN' \
+            order by coalesce(expected_amount_krw, expected_amount) desc nulls last, updated_at desc \
+            limit $5\
+         ) t"
+    ))
+    .bind(&actor.company_code).bind(un).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(top_n)
     .fetch_all(&a.pool).await?;
 
     let lead_funnel = json!([
@@ -154,6 +208,9 @@ pub async fn crm_overview(State(a): State<App>, actor: Actor) -> ApiResult<Respo
             "teamPerformance": team_performance,
             "recentLeads": camel(Value::Array(recent_leads)),
             "recentOpportunities": camel(Value::Array(recent_opportunities)),
+            "topLeads": camel(Value::Array(top_leads)),
+            "topOpportunities": camel(Value::Array(top_opportunities)),
+            "topN": top_n,
             "recentActivities": camel(Value::Array(recent_activities)),
         }),
     )
@@ -223,21 +280,25 @@ pub async fn prm_overview(State(a): State<App>, actor: Actor) -> ApiResult<Respo
     let partner_board: Vec<Value> = sqlx::query_scalar(
         "select jsonb_build_object(\
             'partnerUserId', p.partner_user_id, \
+            'partnerName', up.display_name, \
             'tier', p.tier, \
             'regionCode', p.region_code, \
             'quotaKrw', p.annual_quota_krw::text, \
             'dealCount', (select count(*) from crm.partner_deal_registrations d where d.company_code=p.company_code and d.submitted_by=p.partner_user_id), \
             'convertedCount', (select count(*) from crm.partner_deal_registrations d where d.company_code=p.company_code and d.submitted_by=p.partner_user_id and d.status='CONVERTED'), \
             'mdfRequestedKrw', (select coalesce(sum(coalesce(m.requested_amount_krw, m.requested_amount)), 0)::text from crm.partner_mdf_requests m where m.company_code=p.company_code and m.requester_id=p.partner_user_id)\
-         ) from crm.partner_profiles p where p.company_code=$1 and ($2::bool or p.partner_user_id=$3) \
+         ) from crm.partner_profiles p \
+         left join crm.user_profiles up on up.company_code=p.company_code and up.user_id=p.partner_user_id \
+         where p.company_code=$1 and ($2::bool or p.partner_user_id=$3) \
          order by p.annual_quota_krw desc limit 8",
     )
     .bind(&actor.company_code).bind(is_manager).bind(&actor.actor_id)
     .fetch_all(&a.pool).await?;
 
     let recent_deals: Vec<Value> = sqlx::query_scalar(
-        "select to_jsonb(t) from (select id, prospect_name, submitted_by, status, expected_amount::text, currency, protection_until, updated_at \
-         from crm.partner_deal_registrations where company_code=$1 and ($2::bool or submitted_by=$3) order by updated_at desc limit 6) t",
+        "select to_jsonb(t) from (select d.id, d.prospect_name, d.submitted_by, up.display_name as submitted_by_name, d.status, d.expected_amount::text, d.currency, d.protection_until, d.updated_at \
+         from crm.partner_deal_registrations d left join crm.user_profiles up on up.company_code=d.company_code and up.user_id=d.submitted_by \
+         where d.company_code=$1 and ($2::bool or d.submitted_by=$3) order by d.updated_at desc limit 6) t",
     )
     .bind(&actor.company_code).bind(is_manager).bind(&actor.actor_id)
     .fetch_all(&a.pool).await?;

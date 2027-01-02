@@ -59,7 +59,7 @@ const sideItem = (label, target, sub) => el('button', { type: 'button', class: '
 const e2eSide = () => [el('h2', {}, 'E2E 시나리오'), E2E.map((s) => sideItem(`${s.id} ${s.title}`, s.id, `${s.division} · ${s.status}`))];
 const e2eMain = () => [
   el('h1', {}, 'E2E 시나리오'),
-  el('p', { class: 'g-lead' }, '업무가 처음부터 끝까지 이어지는지 확인한 결과입니다. 실측 결과는 2027-01-01 개발 환경 기준이며 운영 환경 검증은 별도입니다.'),
+  el('p', { class: 'g-lead' }, '업무가 처음부터 끝까지 이어지는지 확인한 결과입니다. 실측 결과는 2027-01-02 개발 환경 기준이며 운영 환경 검증은 별도입니다.'),
   E2E.map((s) => el('article', { class: 'g-card', id: s.id },
     el('p', {}, el('code', {}, s.id), ` ${s.division} `, el('strong', { class: `g-status g-${s.status === '통과' ? 'ok' : s.status === '수정됨' ? 'fix' : 'no'}` }, s.status)),
     el('h3', {}, s.title), list('ol', s.steps),

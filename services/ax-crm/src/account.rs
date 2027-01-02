@@ -4,9 +4,23 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::{auth::Actor, db::{camel, new_id, opt_text, one_of, version}, problem::{problem, ApiResult, Body}, sales::{out, page, Q}, App};
+use crate::{auth::Actor, db::{audit, camel, new_id, opt_text, one_of, version}, problem::{problem, ApiResult, Body}, sales::{out, page, Q}, App};
 
 const LEVELS: &[&str] = &["GROUP", "HQ", "SUBSIDIARY", "DIVISION", "PLANT"];
+const TIERS: &[&str] = &["BRONZE", "SILVER", "GOLD", "PLATINUM"];
+const CHANNELS: &[&str] = &["DISTRIBUTOR", "RESELLER", "SI", "AGENCY", "OTHER"];
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoleUpdate {
+    is_customer: Option<bool>,
+    is_partner: Option<bool>,
+    is_prospect: Option<bool>,
+    customer_segment: Option<String>,
+    partner_tier: Option<String>,
+    partner_channel_type: Option<String>,
+    notes: Option<String>,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -67,9 +81,87 @@ pub async fn list(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Respons
 
 pub async fn get(State(a): State<App>, actor: Actor, axum::extract::Path(customer): axum::extract::Path<Uuid>) -> ApiResult<Response> {
     actor.read()?;
-    let row: Option<Value> = sqlx::query_scalar("select jsonb_build_object('account', to_jsonb(p), 'hierarchy', (select to_jsonb(h) from crm.account_hierarchy h where h.company_code=p.company_code and h.erp_customer_id=p.erp_customer_id)) from crm.account_projections p where p.company_code=$1 and p.erp_customer_id=$2 and ($3 or exists (select 1 from crm.account_hierarchy h where h.company_code=p.company_code and h.erp_customer_id=p.erp_customer_id and (h.sales_org_code = any($4) or h.business_unit_code = any($5))))")
-        .bind(&actor.company_code).bind(customer).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).fetch_optional(&a.pool).await?;
+    let row: Option<Value> = sqlx::query_scalar(
+        "select jsonb_build_object(\
+            'account', to_jsonb(p), \
+            'hierarchy', (select to_jsonb(h) from crm.account_hierarchy h where h.company_code=p.company_code and h.erp_customer_id=p.erp_customer_id), \
+            'relationship', jsonb_build_object(\
+                'isCustomer', coalesce(rp.is_customer, (p.roles ? 'CUSTOMER' or jsonb_array_length(p.roles) = 0)), \
+                'isPartner', coalesce(rp.is_partner, (p.roles ? 'PARTNER')), \
+                'isProspect', coalesce(rp.is_prospect, false), \
+                'customerSegment', rp.customer_segment, \
+                'partnerTier', rp.partner_tier, \
+                'partnerChannelType', rp.partner_channel_type, \
+                'notes', rp.notes, \
+                'version', coalesce(rp.version, 0)\
+            )\
+         ) from crm.account_projections p \
+         left join crm.account_relationship_profiles rp on rp.company_code=p.company_code and rp.erp_customer_id=p.erp_customer_id \
+         where p.company_code=$1 and p.erp_customer_id=$2 and ($3 or exists (select 1 from crm.account_hierarchy h where h.company_code=p.company_code and h.erp_customer_id=p.erp_customer_id and (h.sales_org_code = any($4) or h.business_unit_code = any($5))))",
+    )
+    .bind(&actor.company_code).bind(customer).bind(actor.unrestricted_scope()).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).fetch_optional(&a.pool).await?;
     row.map(|v| out(StatusCode::OK, camel(v))).unwrap_or_else(|| Err(problem(404, "Account not found")))
+}
+
+/// 통합 거래처 마스터의 Customer/Partner 역할 및 등급·채널 오버레이를 갱신한다 (ERP/MDM 원본 비간섭).
+pub async fn update_roles(
+    State(a): State<App>,
+    actor: Actor,
+    Path(customer): Path<Uuid>,
+    Body(d): Body<RoleUpdate>,
+) -> ApiResult<Response> {
+    actor.require(&["crm:sales-manager", "crm:admin"])?;
+    if let Some(t) = &d.partner_tier {
+        one_of("partnerTier", t, TIERS)?;
+    }
+    if let Some(c) = &d.partner_channel_type {
+        one_of("partnerChannelType", c, CHANNELS)?;
+    }
+    opt_text("customerSegment", &d.customer_segment, 32)?;
+    opt_text("notes", &d.notes, 1000)?;
+    let exists: bool = sqlx::query_scalar(
+        "select exists(select 1 from crm.account_projections where company_code=$1 and erp_customer_id=$2)",
+    )
+    .bind(&actor.company_code)
+    .bind(customer)
+    .fetch_one(&a.pool)
+    .await?;
+    if !exists {
+        return Err(problem(404, "Account not found"));
+    }
+    let mut tx = a.pool.begin().await?;
+    let row: Value = sqlx::query_scalar(
+        "insert into crm.account_relationship_profiles as t(company_code,erp_customer_id,is_customer,is_partner,is_prospect,customer_segment,partner_tier,partner_channel_type,notes,updated_by) \
+         values($1,$2,coalesce($3,true),coalesce($4,false),coalesce($5,false),$6,$7,$8,$9,$10) \
+         on conflict (company_code,erp_customer_id) do update set \
+           is_customer=coalesce($3,t.is_customer), \
+           is_partner=coalesce($4,t.is_partner), \
+           is_prospect=coalesce($5,t.is_prospect), \
+           customer_segment=coalesce($6,t.customer_segment), \
+           partner_tier=coalesce($7,t.partner_tier), \
+           partner_channel_type=coalesce($8,t.partner_channel_type), \
+           notes=coalesce($9,t.notes), \
+           updated_by=excluded.updated_by, \
+           version=t.version+1, \
+           updated_at=now() \
+         returning to_jsonb(t)",
+    )
+    .bind(&actor.company_code)
+    .bind(customer)
+    .bind(d.is_customer)
+    .bind(d.is_partner)
+    .bind(d.is_prospect)
+    .bind(&d.customer_segment)
+    .bind(&d.partner_tier)
+    .bind(&d.partner_channel_type)
+    .bind(&d.notes)
+    .bind(&actor.actor_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let note = format!("cust={:?} partner={:?}", d.is_customer, d.is_partner);
+    audit(&mut *tx, &actor, "ACCOUNT_ROLES_UPDATED", "AccountRelationshipProfile", customer, Some(&note)).await?;
+    tx.commit().await?;
+    out(StatusCode::OK, camel(row))
 }
 
 pub async fn descendants(State(a): State<App>, actor: Actor, Path(customer): Path<Uuid>, q: Q) -> ApiResult<Response> {

@@ -299,9 +299,40 @@
   - 상단 메뉴·사이드바에 `CRM 대시보드(#dashboard)`·`PRM 대시보드(#prm-dashboard)` 추가 및 기본 시작 화면으로 설정(파트너 전용은 `PRM 대시보드`).
 - 검증: `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 44/44 통과, 격리 PostgreSQL + 임시 JWKS E2E `RESULT pass=239 fail=0` 통과.
 
+## 2027-01-01 ADR-CRM-001 통합 거래처 마스터 (Customer·Partner 1~3단계)
+
+- **ADR 초안.** `domains/core/adr-unified-account-master.md` (Salesforce `IsPartner`, Dynamics 365 `Relationship Type`, SAP S/4HANA `BP Role` 벤치마킹 기반).
+- **1단계.** `GET /api/v1/accounts?role=CUSTOMER|PARTNER|BOTH&q=` 역할 필터 및 포털 [고객 정보] 상단 세그먼트 탭(`전체 | Customer | Partner | 겸용`)·역할 배지 반영.
+- **2단계.** `crm.account_relationship_profiles` migration·`PATCH /api/v1/accounts/:customer/roles`(감사 로그 기록)·Account 360 `relationship` 객체 통합·포털 역할 변경 UI 반영.
+- **3단계.** `integration.rs`에서 `com.ax.mdm.partner.created.v1` / `updated.v1` 소비 시 활성 `CUSTOMER`·`PARTNER` 역할 모두 반영하도록 확장하고 `domains/core/mdm-request-crm.md`에 공식 계약 요청 추가.
+- 검증: `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 44/44 통과, 격리 PostgreSQL + 임시 JWKS E2E `RESULT pass=248 fail=0` 통과.
+
 ## 2027-01-01 사용자 가이드 3탭 (STD-UI-10)
 
 - 포털이 정적 HTML이라 React 컴포넌트 대신 `portal/crm-guide.js`(창)·`crm-guide-data.js`(내용)로 구현했다.
 - 진도 API `GET·PATCH /api/v1/me/playbook-progress`, 테이블 `crm.playbook_progress`.
 - `sales_forecasts.item_id`·공급계약 품목은 `item_projections.id` 값이다. SCM 발행 payload 에 내부 키가 실리는지 확인이 필요하다.
 - 작성자가 자기 영업일보를 검토하고 자기 품의를 승인할 수 있다. 직무분리 여부는 미결정이다.
+
+## 2027-01-02 B2B To-Be Manual Phase 1~4 구현·검증
+
+- **Phase 1 (KPI 관리·Stage 이력·Sales Meeting)**: `migrations/20270102000003_create_kpi_and_stage_history.sql`, `src/kpi.rs`(`GET /kpis/summary`, `PUT /kpis/targets`, `GET /kpis/:code/trend`, `GET /sales-meeting`), `src/sales.rs`(`change_stage`에서 `crm.opportunity_stage_history` 기록).
+- **Phase 2 (영업 리포트·Win/Loss 사유 코드 14종)**: `migrations/20270102000004_create_sales_reports_and_win_loss.sql`, `src/report.rs`(`GET /win-loss-codes`, `GET·POST /reports`, `PATCH /reports/:id`, `POST /reports/:id/publish`), `sales.rs`(`Stage.reasonCode` 저장).
+- **Phase 3 (Lead BANT+Partner·Stage 체크리스트·My Task)**: `migrations/20270102000005_create_sales_activities_and_bant.sql`, `src/activity.rs`(`POST /leads/:id/bant`, `GET /opportunities/:id/activities`, `POST /opportunities/:id/activities/:activityId/complete`, `GET /my-tasks`).
+- **Phase 4 (MDM 3대 데이터 품질 지표)**: `src/mdm.rs` `quality_summary`에 `scores` (`completeness`, `validity`, `accuracy`) 추가.
+- **포털 UI** (`portal/crm-app.js`): Lead `[BANT 평가]`·등급 컬럼, Opportunity `[체크리스트]` 패널, MDM 데이터 품질 3대 지표 KPI 카드, 영업 분석 내 KPI 관리·Sales Meeting·영업 리포트 카드 추가.
+- **검증**: JS 괄호 균형 6/6 통과, `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 44/44 통과, 격리 Postgres + 임시 JWKS E2E `RESULT pass=284 fail=0` 통과, 라이브 데몬 재기동(`4060` health 200, `3003` portal 200).
+
+## 2027-01-02 MDM 영업 기준정보 마스터 (KPI·Win/Loss 코드·Stage 체크리스트)
+
+- `migrations/20270102000006_create_sales_criteria_masters.sql` (`crm.win_loss_codes`, `crm.stage_activity_templates`).
+- `kpi.rs` (`GET /kpis/targets`, `DELETE /kpis/targets/:id`), `report.rs` (`PUT /win-loss-codes`, `DELETE /win-loss-codes/:id`, 기본 14종 자동 시드), `activity.rs` (`GET·PUT /stage-templates`, `DELETE /stage-templates/:id`, 기본 15종 자동 시드).
+- 포털 `MDM > 영업 기준정보 (KPI·사유·체크리스트)` 7번째 서브 탭 추가 (`portal/crm-app.js`) — 등록·수정·삭제 지원.
+- 검증: JS 6/6 균형, `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 44/44 통과, 격리 E2E `RESULT pass=292 fail=0`, 라이브 데몬 재기동(`4060` 200, `3003` 200).
+
+## 2027-01-02 전용 KPI 리포트 페이지 (`kpi-report.html` / `kpi-report.js`)
+
+- `대시보드` 상단 및 `영업 분석 > KPI 관리` 카드에 **`KPI 리포트 ↗`** 버튼 추가 (전체 로그인 사용자 노출, 파트너 전용 계정 숨김).
+- 새 창 오픈 (`window.open`), 상단 **`메인으로 돌아가기`** 버튼 (`window.close()` + 미닫힘 시 `./crm.html#dashboard` 복귀).
+- 2페이지 A4 가로 인쇄(`@media print`): 1p(5대 KPI 스파크라인/바늘 게이지 + 12개월 목표 대비 실적 막대/목표선 + 전환·SLA 미니 도넛), 2p(파이프라인 레이더 차트 + Deal Class A/B/C + Win/Loss 반원 게이지/표 + MDM 3대 품질 게이지 + 전망 vs 실적 이중 영역 + Sales/Partner 랭킹).
+- 검증: JS 7/7 균형, 라이브 `kpi-report.html=200`, `kpi-report.js=200`, API `ready`.
