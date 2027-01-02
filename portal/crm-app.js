@@ -192,10 +192,12 @@ const views = {
   } },
 
   opportunities: { menu: 'Opportunity', async draw() {
-    const [defs, page] = await Promise.all([
+    const [defs, page, wlRes] = await Promise.all([
       loadPipelines(),
       api(`/opportunities?size=100${oppPipelineFilter ? `&pipelineType=${encodeURIComponent(oppPipelineFilter)}` : ''}`),
+      api('/win-loss-codes').catch(() => ({ items: [] })),
     ]);
+    const wlOptions = ['', ...(wlRes.items || []).map((c) => c.code)];
     const pipelineSel = el('select', { class: 'input-text', style: 'width:auto;' },
       el('option', { value: '' }, '전체 파이프라인'),
       ...defs.map((p) => el('option', { value: p.code }, getLang() === 'en' ? p.nameEn : p.nameKo)));
@@ -218,7 +220,7 @@ const views = {
               el('div', { class: 'kanban-meta' }, `KRW ${fmt(r.expectedAmountKrw)} · 확률 ${fmt(r.probability)}%`),
               el('div', { class: 'row-actions' },
                 ...(nxt && isManager() ? [el('button', { type: 'button', class: 'btn btn-secondary', onclick: async () => { await api(`/opportunities/${r.id}/stage`, { method: 'POST', version: r.version, body: { stage: nxt } }); await render(current); say(`${nxt} 단계로 이동 완료`); } }, `→ ${stageLabel(defs, r.pipelineType || 'STANDARD', nxt)}`)] : []),
-                ...(r.status === 'OPEN' && isManager() ? [el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => ask('단계 변경', [{ name: 'stage', label: '단계', options: ['DISCOVERY', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'] }, { name: 'reason', label: '사유' }], (v) => api(`/opportunities/${r.id}/stage`, { method: 'POST', version: r.version, body: v })) }, '변경')] : []),
+                ...(r.status === 'OPEN' && isManager() ? [el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => ask('단계 변경', [{ name: 'stage', label: '단계', options: ['DISCOVERY', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'] }, { name: 'reasonCode', label: 'Win/Loss 사유 코드 (선택)', options: wlOptions }, { name: 'reason', label: '사유' }], (v) => api(`/opportunities/${r.id}/stage`, { method: 'POST', version: r.version, body: { ...v, reasonCode: v.reasonCode || undefined } })) }, '변경')] : []),
               ));
             if (isManager() && r.status === 'OPEN') {
               cardEl.addEventListener('dragstart', (ev) => {
@@ -269,8 +271,8 @@ const views = {
       ? kanban()
       : table(page.items, [['pipelineType', '파이프라인'], ['name', '기회명'], ['stage', '단계'], ['expectedAmount', '예상 금액'], ['currency', '통화'], ['fxRate', '환율'], ['expectedAmountKrw', 'KRW 환산'], ['probability', '확률(%)'], ['handoffStatus', 'ERP 인계']], (r) => [
         ['체크리스트', () => showChecklist(r)],
-        ...(!['WON', 'LOST'].includes(r.stage) ? [['단계 변경', () => ask('단계 변경', [{ name: 'stage', label: '단계', options: ['DISCOVERY', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'] }, { name: 'reason', label: '사유' }],
-          (v) => api(`/opportunities/${r.id}/stage`, { method: 'POST', version: r.version, body: v }))]] : []),
+        ...(!['WON', 'LOST'].includes(r.stage) ? [['단계 변경', () => ask('단계 변경', [{ name: 'stage', label: '단계', options: ['DISCOVERY', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'] }, { name: 'reasonCode', label: 'Win/Loss 사유 코드 (선택)', options: wlOptions }, { name: 'reason', label: '사유' }],
+          (v) => api(`/opportunities/${r.id}/stage`, { method: 'POST', version: r.version, body: { ...v, reasonCode: v.reasonCode || undefined } }))]] : []),
         ...(r.stage === 'WON' && r.handoffStatus !== 'PENDING' && r.handoffStatus !== 'ACCEPTED' ? [['ERP 인계', () => ask('ERP 인계 요청', [{ name: 'handoffType', label: '인계 유형', options: ['SALES_ORDER'] }, { name: 'note', label: '메모' }],
           (v) => api(`/opportunities/${r.id}/handoff`, { method: 'POST', version: r.version, body: v }))]] : []),
         ...(r.pipelineType === 'CHANNEL' ? [['PRM Deal', () => { partnerSubTab = 'deals'; show('partner'); }]] : []),
@@ -744,25 +746,64 @@ const views = {
       kpi('Deal 전환율', pct(m.dealRegistrations.conversionRate), '승인 건 중 Opportunity 전환'),
       kpi('Lead 배정 수락률', pct(m.leadAssignments.acceptanceRate), `배정 ${total(m.leadAssignments.byStatus)}건`),
       kpi('견적 승인율', pct(m.quotes.approvalRate), `견적 ${total(m.quotes.byStatus)}건`));
+    const kpiTrendBox = el('div', { id: 'kpi-trend-box' });
+    const showKpiTrend = async (k) => {
+      const year = new Date().getFullYear();
+      const tr = await api(`/kpis/${encodeURIComponent(k.kpiCode)}/trend?year=${year}`);
+      const months = tr.months || [];
+      const maxVal = Math.max(1, ...months.flatMap((m) => [Number(m.actual || 0), Number(m.target || 0)]));
+      const ns = 'http://www.w3.org/2000/svg';
+      const svgEl = (tag, attrs = {}) => {
+        const node = document.createElementNS(ns, tag);
+        for (const [ak, av] of Object.entries(attrs)) node.setAttribute(ak, String(av));
+        return node;
+      };
+      const w = 640; const h = 190; const px = 38; const py = 20; const pw = w - px * 2; const ph = h - py - 28;
+      const svg = svgEl('svg', { viewBox: `0 0 ${w} ${h}`, style: 'width:100%;max-width:720px;height:auto;display:block;' });
+      const step = pw / 12;
+      const linePts = [];
+      months.forEach((m, i) => {
+        const x = px + i * step + step * 0.2;
+        const bw = step * 0.6;
+        const bh = (Number(m.actual || 0) / maxVal) * ph;
+        svg.append(svgEl('rect', { x: x.toFixed(1), y: (py + ph - bh).toFixed(1), width: bw.toFixed(1), height: Math.max(2, bh).toFixed(1), rx: 3, fill: '#2563eb' }));
+        const tx = px + i * step + step * 0.5;
+        const ty = py + ph - (Number(m.target || 0) / maxVal) * ph;
+        linePts.push(`${tx.toFixed(1)},${ty.toFixed(1)}`);
+        const lbl = svgEl('text', { x: tx.toFixed(1), y: h - 8, 'text-anchor': 'middle', 'font-size': 10, fill: '#64748b' });
+        lbl.textContent = `${m.month}월`;
+        svg.append(lbl);
+      });
+      if (linePts.length > 1) svg.append(svgEl('polyline', { points: linePts.join(' '), fill: 'none', stroke: '#ef4444', 'stroke-width': 2 }));
+      kpiTrendBox.replaceChildren(card(`연간 추이 — ${k.label} (${year}) · 파랑=실적 / 빨강=목표`, svg, button('닫기', () => { kpiTrendBox.innerHTML = ''; })));
+    };
     const kpiCard = card(`KPI 관리 (${kpiSum.period || '당월'})`, table(kpiSum.items || [], [
       ['label', '지표명'], ['actual', '실적'], ['target', '목표'], ['unit', '단위'], ['status', '신호등'], ['trend', '추세'],
-    ], (k) => (isManager() ? [
-      ['목표 설정', () => ask(`KPI 목표 설정 — ${k.label}`, [
+    ], (k) => [
+      ['연간 추이', () => showKpiTrend(k)],
+      ...(isManager() ? [['목표 설정', () => ask(`KPI 목표 설정 — ${k.label}`, [
         { name: 'period', label: '기간 (YYYY-MM)', value: k.period || new Date().toISOString().slice(0, 7), required: true },
         { name: 'targetValue', label: `목표 값 (${k.unit})`, type: 'number', value: String(k.target ?? 0), required: true },
         { name: 'warnThresholdPct', label: '주의 임계치 (%)', type: 'number', value: '80' },
       ], (v) => api('/kpis/targets', {
         method: 'PUT',
         body: { kpiCode: k.kpiCode, period: v.period, targetValue: Number(v.targetValue), warnThresholdPct: Number(v.warnThresholdPct || 80) },
-      }))],
-    ] : [])));
-    const meetingCard = card('Sales Meeting 지원 (Deal Class A/B/C · Top 10)', el('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+      }))]] : []),
+    ]));
+    const meetingCard = card('Sales Meeting 지원 (Deal Class A/B/C · Top 10 · Win/Loss)', el('div', { style: 'display:flex;flex-direction:column;gap:14px' },
       table(meeting.stages || [], [['stage', '단계'], ['count', '건수'], ['amountKrw', '금액(KRW)'], ['classA', 'Class A (≥1.4억)'], ['classB', 'Class B (≥1,400만)'], ['classC', 'Class C']], () => []),
       el('strong', { style: 'font-size:0.86rem' }, 'Top 10 오픈 Deal'),
-      table(meeting.topDeals || [], [['dealClass', '등급'], ['name', '기회명'], ['stage', '단계'], ['expectedAmountKrw', 'KRW 금액'], ['probability', '확률(%)'], ['ownerName', '담당자']], () => [])));
+      table(meeting.topDeals || [], [['dealClass', '등급'], ['name', '기회명'], ['stage', '단계'], ['expectedAmountKrw', 'KRW 금액'], ['probability', '확률(%)'], ['ownerName', '담당자']], () => []),
+      el('strong', { style: 'font-size:0.86rem' }, 'Win/Loss 사유 분포'),
+      table(meeting.winLoss || [], [['status', '결과'], ['code', '사유 코드'], ['count', '건수']], () => [])));
     const reportCard = card('영업 리포트 관리 (주간·월간·Win/Loss·Big Deal)', table(reportsPage.items || [], [
       ['reportType', '유형'], ['title', '제목'], ['periodFrom', '시작일'], ['periodTo', '종료일'], ['status', '상태'], ['publishedAt', '발행일'],
     ], (r) => [
+      ...(r.status === 'DRAFT' ? [['편집', () => ask('영업 리포트 코멘트 보완', [
+        { name: 'executiveSummary', label: '요약', value: r.executiveSummary || '' },
+        { name: 'issuesAndBlockers', label: '이슈·장애물', value: r.issuesAndBlockers || '' },
+        { name: 'actionPlan', label: '실행 계획', value: r.actionPlan || '' },
+      ], (v) => api(`/reports/${r.id}`, { method: 'PATCH', version: r.version, body: v }))]] : []),
       ...(r.status === 'DRAFT' && isManager() ? [['발행', async () => { await api(`/reports/${r.id}/publish`, { method: 'POST', version: r.version }); await render(current); say('리포트 발행 완료'); }]] : []),
     ]), button('+ 리포트 생성', () => ask('영업 리포트 스냅샷 생성', [
       { name: 'reportType', label: '유형', options: ['WEEKLY_PIPELINE', 'MONTHLY_SALES', 'WIN_LOSS_ANALYSIS', 'BIG_DEAL_REVIEW'], value: 'WEEKLY_PIPELINE', required: true },
@@ -772,7 +813,7 @@ const views = {
       { name: 'executiveSummary', label: '요약 (선택)' },
       { name: 'actionPlan', label: '실행 계획 (선택)' },
     ], (v) => api('/reports', { method: 'POST', body: v }))), button('인쇄', () => window.print()));
-    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, kpis, kpiCard, meetingCard, reportCard, byPipelineSummary, pipelineSummary, ...(prm ? [card('PRM 지표', prm)] : []), proposals);
+    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, kpis, kpiCard, kpiTrendBox, meetingCard, reportCard, byPipelineSummary, pipelineSummary, ...(prm ? [card('PRM 지표', prm)] : []), proposals);
   } },
 };
 

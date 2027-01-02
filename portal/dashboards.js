@@ -175,7 +175,10 @@ function kpiCard(title, value, sub, tone, el) {
 let crmTopN = 5;
 
 export async function drawCrmDashboard(api, { el, card, pill, fmt }) {
-  const d = await api(`/dashboards/crm-overview?topN=${crmTopN}`);
+  const [d, taskRes] = await Promise.all([
+    api(`/dashboards/crm-overview?topN=${crmTopN}`),
+    api('/my-tasks').catch(() => ({ items: [] })),
+  ]);
   const k = d.kpis || {};
   const kpis = el('div', { class: 'dash-kpi-grid' },
     kpiCard('총 리드 (Total Leads)', String(k.totalLeads ?? 0), `신규 ${k.newLeads ?? 0} · 적격 ${k.qualifiedLeads ?? 0}`, 'blue', el),
@@ -256,11 +259,21 @@ export async function drawCrmDashboard(api, { el, card, pill, fmt }) {
   };
   renderTop(d);
 
+  const myTasksCard = card('My Task (미완료 체크리스트)', (taskRes.items || []).length
+    ? el('div', { class: 'ep-table-wrap' }, el('table', { class: 'ep-table' },
+      el('thead', {}, el('tr', {}, ...['기회명', '단계', '활동 항목', '구분'].map((h) => el('th', {}, h)))),
+      el('tbody', {}, ...taskRes.items.map((t) => el('tr', {},
+        el('td', {}, t.opportunityName || '-'),
+        el('td', {}, pill(t.stage)),
+        el('td', {}, t.title),
+        el('td', {}, t.isExitRequired ? pill('Exit') : pill('Key')))))))
+    : el('p', { class: 'status-line' }, '할당된 미완료 Activity가 없습니다'));
+
   return el('div', { class: 'dash-root' },
     lifecycleStrip(el), kpis, row1, row2, gaugeAndTeam,
     el('div', { class: 'dash-grid-2' }, recentLeads, recentOpps),
     topBox,
-    actFeed);
+    el('div', { class: 'dash-grid-2' }, myTasksCard, actFeed));
 }
 
 export async function drawPrmDashboard(api, { el, card, pill }) {
