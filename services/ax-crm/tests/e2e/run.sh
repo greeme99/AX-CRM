@@ -342,5 +342,17 @@ check "opp activities count" "$(j "len(d['items']) == 15")" True; ACT=$(j "d['it
 check "opp activity complete" "$(call rep POST /opportunities/$OPP/activities/$ACT/complete '' '{"status":"DONE","resultNote":"완료"}')" 200
 check "opp activity status" "$(j "d['status']")" "DONE"
 check "my tasks" "$(call rep GET /my-tasks)" 200
+# MDM 영업 기준정보(KPI 목표·Win/Loss 코드·Stage 체크리스트 템플릿) 등록·수정·삭제
+check "kpi targets list" "$(call rep GET /kpis/targets)" 200
+KTI=$(j "d['items'][0]['id']")
+check "kpi target delete" "$(call pmgr DELETE /kpis/targets/$KTI)" 200
+check "wl code upsert" "$(call pmgr PUT /win-loss-codes '' '{"code":"WIN_CUSTOM","group":"WIN","factor":"INTERNAL","label":"커스텀 수주 사유","sortOrder":200,"isActive":true}')" 200
+WLI=$(j "d['id']")
+check "wl code delete" "$(call pmgr DELETE /win-loss-codes/$WLI)" 200
+check "stage templates list" "$(call rep GET /stage-templates)" 200
+check "stage templates count" "$(j "len(d['items']) == 15")" True
+check "stage template upsert" "$(call pmgr PUT /stage-templates '' '{"stage":"PROPOSAL","activityCode":"CUSTOM_CHECK","title":"커스텀 점검","responsibility":"INTERNAL","isExitRequired":false,"sortOrder":200,"isActive":true}')" 200
+STI=$(j "d['id']")
+check "stage template delete" "$(call pmgr DELETE /stage-templates/$STI)" 200
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

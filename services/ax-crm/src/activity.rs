@@ -17,6 +17,7 @@ use crate::{
 };
 
 const SALES: &[&str] = &["crm:sales-representative", "crm:sales-manager", "crm:admin", "crm:partner-sales"];
+const MANAGER: &[&str] = &["crm:sales-manager", "crm:admin"];
 
 const STAGE_TEMPLATES: &[(&str, &str, &str, &str, bool)] = &[
     ("DISCOVERY", "FIRST_CONTACT", "고객과 최초 접촉", "PARTNER", false),
@@ -87,7 +88,130 @@ pub async fn evaluate_bant(
     out(StatusCode::OK, json!({ "lead": row, "score": score, "grade": grade }))
 }
 
-/// Opportunity Stage별 체크리스트 조회 (없으면 표준 템플릿 자동 생성).
+async fn ensure_default_templates(pool: &sqlx::PgPool, company_code: &str) -> ApiResult<()> {
+    let existing: i64 = sqlx::query_scalar(
+        "select count(*) from crm.stage_activity_templates where company_code=$1",
+    )
+    .bind(company_code)
+    .fetch_one(pool)
+    .await?;
+    if existing > 0 {
+        return Ok(());
+    }
+    for (idx, (stage, code, title, resp, req)) in STAGE_TEMPLATES.iter().enumerate() {
+        sqlx::query(
+            "insert into crm.stage_activity_templates(id,company_code,stage,activity_code,title,responsibility,is_exit_required,sort_order,updated_by) \
+             values($1,$2,$3,$4,$5,$6,$7,$8,'system') on conflict do nothing",
+        )
+        .bind(new_id())
+        .bind(company_code)
+        .bind(*stage)
+        .bind(*code)
+        .bind(*title)
+        .bind(*resp)
+        .bind(*req)
+        .bind((idx as i32 + 1) * 10)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn list_templates(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+    actor.read()?;
+    ensure_default_templates(&a.pool, &actor.company_code).await?;
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "select to_jsonb(t) from crm.stage_activity_templates t where t.company_code=$1 \
+         order by case t.stage when 'DISCOVERY' then 1 when 'PROPOSAL' then 2 when 'NEGOTIATION' then 3 else 4 end, t.sort_order asc, t.activity_code asc",
+    )
+    .bind(&actor.company_code)
+    .fetch_all(&a.pool)
+    .await?;
+    out(StatusCode::OK, json!({ "items": camel(Value::Array(rows)) }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateInput {
+    stage: String,
+    activity_code: String,
+    title: String,
+    responsibility: String,
+    is_exit_required: Option<bool>,
+    sort_order: Option<i32>,
+    is_active: Option<bool>,
+}
+
+pub async fn upsert_template(
+    State(a): State<App>,
+    actor: Actor,
+    Body(d): Body<TemplateInput>,
+) -> ApiResult<Response> {
+    actor.require(MANAGER)?;
+    one_of("stage", &d.stage, &["DISCOVERY", "PROPOSAL", "NEGOTIATION", "WON"])?;
+    let code = d.activity_code.trim().to_uppercase();
+    if code.len() < 2 || code.len() > 40 {
+        return Err(problem(400, "Invalid request").detail("activityCode must be 2..40 chars"));
+    }
+    if d.title.trim().is_empty() || d.title.trim().len() > 200 {
+        return Err(problem(400, "Invalid request").detail("title must be 1..200 chars"));
+    }
+    one_of("responsibility", &d.responsibility, &["CRM", "PARTNER", "INTERNAL"])?;
+    let req = d.is_exit_required.unwrap_or(false);
+    let ord = d.sort_order.unwrap_or(100);
+    let active = d.is_active.unwrap_or(true);
+    let id = new_id();
+    let mut tx = a.pool.begin().await?;
+    let saved_id: Uuid = sqlx::query_scalar(
+        "insert into crm.stage_activity_templates(id,company_code,stage,activity_code,title,responsibility,is_exit_required,sort_order,is_active,updated_by) \
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) \
+         on conflict (company_code, stage, activity_code) do update \
+         set title=excluded.title, responsibility=excluded.responsibility, is_exit_required=excluded.is_exit_required, \
+             sort_order=excluded.sort_order, is_active=excluded.is_active, updated_by=excluded.updated_by, updated_at=now() \
+         returning id",
+    )
+    .bind(id)
+    .bind(&actor.company_code)
+    .bind(&d.stage)
+    .bind(&code)
+    .bind(d.title.trim())
+    .bind(&d.responsibility)
+    .bind(req)
+    .bind(ord)
+    .bind(active)
+    .bind(&actor.actor_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let note = format!("{}:{}", d.stage, code);
+    audit(&mut *tx, &actor, "STAGE_TEMPLATE_UPSERT", "StageTemplate", saved_id, Some(&note)).await?;
+    tx.commit().await?;
+    out(
+        StatusCode::OK,
+        json!({ "id": saved_id, "stage": d.stage, "activityCode": code, "title": d.title.trim(), "responsibility": d.responsibility, "isExitRequired": req, "sortOrder": ord, "isActive": active }),
+    )
+}
+
+pub async fn delete_template(
+    State(a): State<App>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Response> {
+    actor.require(MANAGER)?;
+    let mut tx = a.pool.begin().await?;
+    let r = sqlx::query("delete from crm.stage_activity_templates where company_code=$1 and id=$2")
+        .bind(&actor.company_code)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if r.rows_affected() == 0 {
+        return Err(problem(404, "Stage template not found"));
+    }
+    audit(&mut *tx, &actor, "STAGE_TEMPLATE_DELETED", "StageTemplate", id, None).await?;
+    tx.commit().await?;
+    out(StatusCode::OK, json!({ "deleted": true, "id": id }))
+}
+
+/// Opportunity Stage별 체크리스트 조회 (없으면 MDM 템플릿 기준으로 자동 생성).
 pub async fn list_activities(
     State(a): State<App>,
     actor: Actor,
@@ -102,7 +226,14 @@ pub async fn list_activities(
     .fetch_optional(&a.pool)
     .await?;
     let owner = owner.ok_or_else(|| problem(404, "Opportunity not found"))?;
-    for (stage, code, title, resp, req) in STAGE_TEMPLATES {
+    ensure_default_templates(&a.pool, &actor.company_code).await?;
+    let templates: Vec<(String, String, String, String, bool)> = sqlx::query_as(
+        "select stage, activity_code, title, responsibility, is_exit_required from crm.stage_activity_templates where company_code=$1 and is_active=true order by sort_order asc",
+    )
+    .bind(&actor.company_code)
+    .fetch_all(&a.pool)
+    .await?;
+    for (stage, code, title, resp, req) in templates {
         sqlx::query(
             "insert into crm.opportunity_activities(id,company_code,opportunity_id,stage,activity_code,title,responsibility,is_exit_required,assignee_id) \
              values($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict do nothing",
@@ -110,11 +241,11 @@ pub async fn list_activities(
         .bind(new_id())
         .bind(&actor.company_code)
         .bind(opp_id)
-        .bind(*stage)
-        .bind(*code)
-        .bind(*title)
-        .bind(*resp)
-        .bind(*req)
+        .bind(stage)
+        .bind(code)
+        .bind(title)
+        .bind(resp)
+        .bind(req)
         .bind(&owner)
         .execute(&a.pool)
         .await?;

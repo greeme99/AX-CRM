@@ -15,6 +15,7 @@ use crate::{
     sales::{out, Q},
     App,
 };
+use uuid::Uuid;
 
 const MANAGER: &[&str] = &["crm:sales-manager", "crm:admin"];
 
@@ -82,6 +83,41 @@ pub async fn upsert_target(
     audit(&mut *tx, &actor, "KPI_TARGET_SET", "KpiTarget", id, Some(&note)).await?;
     tx.commit().await?;
     out(StatusCode::OK, json!({ "kpiCode": d.kpi_code, "period": d.period, "targetValue": d.target_value, "warnThresholdPct": warn }))
+}
+
+pub async fn list_targets(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
+    actor.read()?;
+    let period = q.get("period").filter(|v| v.len() == 7).cloned();
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "select to_jsonb(t) from crm.kpi_targets t \
+         where t.company_code=$1 and ($2::text is null or t.period=$2) \
+         order by t.period desc, t.kpi_code asc",
+    )
+    .bind(&actor.company_code)
+    .bind(&period)
+    .fetch_all(&a.pool)
+    .await?;
+    out(StatusCode::OK, json!({ "items": crate::db::camel(Value::Array(rows)) }))
+}
+
+pub async fn delete_target(
+    State(a): State<App>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Response> {
+    actor.require(MANAGER)?;
+    let mut tx = a.pool.begin().await?;
+    let r = sqlx::query("delete from crm.kpi_targets where company_code=$1 and id=$2")
+        .bind(&actor.company_code)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if r.rows_affected() == 0 {
+        return Err(problem(404, "KPI target not found"));
+    }
+    audit(&mut *tx, &actor, "KPI_TARGET_DELETED", "KpiTarget", id, None).await?;
+    tx.commit().await?;
+    out(StatusCode::OK, json!({ "deleted": true, "id": id }))
 }
 
 pub async fn summary(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {

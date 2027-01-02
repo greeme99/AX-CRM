@@ -29,7 +29,7 @@ use std::{env, net::SocketAddr, sync::Arc};
 use axum::{
     http::{header, HeaderName, HeaderValue, Method},
     middleware,
-    routing::{get, patch, post, put},
+    routing::{delete, get, patch, post, put},
     Json, Router,
 };
 use serde_json::json;
@@ -221,10 +221,20 @@ fn api(app: App) -> Router {
         )
         .route("/my-tasks", get(activity::my_tasks))
         .route("/kpis/summary", get(kpi::summary))
-        .route("/kpis/targets", put(kpi::upsert_target))
+        .route("/kpis/targets", get(kpi::list_targets).put(kpi::upsert_target))
+        .route("/kpis/targets/:id", delete(kpi::delete_target))
         .route("/kpis/:code/trend", get(kpi::trend))
         .route("/sales-meeting", get(kpi::sales_meeting))
-        .route("/win-loss-codes", get(report::win_loss_codes))
+        .route(
+            "/win-loss-codes",
+            get(report::win_loss_codes).put(report::upsert_win_loss_code),
+        )
+        .route("/win-loss-codes/:id", delete(report::delete_win_loss_code))
+        .route(
+            "/stage-templates",
+            get(activity::list_templates).put(activity::upsert_template),
+        )
+        .route("/stage-templates/:id", delete(activity::delete_template))
         .route(
             "/reports",
             get(report::list_reports).post(report::generate_report),

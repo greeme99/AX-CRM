@@ -363,7 +363,7 @@ const views = {
   } },
 
   contacts: { menu: 'MDM', async draw() {
-    const [{ items: contacts }, accountsPage, itemsPage, ratesPage, profilesPage, mdmQuality, mdmDups] = await Promise.all([
+    const [{ items: contacts }, accountsPage, itemsPage, ratesPage, profilesPage, mdmQuality, mdmDups, kpiTargetsPage, wlCodesPage, stageTplPage] = await Promise.all([
       api('/contacts?size=100'), // 페이지 응답(e5b30bf)
       api(`/accounts?size=100${window.__acctRoleFilter ? `&role=${window.__acctRoleFilter}` : ''}`).catch(() => ({ items: [] })),
       api('/items?size=100').catch(() => ({ items: [] })),
@@ -371,6 +371,9 @@ const views = {
       api('/partner/profiles?size=100').catch(() => ({ items: [] })),
       api('/mdm/quality').catch(() => null),
       api('/mdm/duplicates').catch(() => ({ accounts: [], contacts: [], leads: [] })),
+      api('/kpis/targets').catch(() => ({ items: [] })),
+      api('/win-loss-codes').catch(() => ({ items: [] })),
+      api('/stage-templates').catch(() => ({ items: [] })),
     ]);
     const timeline = el('div', {});
     const roleFilterBtns = ['', 'CUSTOMER', 'PARTNER', 'BOTH'].map((code) => {
@@ -569,12 +572,65 @@ const views = {
       ? el('ul', { class: 'timeline' }, ...q.recentAudits.map((a) => el('li', {}, `${fmt(a.createdAt)} [${a.action}] ${a.resource} (${a.resourceId})${a.reason ? ` · ${a.reason}` : ''}`)))
       : el('p', { class: 'status-line' }, 'MDM 감사 이력이 없습니다'));
     const qualityView = el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, scoreKpis, qualityKpis, dupCard, auditCard);
+    const kpiCodes = ['LEAD_CREATED_CNT', 'LEAD_QUAL_RATE', 'LEAD_CONV_RATE', 'OPP_CREATED_CNT', 'OPP_CREATED_AMT', 'WIN_RATE', 'STAGE_LEAD_TIME'];
+    const editKpiTarget = (r = {}) => ask(r.id ? 'KPI 목표 기준 수정' : 'KPI 목표 기준 등록', [
+      { name: 'kpiCode', label: 'KPI 코드', options: kpiCodes, value: r.kpiCode || 'LEAD_CREATED_CNT', required: true },
+      { name: 'period', label: '기간 (YYYY-MM)', value: r.period || new Date().toISOString().slice(0, 7), required: true },
+      { name: 'targetValue', label: '목표 값', type: 'number', value: String(r.targetValue ?? 20), required: true },
+      { name: 'warnThresholdPct', label: '주의 임계치 (%)', type: 'number', value: String(r.warnThresholdPct ?? 80) },
+    ], (v) => api('/kpis/targets', {
+      method: 'PUT',
+      body: { kpiCode: v.kpiCode, period: v.period, targetValue: Number(v.targetValue), warnThresholdPct: Number(v.warnThresholdPct || 80) },
+    }));
+    const editWlCode = (r = {}) => ask(r.id ? 'Win/Loss 사유 코드 수정' : 'Win/Loss 사유 코드 등록', [
+      { name: 'code', label: '코드 (예: WIN_PRICE)', value: r.code || '', required: true },
+      { name: 'group', label: '구분', options: ['WIN', 'LOSS'], value: r.group || 'WIN', required: true },
+      { name: 'factor', label: '요인', options: ['INTERNAL', 'EXTERNAL'], value: r.factor || 'INTERNAL', required: true },
+      { name: 'label', label: '사유 설명', value: r.label || '', required: true },
+      { name: 'sortOrder', label: '정렬 순서', type: 'number', value: String(r.sortOrder ?? 100) },
+      { name: 'isActive', label: '활성', options: ['true', 'false'], value: String(r.isActive !== false) },
+    ], (v) => api('/win-loss-codes', {
+      method: 'PUT',
+      body: { code: v.code, group: v.group, factor: v.factor, label: v.label, sortOrder: Number(v.sortOrder || 100), isActive: v.isActive === 'true' },
+    }));
+    const editTpl = (r = {}) => ask(r.id ? 'Stage 체크리스트 수정' : 'Stage 체크리스트 등록', [
+      { name: 'stage', label: '단계', options: ['DISCOVERY', 'PROPOSAL', 'NEGOTIATION', 'WON'], value: r.stage || 'DISCOVERY', required: true },
+      { name: 'activityCode', label: '활동 코드 (예: RFP_RECEIVED)', value: r.activityCode || '', required: true },
+      { name: 'title', label: '활동 항목명', value: r.title || '', required: true },
+      { name: 'responsibility', label: '담당 주체', options: ['CRM', 'PARTNER', 'INTERNAL'], value: r.responsibility || 'INTERNAL', required: true },
+      { name: 'isExitRequired', label: '필수 Exit 여부', options: ['true', 'false'], value: String(Boolean(r.isExitRequired)) },
+      { name: 'sortOrder', label: '정렬 순서', type: 'number', value: String(r.sortOrder ?? 100) },
+      { name: 'isActive', label: '활성', options: ['true', 'false'], value: String(r.isActive !== false) },
+    ], (v) => api('/stage-templates', {
+      method: 'PUT',
+      body: { stage: v.stage, activityCode: v.activityCode, title: v.title, responsibility: v.responsibility, isExitRequired: v.isExitRequired === 'true', sortOrder: Number(v.sortOrder || 100), isActive: v.isActive === 'true' },
+    }));
+    const kpiCriteriaCard = card('KPI 목표 기준 (기본값 자동 적용 · 기간별 커스텀)', table(kpiTargetsPage.items || [], [
+      ['kpiCode', 'KPI 코드'], ['period', '기간'], ['targetValue', '목표 값'], ['warnThresholdPct', '주의(%)'], ['updatedBy', '수정자'],
+    ], (r) => (isManager() ? [
+      ['수정', () => editKpiTarget(r)],
+      ['삭제', async () => { await api(`/kpis/targets/${r.id}`, { method: 'DELETE' }); await render(current); say('KPI 목표 기준 삭제 완료'); }],
+    ] : [])), ...(isManager() ? [button('+ KPI 기준 등록', () => editKpiTarget())] : []));
+    const wlCriteriaCard = card('Win/Loss 표준 사유 코드 (기본 14종 자동 시드)', table(wlCodesPage.items || [], [
+      ['group', '구분'], ['factor', '요인'], ['code', '코드'], ['label', '설명'], ['sortOrder', '순서'], ['isActive', '활성'],
+    ], (r) => (isManager() ? [
+      ['수정', () => editWlCode(r)],
+      ['삭제', async () => { await api(`/win-loss-codes/${r.id}`, { method: 'DELETE' }); await render(current); say('사유 코드 삭제 완료'); }],
+    ] : [])), ...(isManager() ? [button('+ 사유 코드 등록', () => editWlCode())] : []));
+    const tplCriteriaCard = card('Stage 체크리스트 템플릿 (기본 15종 자동 시드)', table(stageTplPage.items || [], [
+      ['stage', '단계'], ['activityCode', '코드'], ['title', '활동 항목'], ['responsibility', '주체'], ['isExitRequired', '필수(Exit)'], ['isActive', '활성'],
+    ], (r) => (isManager() ? [
+      ['수정', () => editTpl(r)],
+      ['삭제', async () => { await api(`/stage-templates/${r.id}`, { method: 'DELETE' }); await render(current); say('체크리스트 템플릿 삭제 완료'); }],
+    ] : [])), ...(isManager() ? [button('+ 체크리스트 등록', () => editTpl())] : []));
+    const salesCriteriaView = el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, kpiCriteriaCard, wlCriteriaCard, tplCriteriaCard);
     const mdmTabs = [
       ['accounts', '거래처 마스터 (Account/Partner)', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, unifiedAccounts, timeline)],
       ['contacts', '담당자 마스터 (Contact)', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, list, timeline)],
       ['items', '품목 마스터 (Product)', itemMasterCard],
       ['rates', '환율 기준정보 (FX)', rateMasterCard],
       ['partner-master', '파트너 등급·프로그램', partnerMasterCard],
+      ['sales-criteria', '영업 기준정보 (KPI·사유·체크리스트)', salesCriteriaView],
       ['quality', '데이터 품질·중복 관리', qualityView],
     ];
     const activeMdm = mdmTabs.some(([k]) => k === mdmSubTab) ? mdmSubTab : 'accounts';

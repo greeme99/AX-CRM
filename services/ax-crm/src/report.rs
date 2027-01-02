@@ -21,30 +21,136 @@ const SALES: &[&str] = &["crm:sales-representative", "crm:sales-manager", "crm:a
 const MANAGER: &[&str] = &["crm:sales-manager", "crm:admin"];
 const TYPES: &[&str] = &["WEEKLY_PIPELINE", "MONTHLY_SALES", "WIN_LOSS_ANALYSIS", "BIG_DEAL_REVIEW"];
 
-/// 표준 Win/Loss 사유 코드 14종 (B2B To-Be Manual p.44)을 반환한다.
-pub async fn win_loss_codes(actor: Actor) -> ApiResult<Response> {
+const DEFAULT_WIN_LOSS: &[(&str, &str, &str, &str, i32)] = &[
+    ("WIN", "INTERNAL", "WIN_PRODUCT", "경쟁사 대비 우수 상품 & 서비스", 10),
+    ("WIN", "INTERNAL", "WIN_PRICE", "경쟁적 가격 제공", 20),
+    ("WIN", "INTERNAL", "WIN_PROMOTION", "Promotion을 통한 구매", 30),
+    ("WIN", "INTERNAL", "WIN_HISTORY", "기존 Sales 이력 파생 구매", 40),
+    ("WIN", "INTERNAL", "WIN_SALES_SKILL", "우수한 영업 역량", 50),
+    ("WIN", "EXTERNAL", "WIN_COMP_DROP", "경쟁사의 포기", 60),
+    ("WIN", "EXTERNAL", "WIN_LOYALTY", "고객사의 높은 브랜드 충성도", 70),
+    ("LOSS", "INTERNAL", "LOSS_PRODUCT", "경쟁사의 우수 상품 & 서비스", 110),
+    ("LOSS", "INTERNAL", "LOSS_PRICE", "낮은 가격 경쟁력", 120),
+    ("LOSS", "INTERNAL", "LOSS_COMM", "내부 커뮤니케이션 부족", 130),
+    ("LOSS", "INTERNAL", "LOSS_SALES_SKILL", "경쟁사 대비 낮은 영업 역량", 140),
+    ("LOSS", "EXTERNAL", "LOSS_BRAND", "낮은 브랜드 인지도", 150),
+    ("LOSS", "EXTERNAL", "LOSS_COMP_TIE", "경쟁사와 고객사의 강한 유대", 160),
+    ("LOSS", "EXTERNAL", "LOSS_DELAY", "고객의 구매 연기", 170),
+];
+
+async fn ensure_default_win_loss(pool: &sqlx::PgPool, company_code: &str) -> ApiResult<()> {
+    let existing: i64 = sqlx::query_scalar("select count(*) from crm.win_loss_codes where company_code=$1")
+        .bind(company_code)
+        .fetch_one(pool)
+        .await?;
+    if existing > 0 {
+        return Ok(());
+    }
+    for (grp, factor, code, label, ord) in DEFAULT_WIN_LOSS {
+        sqlx::query(
+            "insert into crm.win_loss_codes(id,company_code,code,grp,factor,label,sort_order,updated_by) \
+             values($1,$2,$3,$4,$5,$6,$7,'system') on conflict do nothing",
+        )
+        .bind(new_id())
+        .bind(company_code)
+        .bind(*code)
+        .bind(*grp)
+        .bind(*factor)
+        .bind(*label)
+        .bind(*ord)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// 표준 Win/Loss 사유 코드 조회 (미등록 회사에는 기본 14종을 자동 시드한다).
+pub async fn win_loss_codes(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
     actor.read()?;
+    ensure_default_win_loss(&a.pool, &actor.company_code).await?;
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "select jsonb_build_object(\
+            'id', id, 'group', grp, 'factor', factor, 'code', code, \
+            'label', label, 'sortOrder', sort_order, 'isActive', is_active\
+         ) from crm.win_loss_codes where company_code=$1 order by grp desc, sort_order asc, code asc",
+    )
+    .bind(&actor.company_code)
+    .fetch_all(&a.pool)
+    .await?;
+    out(StatusCode::OK, json!({ "items": rows }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WinLossCodeInput {
+    code: String,
+    group: String,
+    factor: String,
+    label: String,
+    sort_order: Option<i32>,
+    is_active: Option<bool>,
+}
+
+pub async fn upsert_win_loss_code(
+    State(a): State<App>,
+    actor: Actor,
+    Body(d): Body<WinLossCodeInput>,
+) -> ApiResult<Response> {
+    actor.require(MANAGER)?;
+    let code = d.code.trim().to_uppercase();
+    text("code", &code, 2, 40)?;
+    one_of("group", &d.group, &["WIN", "LOSS"])?;
+    one_of("factor", &d.factor, &["INTERNAL", "EXTERNAL"])?;
+    text("label", &d.label, 1, 200)?;
+    let ord = d.sort_order.unwrap_or(100);
+    let active = d.is_active.unwrap_or(true);
+    let id = new_id();
+    let mut tx = a.pool.begin().await?;
+    let saved_id: Uuid = sqlx::query_scalar(
+        "insert into crm.win_loss_codes(id,company_code,code,grp,factor,label,sort_order,is_active,updated_by) \
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9) \
+         on conflict (company_code, code) do update \
+         set grp=excluded.grp, factor=excluded.factor, label=excluded.label, sort_order=excluded.sort_order, \
+             is_active=excluded.is_active, updated_by=excluded.updated_by, updated_at=now() \
+         returning id",
+    )
+    .bind(id)
+    .bind(&actor.company_code)
+    .bind(&code)
+    .bind(&d.group)
+    .bind(&d.factor)
+    .bind(d.label.trim())
+    .bind(ord)
+    .bind(active)
+    .bind(&actor.actor_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit(&mut *tx, &actor, "WIN_LOSS_CODE_UPSERT", "WinLossCode", saved_id, Some(&code)).await?;
+    tx.commit().await?;
     out(
         StatusCode::OK,
-        json!({
-            "items": [
-                { "group": "WIN", "factor": "INTERNAL", "code": "WIN_PRODUCT", "label": "경쟁사 대비 우수 상품 & 서비스" },
-                { "group": "WIN", "factor": "INTERNAL", "code": "WIN_PRICE", "label": "경쟁적 가격 제공" },
-                { "group": "WIN", "factor": "INTERNAL", "code": "WIN_PROMOTION", "label": "Promotion을 통한 구매" },
-                { "group": "WIN", "factor": "INTERNAL", "code": "WIN_HISTORY", "label": "기존 Sales 이력 파생 구매" },
-                { "group": "WIN", "factor": "INTERNAL", "code": "WIN_SALES_SKILL", "label": "우수한 영업 역량" },
-                { "group": "WIN", "factor": "EXTERNAL", "code": "WIN_COMP_DROP", "label": "경쟁사의 포기" },
-                { "group": "WIN", "factor": "EXTERNAL", "code": "WIN_LOYALTY", "label": "고객사의 높은 브랜드 충성도" },
-                { "group": "LOSS", "factor": "INTERNAL", "code": "LOSS_PRODUCT", "label": "경쟁사의 우수 상품 & 서비스" },
-                { "group": "LOSS", "factor": "INTERNAL", "code": "LOSS_PRICE", "label": "낮은 가격 경쟁력" },
-                { "group": "LOSS", "factor": "INTERNAL", "code": "LOSS_COMM", "label": "내부 커뮤니케이션 부족" },
-                { "group": "LOSS", "factor": "INTERNAL", "code": "LOSS_SALES_SKILL", "label": "경쟁사 대비 낮은 영업 역량" },
-                { "group": "LOSS", "factor": "EXTERNAL", "code": "LOSS_BRAND", "label": "낮은 브랜드 인지도" },
-                { "group": "LOSS", "factor": "EXTERNAL", "code": "LOSS_COMP_TIE", "label": "경쟁사와 고객사의 강한 유대" },
-                { "group": "LOSS", "factor": "EXTERNAL", "code": "LOSS_DELAY", "label": "고객의 구매 연기" }
-            ]
-        }),
+        json!({ "id": saved_id, "code": code, "group": d.group, "factor": d.factor, "label": d.label.trim(), "sortOrder": ord, "isActive": active }),
     )
+}
+
+pub async fn delete_win_loss_code(
+    State(a): State<App>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Response> {
+    actor.require(MANAGER)?;
+    let mut tx = a.pool.begin().await?;
+    let r = sqlx::query("delete from crm.win_loss_codes where company_code=$1 and id=$2")
+        .bind(&actor.company_code)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if r.rows_affected() == 0 {
+        return Err(problem(404, "Win/Loss code not found"));
+    }
+    audit(&mut *tx, &actor, "WIN_LOSS_CODE_DELETED", "WinLossCode", id, None).await?;
+    tx.commit().await?;
+    out(StatusCode::OK, json!({ "deleted": true, "id": id }))
 }
 
 #[derive(Deserialize)]

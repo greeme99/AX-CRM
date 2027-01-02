@@ -322,3 +322,10 @@
 - **Phase 4 (MDM 3대 데이터 품질 지표)**: `src/mdm.rs` `quality_summary`에 `scores` (`completeness`, `validity`, `accuracy`) 추가.
 - **포털 UI** (`portal/crm-app.js`): Lead `[BANT 평가]`·등급 컬럼, Opportunity `[체크리스트]` 패널, MDM 데이터 품질 3대 지표 KPI 카드, 영업 분석 내 KPI 관리·Sales Meeting·영업 리포트 카드 추가.
 - **검증**: JS 괄호 균형 6/6 통과, `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 44/44 통과, 격리 Postgres + 임시 JWKS E2E `RESULT pass=284 fail=0` 통과, 라이브 데몬 재기동(`4060` health 200, `3003` portal 200).
+
+## 2027-01-02 MDM 영업 기준정보 마스터 (KPI·Win/Loss 코드·Stage 체크리스트)
+
+- `migrations/20270102000006_create_sales_criteria_masters.sql` (`crm.win_loss_codes`, `crm.stage_activity_templates`).
+- `kpi.rs` (`GET /kpis/targets`, `DELETE /kpis/targets/:id`), `report.rs` (`PUT /win-loss-codes`, `DELETE /win-loss-codes/:id`, 기본 14종 자동 시드), `activity.rs` (`GET·PUT /stage-templates`, `DELETE /stage-templates/:id`, 기본 15종 자동 시드).
+- 포털 `MDM > 영업 기준정보 (KPI·사유·체크리스트)` 7번째 서브 탭 추가 (`portal/crm-app.js`) — 등록·수정·삭제 지원.
+- 검증: JS 6/6 균형, `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 44/44 통과, 격리 E2E `RESULT pass=292 fail=0`, 라이브 데몬 재기동(`4060` 200, `3003` 200).
