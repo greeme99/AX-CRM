@@ -625,8 +625,8 @@ const views = {
     ] : [])), ...(isManager() ? [button('+ 체크리스트 등록', () => editTpl())] : []));
     const salesCriteriaView = el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, kpiCriteriaCard, wlCriteriaCard, tplCriteriaCard);
     const mdmTabs = [
-      ['accounts', '거래처 마스터 (Account/Partner)', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, unifiedAccounts, timeline)],
-      ['contacts', '담당자 마스터 (Contact)', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, list, timeline)],
+      ['accounts', '거래처 마스터 (Account/Partner)', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, unifiedAccounts)],
+      ['contacts', '담당자 마스터 (Contact)', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, list)],
       ['items', '품목 마스터 (Product)', itemMasterCard],
       ['rates', '환율 기준정보 (FX)', rateMasterCard],
       ['partner-master', '파트너 등급·프로그램', partnerMasterCard],
@@ -641,7 +641,7 @@ const views = {
         onclick: () => { mdmSubTab = k; render(current); },
       }, label)));
     const activeMdmBody = mdmTabs.find(([k]) => k === activeMdm)[2];
-    return el('div', { style: 'display:flex;flex-direction:column;gap:16px' }, mdmSwitcher, activeMdmBody);
+    return el('div', { style: 'display:flex;flex-direction:column;gap:16px' }, mdmSwitcher, activeMdmBody, timeline);
   } },
 
   daily: { menu: '영업일보', async draw() {
