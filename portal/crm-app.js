@@ -480,7 +480,7 @@ const views = {
     };
     const syncFxErp = async () => {
       try {
-        const res = await api('/exchange-rates/sync-erp', { method: 'POST', body: null });
+        const res = await api('/exchange-rates/sync-erp', { method: 'POST', body: { rows: [] } });
         await render(current);
         say(`ERP 환율 동기화 완료: 반영 ${res.applied}건`);
       } catch (err) {
