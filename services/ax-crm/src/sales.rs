@@ -825,10 +825,11 @@ pub async fn update_opportunity(
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Stage {
     stage: String,
     reason: Option<String>,
+    reason_code: Option<String>,
 }
 
 pub async fn change_stage(
@@ -845,6 +846,7 @@ pub async fn change_stage(
         &["DISCOVERY", "PROPOSAL", "NEGOTIATION", "WON", "LOST"],
     )?;
     opt_text("reason", &d.reason, 500)?;
+    opt_text("reasonCode", &d.reason_code, 64)?;
     let current = find_scoped(&a.pool, OPP_ROW, "opportunities", "Opportunity", id, &actor).await?;
     let v = version(&h)?;
     let from = s(&current, "stage");
@@ -870,10 +872,13 @@ pub async fn change_stage(
             .unwrap_or(0),
     };
     let mut tx = a.pool.begin().await?;
-    let r = sqlx::query("update crm.opportunities set stage=$4::crm.\"OpportunityStage\",status=$5::crm.\"OpportunityStatus\",close_reason=$6,probability=$7,version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
-        .bind(id).bind(&actor.company_code).bind(v).bind(&d.stage).bind(status).bind(&d.reason).bind(probability as i32)
+    let r = sqlx::query("update crm.opportunities set stage=$4::crm.\"OpportunityStage\",status=$5::crm.\"OpportunityStatus\",close_reason=$6,close_reason_code=coalesce($8,close_reason_code),probability=$7,version=version+1,updated_at=now() where id=$1 and company_code=$2 and version=$3")
+        .bind(id).bind(&actor.company_code).bind(v).bind(&d.stage).bind(status).bind(&d.reason).bind(probability as i32).bind(&d.reason_code)
         .execute(&mut *tx).await?;
     conflict(r.rows_affected(), "Opportunity")?;
+    sqlx::query("insert into crm.opportunity_stage_history(id,company_code,opportunity_id,from_stage,to_stage,changed_by) values($1,$2,$3,$4,$5,$6)")
+        .bind(new_id()).bind(&actor.company_code).bind(id).bind(from).bind(&d.stage).bind(&actor.actor_id)
+        .execute(&mut *tx).await?;
     audit(
         &mut *tx,
         &actor,

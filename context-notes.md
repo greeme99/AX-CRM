@@ -313,3 +313,12 @@
 - 진도 API `GET·PATCH /api/v1/me/playbook-progress`, 테이블 `crm.playbook_progress`.
 - `sales_forecasts.item_id`·공급계약 품목은 `item_projections.id` 값이다. SCM 발행 payload 에 내부 키가 실리는지 확인이 필요하다.
 - 작성자가 자기 영업일보를 검토하고 자기 품의를 승인할 수 있다. 직무분리 여부는 미결정이다.
+
+## 2027-01-02 B2B To-Be Manual Phase 1~4 구현·검증
+
+- **Phase 1 (KPI 관리·Stage 이력·Sales Meeting)**: `migrations/20270102000003_create_kpi_and_stage_history.sql`, `src/kpi.rs`(`GET /kpis/summary`, `PUT /kpis/targets`, `GET /kpis/:code/trend`, `GET /sales-meeting`), `src/sales.rs`(`change_stage`에서 `crm.opportunity_stage_history` 기록).
+- **Phase 2 (영업 리포트·Win/Loss 사유 코드 14종)**: `migrations/20270102000004_create_sales_reports_and_win_loss.sql`, `src/report.rs`(`GET /win-loss-codes`, `GET·POST /reports`, `PATCH /reports/:id`, `POST /reports/:id/publish`), `sales.rs`(`Stage.reasonCode` 저장).
+- **Phase 3 (Lead BANT+Partner·Stage 체크리스트·My Task)**: `migrations/20270102000005_create_sales_activities_and_bant.sql`, `src/activity.rs`(`POST /leads/:id/bant`, `GET /opportunities/:id/activities`, `POST /opportunities/:id/activities/:activityId/complete`, `GET /my-tasks`).
+- **Phase 4 (MDM 3대 데이터 품질 지표)**: `src/mdm.rs` `quality_summary`에 `scores` (`completeness`, `validity`, `accuracy`) 추가.
+- **포털 UI** (`portal/crm-app.js`): Lead `[BANT 평가]`·등급 컬럼, Opportunity `[체크리스트]` 패널, MDM 데이터 품질 3대 지표 KPI 카드, 영업 분석 내 KPI 관리·Sales Meeting·영업 리포트 카드 추가.
+- **검증**: JS 괄호 균형 6/6 통과, `cargo clippy --all-targets -- -D warnings` 통과, `cargo test` 44/44 통과, 격리 Postgres + 임시 JWKS E2E `RESULT pass=284 fail=0` 통과, 라이브 데몬 재기동(`4060` health 200, `3003` portal 200).

@@ -75,12 +75,24 @@ pub async fn quality_summary(State(a): State<App>, actor: Actor) -> ApiResult<Re
     .fetch_all(&a.pool)
     .await?;
 
+    let scores: Value = sqlx::query_scalar(
+        "select jsonb_build_object(\
+            'completeness', case when (select count(*) from crm.contacts where company_code=$1)=0 then 100.0 else round((select count(*) filter (where email is not null and email<>'') from crm.contacts where company_code=$1)::numeric * 100 / (select count(*) from crm.contacts where company_code=$1), 1)::float8 end, \
+            'validity', case when (select count(*) from crm.contacts where company_code=$1 and email is not null and email<>'')=0 then 100.0 else round((select count(*) filter (where email ~ '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') from crm.contacts where company_code=$1 and email is not null and email<>'')::numeric * 100 / (select count(*) from crm.contacts where company_code=$1 and email is not null and email<>''), 1)::float8 end, \
+            'accuracy', case when (select count(*) from crm.contacts where company_code=$1 and email is not null and email<>'')=0 then 100.0 else round(((select count(*) from crm.contacts where company_code=$1 and email is not null and email<>'') - (select coalesce(sum(c-1),0) from (select count(*) as c from crm.contacts where company_code=$1 and email is not null and email<>'' group by lower(trim(email)) having count(*)>1) d))::numeric * 100 / (select count(*) from crm.contacts where company_code=$1 and email is not null and email<>''), 1)::float8 end\
+         )",
+    )
+    .bind(&actor.company_code)
+    .fetch_one(&a.pool)
+    .await?;
+
     out(
         StatusCode::OK,
         json!({
             "accounts": accounts,
             "contacts": contacts,
             "items": items,
+            "scores": scores,
             "userProfilesCached": users_cached,
             "recentAudits": camel(Value::Array(recent_audits)),
         }),

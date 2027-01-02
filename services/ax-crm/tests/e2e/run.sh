@@ -318,5 +318,29 @@ check "fx import admin" "$(call admin POST /exchange-rates/import '' '{"rows":[{
 check "fx import counts" "$(j "(d['applied'], d['skippedKrw'])")" "(1, 1)"
 check "fx sync erp payload" "$(call admin POST /exchange-rates/sync-erp '' '{"rows":[{"currency":"CNY","rateDate":"'$TDAY'","rateToKrw":"195.25"}]}')" 200
 check "fx sync erp applied" "$(j "d['source']+' '+str(d['applied'])")" "ERP_SYNC 1"
+# B2B To-Be Manual Phase 1~4: KPI·Sales Meeting·영업리포트·BANT·Stage 체크리스트·My Task·MDM 3대 지표
+check "mdm quality scores" "$(call rep GET /mdm/quality)" 200
+check "mdm quality scores keys" "$(j "all(k in d['scores'] for k in ('completeness','validity','accuracy'))")" True
+check "kpi target set" "$(call pmgr PUT /kpis/targets '' '{"kpiCode":"LEAD_CREATED_CNT","period":"2027-01","targetValue":50,"warnThresholdPct":80}')" 200
+check "kpi summary" "$(call rep GET '/kpis/summary?period=2027-01')" 200
+check "kpi summary has items" "$(j "len(d['items']) >= 7 and all('status' in i for i in d['items'])")" True
+check "kpi trend" "$(call rep GET '/kpis/LEAD_CREATED_CNT/trend?year=2027')" 200
+check "kpi trend 12 months" "$(j "len(d['months']) == 12")" True
+check "sales meeting" "$(call rep GET /sales-meeting)" 200
+check "sales meeting keys" "$(j "all(k in d for k in ('stages','topDeals','winLoss'))")" True
+check "win loss codes" "$(call rep GET /win-loss-codes)" 200
+check "win loss codes count" "$(j "len(d['items']) == 14")" True
+check "report generate" "$(call rep POST /reports '' '{"reportType":"WEEKLY_PIPELINE","title":"주간 파이프라인 리포트","periodFrom":"2027-01-01","periodTo":"2027-01-07","executiveSummary":"정상 진행"}')" 201; RPT=$(j "d['id']"); RPTV=$(j "d['version']")
+check "report publish" "$(call pmgr POST /reports/$RPT/publish $RPTV)" 200
+check "report published status" "$(j "d['status']")" "PUBLISHED"
+check "report list" "$(call rep GET /reports)" 200
+check "bant lead create" "$(call rep POST /leads '' '{"prospectName":"BANT Test Co","salesOrgCode":"KR01"}')" 201; BLD=$(j "d['id']")
+check "bant evaluate hot" "$(call rep POST /leads/$BLD/bant '' '{"need":true,"budget":true,"timing":"WITHIN_6M","partnerContactIntention":true}')" 200
+check "bant grade hot" "$(j "d['grade']+' '+str(d['score'])")" "HOT 4"
+check "opp activities seed" "$(call rep GET /opportunities/$OPP/activities)" 200
+check "opp activities count" "$(j "len(d['items']) == 15")" True; ACT=$(j "d['items'][0]['id']")
+check "opp activity complete" "$(call rep POST /opportunities/$OPP/activities/$ACT/complete '' '{"status":"DONE","resultNote":"완료"}')" 200
+check "opp activity status" "$(j "d['status']")" "DONE"
+check "my tasks" "$(call rep GET /my-tasks)" 200
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]
