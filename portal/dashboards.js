@@ -196,7 +196,7 @@ export async function drawCrmDashboard(api, { el, card, pill, fmt }) {
     ? el('div', { class: 'ep-table-wrap' }, el('table', { class: 'ep-table' },
       el('thead', {}, el('tr', {}, ...['담당자', '기회 수', '수주', '예상 금액(KRW)', '수주율', '성과 바'].map((h) => el('th', {}, h)))),
       el('tbody', {}, ...(d.teamPerformance || []).map((t) => el('tr', {},
-        el('td', { title: t.ownerId || '' }, userDisplay(t.ownerId)), el('td', {}, String(t.deals)), el('td', {}, String(t.wonDeals)),
+        el('td', { title: t.ownerId || '' }, userDisplay(t.ownerId, t.ownerName)), el('td', {}, String(t.deals)), el('td', {}, String(t.wonDeals)),
         el('td', {}, `₩${wonFmt(t.amount)}`), el('td', {}, `${t.winRate}%`),
         el('td', {}, segmentedBar((num(t.amount) / maxTeam) * 100, el)))))))
     : el('p', { class: 'status-line' }, '집계할 기회 데이터가 없습니다');
@@ -208,7 +208,7 @@ export async function drawCrmDashboard(api, { el, card, pill, fmt }) {
   const recentLeads = card('최근 Lead', (d.recentLeads || []).length
     ? el('div', { class: 'ep-table-wrap' }, el('table', { class: 'ep-table' },
       el('thead', {}, el('tr', {}, ...['잠재 고객', '소스', '상태', '담당'].map((h) => el('th', {}, h)))),
-      el('tbody', {}, ...d.recentLeads.map((r) => el('tr', {}, el('td', {}, r.prospectName), el('td', {}, r.source || '-'), el('td', {}, pill(r.status)), el('td', { title: r.ownerId || '' }, userDisplay(r.ownerId, r.contactName))))))
+      el('tbody', {}, ...d.recentLeads.map((r) => el('tr', {}, el('td', {}, r.prospectName), el('td', {}, r.source || '-'), el('td', {}, pill(r.status)), el('td', { title: r.ownerId || '' }, userDisplay(r.ownerId, r.ownerName || r.contactName))))))
     : el('p', { class: 'status-line' }, '최근 Lead가 없습니다'));
 
   const recentOpps = card('최근 Opportunity', (d.recentOpportunities || []).length
@@ -220,7 +220,7 @@ export async function drawCrmDashboard(api, { el, card, pill, fmt }) {
   const actFeed = card('최근 영업 활동 (Activity Feed)', (d.recentActivities || []).length
     ? el('ul', { class: 'timeline' }, ...d.recentActivities.map((a) => {
       const target = [a.customerName, a.contactName, a.opportunityName].filter(Boolean).join(' · ');
-      const actorName = userDisplay(a.createdBy);
+      const actorName = userDisplay(a.createdBy, a.createdByName);
       const label = [fmt(a.occurredAt), `[${a.channel}]`, a.subject, target, actorName].filter(Boolean).join(' · ');
       return el('li', { title: a.createdBy || '' }, label);
     }))
@@ -243,7 +243,7 @@ export async function drawCrmDashboard(api, { el, card, pill, fmt }) {
     const topLeadsCard = card(`Top ${crmTopN} Lead`, (data.topLeads || []).length
       ? el('div', { class: 'ep-table-wrap' }, el('table', { class: 'ep-table' },
         el('thead', {}, el('tr', {}, ...['잠재 고객', '소스', '상태', '담당'].map((h) => el('th', {}, h)))),
-        el('tbody', {}, ...data.topLeads.map((r) => el('tr', {}, el('td', {}, r.prospectName), el('td', {}, r.source || '-'), el('td', {}, pill(r.status)), el('td', { title: r.ownerId || '' }, userDisplay(r.ownerId, r.contactName))))))
+        el('tbody', {}, ...data.topLeads.map((r) => el('tr', {}, el('td', {}, r.prospectName), el('td', {}, r.source || '-'), el('td', {}, pill(r.status)), el('td', { title: r.ownerId || '' }, userDisplay(r.ownerId, r.ownerName || r.contactName))))))
       : el('p', { class: 'status-line' }, '진행 중 Lead가 없습니다'), makeTopSel(changeTopN));
 
     const topOppsCard = card(`Top ${crmTopN} Opportunity`, (data.topOpportunities || []).length
@@ -288,7 +288,7 @@ export async function drawPrmDashboard(api, { el, card, pill }) {
     ? el('div', { class: 'ep-table-wrap' }, el('table', { class: 'ep-table' },
       el('thead', {}, el('tr', {}, ...['파트너', '등급', '지역', '연간 목표', 'Deal / 전환', '목표 규모 바'].map((h) => el('th', {}, h)))),
       el('tbody', {}, ...d.partnerBoard.map((p) => el('tr', {},
-        el('td', { title: p.partnerUserId || '' }, userDisplay(p.partnerUserId)), el('td', {}, pill(p.tier)), el('td', {}, p.regionCode || '-'),
+        el('td', { title: p.partnerUserId || '' }, userDisplay(p.partnerUserId, p.partnerName)), el('td', {}, pill(p.tier)), el('td', {}, p.regionCode || '-'),
         el('td', {}, `₩${wonFmt(p.quotaKrw)}`), el('td', {}, `${p.dealCount} / ${p.convertedCount}`),
         el('td', {}, segmentedBar((num(p.quotaKrw) / maxQuota) * 100, el)))))))
     : el('p', { class: 'status-line' }, '등록된 파트너 등급/목표가 없습니다');
@@ -297,7 +297,7 @@ export async function drawPrmDashboard(api, { el, card, pill }) {
     ? el('div', { class: 'ep-table-wrap' }, el('table', { class: 'ep-table' },
       el('thead', {}, el('tr', {}, ...['고객명', '등록자', '상태', '금액', '보호 기한'].map((h) => el('th', {}, h)))),
       el('tbody', {}, ...d.recentDeals.map((r) => el('tr', {},
-        el('td', {}, r.prospectName), el('td', { title: r.submittedBy || '' }, userDisplay(r.submittedBy)), el('td', {}, pill(r.status)),
+        el('td', {}, r.prospectName), el('td', { title: r.submittedBy || '' }, userDisplay(r.submittedBy, r.submittedByName)), el('td', {}, pill(r.status)),
         el('td', {}, `${wonFmt(r.expectedAmount)} ${r.currency}`), el('td', {}, r.protectionUntil || '-'))))))
     : el('p', { class: 'status-line' }, '최근 Deal이 없습니다'));
 
