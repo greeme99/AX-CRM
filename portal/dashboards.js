@@ -27,7 +27,7 @@ function lifecycleStrip(el) {
     ['5. 유지', 'Retain'],
   ];
   return el('div', { class: 'dash-lifecycle' }, ...steps.flatMap(([ko, en], i) => [
-    el('div', { class: `dash-step s${i}` }, el('strong', {}, ko), el('span', {}, en)),
+    el('div', { class: `dash-step s${i}` }, el('strong', {}, `${ko} (${en})`)),
     ...(i < steps.length - 1 ? [el('span', { class: 'dash-arrow' }, '→')] : []),
   ]));
 }
