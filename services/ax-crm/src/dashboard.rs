@@ -122,7 +122,17 @@ pub async fn crm_overview(State(a): State<App>, actor: Actor, q: Q) -> ApiResult
     .fetch_all(&a.pool).await?;
 
     let recent_activities: Vec<Value> = sqlx::query_scalar(
-        "select to_jsonb(t) from (select id, channel::text, subject, created_by, occurred_at from crm.interactions where company_code=$1 order by occurred_at desc limit 6) t",
+        "select to_jsonb(t) from (\
+            select i.id, i.channel::text, i.subject, i.created_by, i.occurred_at, \
+                   c.full_name as contact_name, \
+                   ap.customer_name, \
+                   o.name as opportunity_name \
+            from crm.interactions i \
+            left join crm.contacts c on c.id=i.contact_id and c.company_code=i.company_code \
+            left join crm.account_projections ap on ap.erp_customer_id=i.erp_customer_id and ap.company_code=i.company_code \
+            left join crm.opportunities o on o.id=i.opportunity_id and o.company_code=i.company_code \
+            where i.company_code=$1 order by i.occurred_at desc limit 6\
+         ) t",
     )
     .bind(&actor.company_code)
     .fetch_all(&a.pool).await?;
