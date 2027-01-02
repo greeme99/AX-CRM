@@ -449,9 +449,53 @@ const views = {
       { name: 'rateDate', label: '환율일', type: 'date', value: r.rateDate || new Date().toISOString().slice(0, 10), required: true },
       { name: 'rateToKrw', label: '1 통화당 KRW', value: r.rateToKrw, required: true },
     ], ({ currency, rateDate, rateToKrw }) => api(`/exchange-rates/${encodeURIComponent(currency.toUpperCase())}/${encodeURIComponent(rateDate)}`, { method: 'PUT', body: { rateToKrw } }));
+    const downloadFxTemplate = () => {
+      const csv = 'currency,rateDate,rateToKrw\nUSD,2027-01-02,1400.50\nEUR,2027-01-02,1510.25\nJPY,2027-01-02,9.45\n';
+      const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' }));
+      const a = el('a', { href: url, download: 'ax-crm-fx-template.csv' });
+      document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    };
+    const uploadFxCsv = () => {
+      const input = el('input', { type: 'file', accept: '.csv,.txt' });
+      input.addEventListener('change', async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        try {
+          const text = await file.text();
+          const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          const bodyLines = lines[0]?.toLowerCase().includes('currency') ? lines.slice(1) : lines;
+          const rows = bodyLines.map((l, i) => {
+            const [cur, rateDate, rateToKrw] = l.split(',').map((s) => s.trim());
+            if (!cur || !rateDate || !rateToKrw) throw new Error(`CSV ${i + 1}행 형식 오류: currency,rateDate,rateToKrw`);
+            return { currency: cur, rateDate, rateToKrw };
+          });
+          const res = await api('/exchange-rates/import', { method: 'POST', body: { rows } });
+          await render(current);
+          say(`환율 CSV 업로드 완료: 반영 ${res.applied}건 (KRW 제외 ${res.skippedKrw}건)`);
+        } catch (err) {
+          say(err.message, true);
+        }
+      });
+      input.click();
+    };
+    const syncFxErp = async () => {
+      try {
+        const res = await api('/exchange-rates/sync-erp', { method: 'POST', body: null });
+        await render(current);
+        say(`ERP 환율 동기화 완료: 반영 ${res.applied}건`);
+      } catch (err) {
+        say(err.message, true);
+      }
+    };
     const rateMasterCard = card('환율 기준정보 (KRW 기준·일자별)', table(ratesPage.items || [], [
-      ['currency', '통화'], ['rateDate', '환율일'], ['rateToKrw', '1 통화당 KRW'], ['updatedBy', '수정자'], ['updatedAt', '수정'],
-    ], (r) => (isAdmin() ? [['수정', () => registerRate(r)]] : [])), ...(isAdmin() ? [button('+ 환율 등록', () => registerRate())] : []));
+      ['currency', '통화'], ['rateDate', '환율일'], ['rateToKrw', '1 통화당 KRW'], ['updatedBy', '등록방식/수정자'], ['updatedAt', '수정'],
+    ], (r) => (isAdmin() ? [['수정', () => registerRate(r)]] : [])),
+    ...(isAdmin() ? [
+      button('양식 다운로드', downloadFxTemplate),
+      button('CSV 업로드', uploadFxCsv),
+      button('ERP 환율 동기화', syncFxErp),
+      button('+ 환율 등록', () => registerRate()),
+    ] : []));
     const partnerMasterCard = card('파트너 등급·연간 목표 (MDM / PRM 프로그램)', table(profilesPage.items || [], [
       ['partnerUserId', '파트너 ID'], ['tier', '등급'], ['regionCode', '권역'], ['fiscalYear', '회계연도'], ['annualQuotaKrw', '연간 목표(KRW)'], ['status', '상태'],
     ], () => []), ...(isManager() ? [button('+ 파트너 등급/목표', () => ask('파트너 등급·목표 등록', [

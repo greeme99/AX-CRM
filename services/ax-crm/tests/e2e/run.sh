@@ -312,5 +312,11 @@ check "mdm duplicates" "$(call rep GET /mdm/duplicates)" 200
 check "mdm duplicates found" "$(j "any(i['matchKey']=='dup-merge@ax.test' and i['count']==2 for i in d['contacts'])")" True
 check "mdm merge contacts" "$(call pmgr POST /mdm/contacts/merge '' "{\"masterContactId\":\"$DC1\",\"duplicateContactId\":\"$DC2\"}")" 200
 check "mdm merge status" "$(j "d['status']")" "MERGED"
+# FX 일괄 CSV 업로드 및 ERP 환율 인터페이스 동기화
+check "fx import non-admin 403" "$(call pmgr POST /exchange-rates/import '' '{"rows":[{"currency":"JPY","rateDate":"'$TDAY'","rateToKrw":"9.5"}]}')" 403
+check "fx import admin" "$(call admin POST /exchange-rates/import '' '{"rows":[{"currency":"JPY","rateDate":"'$TDAY'","rateToKrw":"9.5"},{"currency":"KRW","rateDate":"'$TDAY'","rateToKrw":"1"}]}')" 200
+check "fx import counts" "$(j "(d['applied'], d['skippedKrw'])")" "(1, 1)"
+check "fx sync erp payload" "$(call admin POST /exchange-rates/sync-erp '' '{"rows":[{"currency":"CNY","rateDate":"'$TDAY'","rateToKrw":"195.25"}]}')" 200
+check "fx sync erp applied" "$(j "d['source']+' '+str(d['applied'])")" "ERP_SYNC 1"
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

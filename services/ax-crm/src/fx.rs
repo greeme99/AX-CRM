@@ -130,6 +130,106 @@ pub async fn put(
     out(StatusCode::OK, row)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BulkRateRow {
+    currency: String,
+    rate_date: NaiveDate,
+    rate_to_krw: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BulkRateInput {
+    rows: Vec<BulkRateRow>,
+}
+
+async fn upsert_batch(
+    a: &App,
+    actor: &Actor,
+    rows: &[BulkRateRow],
+    source_tag: &str,
+    audit_action: &str,
+) -> ApiResult<Response> {
+    if rows.is_empty() || rows.len() > 500 {
+        return Err(problem(400, "Invalid request").detail("rows must contain 1..500 items"));
+    }
+    let mut tx = a.pool.begin().await?;
+    let mut applied = 0i64;
+    let mut skipped_krw = 0i64;
+    for r in rows {
+        let cur = currency(&r.currency)?;
+        if cur == BASE {
+            skipped_krw += 1;
+            continue;
+        }
+        rate(&r.rate_to_krw)?;
+        let by = format!("{source_tag}:{}", actor.actor_id);
+        let by_trunc: String = by.chars().take(100).collect();
+        sqlx::query(
+            "insert into crm.exchange_rates(id,company_code,currency,rate_date,rate_to_krw,updated_by) \
+             values($1,$2,$3,$4,$5::numeric,$6) \
+             on conflict (company_code,currency,rate_date) do update \
+             set rate_to_krw=excluded.rate_to_krw, updated_by=excluded.updated_by, updated_at=now()",
+        )
+        .bind(new_id())
+        .bind(&actor.company_code)
+        .bind(&cur)
+        .bind(r.rate_date)
+        .bind(&r.rate_to_krw)
+        .bind(&by_trunc)
+        .execute(&mut *tx)
+        .await?;
+        applied += 1;
+    }
+    let note = format!("source={source_tag} applied={applied} skippedKrw={skipped_krw}");
+    audit(&mut *tx, actor, audit_action, "ExchangeRate", new_id(), Some(&note)).await?;
+    tx.commit().await?;
+    out(
+        StatusCode::OK,
+        json!({ "source": source_tag, "applied": applied, "skippedKrw": skipped_krw }),
+    )
+}
+
+/// CSV 업로드 파싱 결과(일괄 환율 배열)를 검증·저장한다 (crm:admin 전용).
+pub async fn import_rates(
+    State(a): State<App>,
+    actor: Actor,
+    Body(input): Body<BulkRateInput>,
+) -> ApiResult<Response> {
+    actor.require(&["crm:admin"])?;
+    upsert_batch(&a, &actor, &input.rows, "CSV", "EXCHANGE_RATE_IMPORTED").await
+}
+
+/// ERP 환율 테이블 인터페이스 동기화 (crm:admin 전용).
+/// 요청 본문에 rates가 있으면 즉시 반영하고, 없으면 ERP_FX_URL 환경변수에서 Pull한다.
+pub async fn sync_erp(
+    State(a): State<App>,
+    actor: Actor,
+    Body(input): Body<Option<BulkRateInput>>,
+) -> ApiResult<Response> {
+    actor.require(&["crm:admin"])?;
+    if let Some(payload) = input {
+        return upsert_batch(&a, &actor, &payload.rows, "ERP_SYNC", "EXCHANGE_RATE_ERP_SYNCED").await;
+    }
+    let url = std::env::var("ERP_FX_URL").ok().filter(|v| !v.trim().is_empty()).ok_or_else(|| {
+        problem(503, "ERP FX interface not configured")
+            .detail("set ERP_FX_URL or pass ERP rates payload in request body")
+    })?;
+    let rows: Vec<BulkRateRow> = a
+        .http
+        .get(&url)
+        .send()
+        .await
+        .map_err(|_| problem(502, "ERP FX request failed"))?
+        .error_for_status()
+        .map_err(|_| problem(502, "ERP FX upstream error"))?
+        .json()
+        .await
+        .map_err(|_| problem(502, "Invalid ERP FX response"))?;
+    upsert_batch(&a, &actor, &rows, "ERP_SYNC", "EXCHANGE_RATE_ERP_SYNCED").await
+}
+
 #[cfg(test)]
 mod tests {
     use super::rate;

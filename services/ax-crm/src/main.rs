@@ -185,6 +185,8 @@ fn api(app: App) -> Router {
         .route("/partner/mdf-requests/:id/claim", post(mdf::claim_mdf))
         .route("/partner/mdf-requests/:id/close", post(mdf::close_mdf))
         .route("/exchange-rates", get(fx::list))
+        .route("/exchange-rates/import", post(fx::import_rates))
+        .route("/exchange-rates/sync-erp", post(fx::sync_erp))
         .route("/exchange-rates/:currency/:rateDate", put(fx::put))
         .route(
             "/sales-forecasts",
