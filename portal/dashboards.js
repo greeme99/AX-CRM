@@ -161,8 +161,10 @@ function kpiCard(title, value, sub, tone, el) {
     el('small', { class: 'dash-kpi-sub' }, sub));
 }
 
+let crmTopN = 5;
+
 export async function drawCrmDashboard(api, { el, card, pill, fmt }) {
-  const d = await api('/dashboards/crm-overview');
+  const d = await api(`/dashboards/crm-overview?topN=${crmTopN}`);
   const k = d.kpis || {};
   const kpis = el('div', { class: 'dash-kpi-grid' },
     kpiCard('총 리드 (Total Leads)', String(k.totalLeads ?? 0), `신규 ${k.newLeads ?? 0} · 적격 ${k.qualifiedLeads ?? 0}`, 'blue', el),
@@ -208,9 +210,40 @@ export async function drawCrmDashboard(api, { el, card, pill, fmt }) {
     ? el('ul', { class: 'timeline' }, ...d.recentActivities.map((a) => el('li', {}, `${fmt(a.occurredAt)} [${a.channel}] ${a.subject} · ${a.createdBy}`)))
     : el('p', { class: 'status-line' }, '최근 활동 기록이 없습니다'));
 
+  const topBox = el('div', { class: 'dash-grid-2' });
+  const makeTopSel = (onChange) => {
+    const sel = el('select', { class: 'input-text', style: 'width:auto;padding:4px 8px;font-size:0.8rem;' },
+      ...[5, 10, 20].map((n) => el('option', { value: String(n) }, `Top ${n}`)));
+    sel.value = String(crmTopN);
+    sel.addEventListener('change', () => onChange(Number(sel.value)));
+    return sel;
+  };
+  const renderTop = (data) => {
+    const changeTopN = async (n) => {
+      crmTopN = n;
+      const next = await api(`/dashboards/crm-overview?topN=${crmTopN}`);
+      renderTop(next);
+    };
+    const topLeadsCard = card(`Top ${crmTopN} Lead`, (data.topLeads || []).length
+      ? el('div', { class: 'ep-table-wrap' }, el('table', { class: 'ep-table' },
+        el('thead', {}, el('tr', {}, ...['잠재 고객', '소스', '상태', '담당'].map((h) => el('th', {}, h)))),
+        el('tbody', {}, ...data.topLeads.map((r) => el('tr', {}, el('td', {}, r.prospectName), el('td', {}, r.source || '-'), el('td', {}, pill(r.status)), el('td', {}, r.ownerId))))))
+      : el('p', { class: 'status-line' }, '진행 중 Lead가 없습니다'), makeTopSel(changeTopN));
+
+    const topOppsCard = card(`Top ${crmTopN} Opportunity`, (data.topOpportunities || []).length
+      ? el('div', { class: 'ep-table-wrap' }, el('table', { class: 'ep-table' },
+        el('thead', {}, el('tr', {}, ...['기회명', '단계', '금액(KRW)', '확률'].map((h) => el('th', {}, h)))),
+        el('tbody', {}, ...data.topOpportunities.map((r) => el('tr', {}, el('td', {}, r.name), el('td', {}, pill(r.stage)), el('td', {}, `₩${wonFmt(r.expectedAmountKrw || r.expectedAmount)}`), el('td', {}, `${r.probability}%`))))))
+      : el('p', { class: 'status-line' }, '진행 중 Opportunity가 없습니다'), makeTopSel(changeTopN));
+
+    topBox.replaceChildren(topLeadsCard, topOppsCard);
+  };
+  renderTop(d);
+
   return el('div', { class: 'dash-root' },
     lifecycleStrip(el), kpis, row1, row2, gaugeAndTeam,
     el('div', { class: 'dash-grid-2' }, recentLeads, recentOpps),
+    topBox,
     actFeed);
 }
 

@@ -10,13 +10,18 @@ use crate::{
     auth::Actor,
     db::camel,
     problem::ApiResult,
-    sales::out,
+    sales::{out, Q},
     App,
 };
 
-/// CRM 대시보드(리드·파이프라인·전망·소스·팀 성과·최근 활동)를 반환한다.
-pub async fn crm_overview(State(a): State<App>, actor: Actor) -> ApiResult<Response> {
+/// CRM 대시보드(리드·파이프라인·전망·소스·팀 성과·최근/Top N·최근 활동)를 반환한다.
+pub async fn crm_overview(State(a): State<App>, actor: Actor, q: Q) -> ApiResult<Response> {
     actor.read()?;
+    let top_n: i64 = q
+        .get("topN")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(5)
+        .clamp(1, 50);
     let scope = "company_code=$1 and ($2 or (cardinality($3::text[]) > 0 and (sales_org_code = any($3) or business_unit_code = any($4))))";
     let un = actor.unrestricted_scope();
 
@@ -122,6 +127,28 @@ pub async fn crm_overview(State(a): State<App>, actor: Actor) -> ApiResult<Respo
     .bind(&actor.company_code)
     .fetch_all(&a.pool).await?;
 
+    let top_leads: Vec<Value> = sqlx::query_scalar(&format!(
+        "select to_jsonb(t) from (\
+            select id, prospect_name, contact_name, source, status::text, owner_id, updated_at \
+            from crm.leads where {scope} and status not in ('DISQUALIFIED','CONVERTED') \
+            order by case status::text when 'QUALIFIED' then 1 when 'QUALIFYING' then 2 else 3 end, updated_at desc \
+            limit $5\
+         ) t"
+    ))
+    .bind(&actor.company_code).bind(un).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(top_n)
+    .fetch_all(&a.pool).await?;
+
+    let top_opportunities: Vec<Value> = sqlx::query_scalar(&format!(
+        "select to_jsonb(t) from (\
+            select id, name, pipeline_type, stage::text, status::text, expected_amount::text, currency, expected_amount_krw::text, probability, expected_close_date, owner_id \
+            from crm.opportunities where {scope} and status='OPEN' \
+            order by coalesce(expected_amount_krw, expected_amount) desc nulls last, updated_at desc \
+            limit $5\
+         ) t"
+    ))
+    .bind(&actor.company_code).bind(un).bind(&actor.sales_org_codes).bind(&actor.business_unit_codes).bind(top_n)
+    .fetch_all(&a.pool).await?;
+
     let lead_funnel = json!([
         { "stage": "NEW", "label": "신규 (New)", "count": lead_kpis["newLeads"] },
         { "stage": "QUALIFYING", "label": "검토 중 (Qualifying)", "count": lead_kpis["qualifyingLeads"] },
@@ -154,6 +181,9 @@ pub async fn crm_overview(State(a): State<App>, actor: Actor) -> ApiResult<Respo
             "teamPerformance": team_performance,
             "recentLeads": camel(Value::Array(recent_leads)),
             "recentOpportunities": camel(Value::Array(recent_opportunities)),
+            "topLeads": camel(Value::Array(top_leads)),
+            "topOpportunities": camel(Value::Array(top_opportunities)),
+            "topN": top_n,
             "recentActivities": camel(Value::Array(recent_activities)),
         }),
     )
