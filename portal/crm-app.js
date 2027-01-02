@@ -328,12 +328,14 @@ const views = {
   } },
 
   contacts: { menu: 'MDM', async draw() {
-    const [{ items: contacts }, accountsPage, itemsPage, ratesPage, profilesPage] = await Promise.all([
+    const [{ items: contacts }, accountsPage, itemsPage, ratesPage, profilesPage, mdmQuality, mdmDups] = await Promise.all([
       api('/contacts?size=100'), // 페이지 응답(e5b30bf)
       api(`/accounts?size=100${window.__acctRoleFilter ? `&role=${window.__acctRoleFilter}` : ''}`).catch(() => ({ items: [] })),
       api('/items?size=100').catch(() => ({ items: [] })),
       api('/exchange-rates?size=100').catch(() => ({ items: [] })),
       api('/partner/profiles?size=100').catch(() => ({ items: [] })),
+      api('/mdm/quality').catch(() => null),
+      api('/mdm/duplicates').catch(() => ({ accounts: [], contacts: [], leads: [] })),
     ]);
     const timeline = el('div', {});
     const roleFilterBtns = ['', 'CUSTOMER', 'PARTNER', 'BOTH'].map((code) => {
@@ -459,12 +461,37 @@ const views = {
       { name: 'annualQuotaKrw', label: '연간 목표 금액(KRW)', required: true },
       { name: 'regionCode', label: '담당 권역 코드' },
     ], (v) => api('/partner/profiles', { method: 'PUT', body: v })))] : []));
+    const pctText = (num, den) => (den > 0 ? `${Math.round((num / den) * 100)}%` : '-');
+    const q = mdmQuality || { accounts: {}, contacts: {}, items: {}, userProfilesCached: 0, recentAudits: [] };
+    const kpi = (label, value, note) => el('div', { class: 'ep-kpi-card' }, el('span', {}, label), el('strong', {}, String(value)), el('small', {}, note));
+    const qualityKpis = el('div', { class: 'ep-kpi-grid' },
+      kpi('거래처 계층·역할', `${q.accounts.withHierarchy ?? 0} / ${q.accounts.withRelationship ?? 0}`, `전체 ${q.accounts.total ?? 0}건 (국가 ${pctText(q.accounts.withCountry ?? 0, q.accounts.total ?? 0)})`),
+      kpi('담당자 이메일 완성도', pctText(q.contacts.withEmail ?? 0, q.contacts.total ?? 0), `전체 ${q.contacts.total ?? 0}건 · 동의 완료 ${q.contacts.consentGranted ?? 0}건`),
+      kpi('품목 활성 비율', pctText(q.items.activeCount ?? 0, q.items.total ?? 0), `활성 ${q.items.activeCount ?? 0} / 전체 ${q.items.total ?? 0}건`),
+      kpi('실명 캐시 사용자', q.userProfilesCached ?? 0, `crm.user_profiles 동기화`));
+    const dupCard = card('중복 탐지 결과 (Matching Rules)', el('div', { style: 'display:flex;flex-direction:column;gap:12px' },
+      el('strong', { style: 'font-size:0.86rem' }, `중복 거래처 (${(mdmDups.accounts || []).length}그룹)`),
+      table((mdmDups.accounts || []).map((d) => ({ ...d, idList: (d.ids || []).join(', ') })), [['matchKey', '매칭 키(명칭)'], ['count', '중복 수'], ['idList', '대상 ID']], () => []),
+      el('strong', { style: 'font-size:0.86rem' }, `중복 담당자 (${(mdmDups.contacts || []).length}그룹)`),
+      table((mdmDups.contacts || []).map((d) => ({ ...d, idList: (d.ids || []).join(', ') })), [['matchKey', '매칭 키(이메일)'], ['count', '중복 수'], ['idList', '대상 ID']], (d) => (isManager() && (d.ids || []).length >= 2 ? [
+        ['병합', () => ask('담당자 중복 병합', [
+          { name: 'masterContactId', label: '마스터 담당자 ID (유지)', value: d.ids[0], required: true },
+          { name: 'duplicateContactId', label: '중복 담당자 ID (삭제·이관)', value: d.ids[1], required: true },
+        ], (v) => api('/mdm/contacts/merge', { method: 'POST', body: v }))],
+      ] : [])),
+      el('strong', { style: 'font-size:0.86rem' }, `중복 Lead (${(mdmDups.leads || []).length}그룹)`),
+      table((mdmDups.leads || []).map((d) => ({ ...d, idList: (d.ids || []).join(', ') })), [['matchKey', '매칭 키(잠재고객명)'], ['count', '중복 수'], ['idList', '대상 ID']], () => [])));
+    const auditCard = card('MDM 변경·거버넌스 감사 이력 (최근 10건)', (q.recentAudits || []).length
+      ? el('ul', { class: 'timeline' }, ...q.recentAudits.map((a) => el('li', {}, `${fmt(a.createdAt)} [${a.action}] ${a.resource} (${a.resourceId})${a.reason ? ` · ${a.reason}` : ''}`)))
+      : el('p', { class: 'status-line' }, 'MDM 감사 이력이 없습니다'));
+    const qualityView = el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, qualityKpis, dupCard, auditCard);
     const mdmTabs = [
       ['accounts', '거래처 마스터 (Account/Partner)', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, unifiedAccounts, timeline)],
       ['contacts', '담당자 마스터 (Contact)', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, list, timeline)],
       ['items', '품목 마스터 (Product)', itemMasterCard],
       ['rates', '환율 기준정보 (FX)', rateMasterCard],
       ['partner-master', '파트너 등급·프로그램', partnerMasterCard],
+      ['quality', '데이터 품질·중복 관리', qualityView],
     ];
     const activeMdm = mdmTabs.some(([k]) => k === mdmSubTab) ? mdmSubTab : 'accounts';
     const mdmSwitcher = el('div', { class: 'dash-tabs', role: 'tablist', 'aria-label': 'MDM 마스터 데이터 메뉴', style: 'flex-wrap:wrap' },

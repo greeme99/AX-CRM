@@ -11,6 +11,7 @@ mod fx;
 mod idempotency;
 mod integration;
 mod mdf;
+mod mdm;
 mod partner_ext;
 mod policy;
 mod playbook;
@@ -210,6 +211,9 @@ fn api(app: App) -> Router {
         .route("/dashboards/executive", get(v::executive_summary))
         .route("/dashboards/crm-overview", get(dashboard::crm_overview))
         .route("/dashboards/prm-overview", get(dashboard::prm_overview))
+        .route("/mdm/quality", get(mdm::quality_summary))
+        .route("/mdm/duplicates", get(mdm::duplicates))
+        .route("/mdm/contacts/merge", post(mdm::merge_contacts))
         .route("/contacts", get(s::list_contacts).post(s::create_contact))
         .route(
             "/contacts/:id",

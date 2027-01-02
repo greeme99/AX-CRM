@@ -303,5 +303,14 @@ PTNR_ONLY=0193a000-0000-7000-8000-0000000000f9
 check "mdm partner only event" "$(call admin POST /internal/events '' "{\"specversion\":\"1.0\",\"id\":\"$(python -c 'import uuid;print(uuid.uuid4())')\",\"source\":\"/domains/mdm\",\"type\":\"com.ax.mdm.partner.created.v1\",\"time\":\"2027-01-01T12:00:00Z\",\"datacontenttype\":\"application/json\",\"data\":{\"companyCode\":\"C100\",\"id\":\"$PTNR_ONLY\",\"partnerCode\":\"PTN-001\",\"partnerName\":\"Partner Only Co\",\"status\":\"ACTIVE\",\"countryCode\":\"KR\",\"roles\":[{\"role\":\"PARTNER\",\"currency\":\"KRW\",\"isActive\":true}]}}")" 200
 check "unified accounts filter partner" "$(call rep GET '/accounts?role=PARTNER')" 200
 check "unified accounts partner found" "$(j "any(i['erpCustomerId']=='$PTNR_ONLY' and i['isPartner'] for i in d['items'])")" True
+# MDM 데이터 품질·중복 탐지·담당자 병합
+check "mdm quality" "$(call rep GET /mdm/quality)" 200
+check "mdm quality keys" "$(j "all(k in d for k in ('accounts','contacts','items','userProfilesCached','recentAudits'))")" True
+check "mdm dup contact 1" "$(call rep POST /contacts '' '{"fullName":"Dup A","email":"dup-merge@ax.test","salesOrgCode":"KR01"}')" 201; DC1=$(j "d['id']")
+check "mdm dup contact 2" "$(call rep POST /contacts '' '{"fullName":"Dup B","email":"DUP-MERGE@ax.test","salesOrgCode":"KR01"}')" 201; DC2=$(j "d['id']")
+check "mdm duplicates" "$(call rep GET /mdm/duplicates)" 200
+check "mdm duplicates found" "$(j "any(i['matchKey']=='dup-merge@ax.test' and i['count']==2 for i in d['contacts'])")" True
+check "mdm merge contacts" "$(call pmgr POST /mdm/contacts/merge '' "{\"masterContactId\":\"$DC1\",\"duplicateContactId\":\"$DC2\"}")" 200
+check "mdm merge status" "$(j "d['status']")" "MERGED"
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]
