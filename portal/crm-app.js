@@ -327,10 +327,13 @@ const views = {
     return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, agCard, agDetail, list, monthly, history);
   } },
 
-  contacts: { menu: '고객 정보', async draw() {
-    const [{ items: contacts }, accountsPage] = await Promise.all([
+  contacts: { menu: 'MDM', async draw() {
+    const [{ items: contacts }, accountsPage, itemsPage, ratesPage, profilesPage] = await Promise.all([
       api('/contacts?size=100'), // 페이지 응답(e5b30bf)
       api(`/accounts?size=100${window.__acctRoleFilter ? `&role=${window.__acctRoleFilter}` : ''}`).catch(() => ({ items: [] })),
+      api('/items?size=100').catch(() => ({ items: [] })),
+      api('/exchange-rates?size=100').catch(() => ({ items: [] })),
+      api('/partner/profiles?size=100').catch(() => ({ items: [] })),
     ]);
     const timeline = el('div', {});
     const roleFilterBtns = ['', 'CUSTOMER', 'PARTNER', 'BOTH'].map((code) => {
@@ -436,7 +439,42 @@ const views = {
       { name: 'email', label: '이메일', type: 'email' }, { name: 'phone', label: '전화' },
       { name: 'preferredChannel', label: '선호 채널', options: ['EMAIL', 'PHONE', 'NONE'] }, { name: 'consentStatus', label: '수신 동의', options: ['UNKNOWN', 'GRANTED', 'WITHDRAWN'] }, { name: 'salesOrgCode', label: '영업 조직 코드' },
     ], (v) => api('/contacts', { method: 'POST', body: v }))));
-    return el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, unifiedAccounts, list, timeline);
+    const itemMasterCard = card('품목 마스터 (MDM 읽기 전용 Projection)', table(itemsPage.items || [], [
+      ['itemCode', '품목 코드'], ['itemName', '품목명'], ['uom', '단위'], ['status', '상태'], ['lastEventAt', '최근 동기화'],
+    ], () => []));
+    const registerRate = (r = {}) => ask('환율 등록·수정', [
+      { name: 'currency', label: '통화 (예: USD)', value: r.currency, required: true },
+      { name: 'rateDate', label: '환율일', type: 'date', value: r.rateDate || new Date().toISOString().slice(0, 10), required: true },
+      { name: 'rateToKrw', label: '1 통화당 KRW', value: r.rateToKrw, required: true },
+    ], ({ currency, rateDate, rateToKrw }) => api(`/exchange-rates/${encodeURIComponent(currency.toUpperCase())}/${encodeURIComponent(rateDate)}`, { method: 'PUT', body: { rateToKrw } }));
+    const rateMasterCard = card('환율 기준정보 (KRW 기준·일자별)', table(ratesPage.items || [], [
+      ['currency', '통화'], ['rateDate', '환율일'], ['rateToKrw', '1 통화당 KRW'], ['updatedBy', '수정자'], ['updatedAt', '수정'],
+    ], (r) => (isAdmin() ? [['수정', () => registerRate(r)]] : [])), ...(isAdmin() ? [button('+ 환율 등록', () => registerRate())] : []));
+    const partnerMasterCard = card('파트너 등급·연간 목표 (MDM / PRM 프로그램)', table(profilesPage.items || [], [
+      ['partnerUserId', '파트너 ID'], ['tier', '등급'], ['regionCode', '권역'], ['fiscalYear', '회계연도'], ['annualQuotaKrw', '연간 목표(KRW)'], ['status', '상태'],
+    ], () => []), ...(isManager() ? [button('+ 파트너 등급/목표', () => ask('파트너 등급·목표 등록', [
+      { name: 'partnerUserId', label: '파트너 사용자 ID', required: true },
+      { name: 'tier', label: '등급', options: ['BRONZE', 'SILVER', 'GOLD', 'PLATINUM'], value: 'GOLD', required: true },
+      { name: 'fiscalYear', label: '회계연도', type: 'number', value: String(new Date().getFullYear()), required: true },
+      { name: 'annualQuotaKrw', label: '연간 목표 금액(KRW)', required: true },
+      { name: 'regionCode', label: '담당 권역 코드' },
+    ], (v) => api('/partner/profiles', { method: 'PUT', body: v })))] : []));
+    const mdmTabs = [
+      ['accounts', '거래처 마스터 (Account/Partner)', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, unifiedAccounts, timeline)],
+      ['contacts', '담당자 마스터 (Contact)', el('div', { style: 'display:flex;flex-direction:column;gap:18px' }, list, timeline)],
+      ['items', '품목 마스터 (Product)', itemMasterCard],
+      ['rates', '환율 기준정보 (FX)', rateMasterCard],
+      ['partner-master', '파트너 등급·프로그램', partnerMasterCard],
+    ];
+    const activeMdm = mdmTabs.some(([k]) => k === mdmSubTab) ? mdmSubTab : 'accounts';
+    const mdmSwitcher = el('div', { class: 'dash-tabs', role: 'tablist', 'aria-label': 'MDM 마스터 데이터 메뉴', style: 'flex-wrap:wrap' },
+      ...mdmTabs.map(([k, label]) => el('button', {
+        type: 'button',
+        class: `dash-tab-btn${k === activeMdm ? ' active' : ''}`,
+        onclick: () => { mdmSubTab = k; render(current); },
+      }, label)));
+    const activeMdmBody = mdmTabs.find(([k]) => k === activeMdm)[2];
+    return el('div', { style: 'display:flex;flex-direction:column;gap:16px' }, mdmSwitcher, activeMdmBody);
   } },
 
   daily: { menu: '영업일보', async draw() {
@@ -656,6 +694,7 @@ const printQuote = (q, title) => {
   dlg.showModal();
 };
 
+let mdmSubTab = 'accounts';
 let partnerSubTab = 'deals';
 let quoteDealId = null; // 대화상자 처리 후 화면을 다시 그려도 열려 있던 견적 패널을 유지한다.
 views.partner = { menu: '파트너', async draw() {
@@ -817,7 +856,8 @@ async function render(tab) {
 }
 
 async function show(tab, push = true) {
-  if (!Object.hasOwn(views, tab)) tab = 'leads';
+  if (tab === 'rates') { tab = 'contacts'; mdmSubTab = 'rates'; }
+  if (!Object.hasOwn(views, tab)) tab = 'dashboard';
   current = tab;
   document.querySelectorAll('[data-tab]').forEach((b) => {
     const on = b.dataset.tab === tab;
